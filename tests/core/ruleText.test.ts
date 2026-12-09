@@ -299,3 +299,32 @@ test('queryRules 按变量与设备在服务端筛选节点', async () => {
     const byDevice = await queryRules(gateway, { device: '客厅灯', property: '2/2' });
     assert.equal(byDevice.success && byDevice.data!.hits[0].lines.split('\n').length, 1);
 });
+
+test('定时与时间段支持法定工作日 / 节假日简写并无损往返', () => {
+    const ctx = context();
+    const nodes: GraphNode[] = [
+        n('am', 'alarmClock', { cfg: { name: 'alarmClock', version: 1, happenType: 'now', tempOffset: 0 }, props: { type: 'periodicAlarm', hour: 7, minute: 10, second: 0, filter: { inHoliday: false } } }),
+        n('hol', 'timeRange', { props: { start: { hour: 9, minute: 0, second: 0 }, end: { hour: 18, minute: 0, second: 0 }, filter: { inHoliday: true } } }),
+    ];
+    const text = nodesToText(nodes, ctx);
+    assert.match(text, /^am at 07:10:00 days=workday$/m);
+    assert.match(text, /^hol range 09:00:00-18:00:00 days=holiday$/m);
+    const back = textToNodes(text, ctx).nodes;
+    nodes.forEach((node, index) => assert.ok(sameNode(back[index], node), JSON.stringify(back[index])));
+});
+
+test('patchGraphV2 改写定时节点丢掉法定工作日时返回 warning', async () => {
+    const holidayBase = (): GraphNode[] => [
+        n('am', 'alarmClock', { cfg: { name: 'alarmClock', version: 1, happenType: 'now', tempOffset: 0, pos: { x: 1, y: 2 } }, props: { type: 'periodicAlarm', hour: 11, minute: 0, second: 0, filter: { inHoliday: false } }, outputs: { output: ['on.trigger'] } }),
+        n('on', 'deviceOutput', { cfg: { name: 'deviceOutput', version: 1, urn: LAMP_URN, pos: { x: 3, y: 4 } }, props: { did: 'lamp1', siid: 2, piid: 1, value: true }, inputs: { trigger: null } }),
+    ];
+    await withSpec(async () => {
+        const { gateway } = fakeGateway(holidayBase());
+        const lost = await patchGraphV2(gateway, '100', { replace: 'am at 11:30:00 -> on', dryRun: true });
+        assert.equal(lost.success, true, JSON.stringify(lost));
+        assert.deepEqual(lost.success && lost.data!.changed, ['am']);
+        assert.match(lost.success ? (lost.data!.warnings || []).join('\n') : '', /am 的日期过滤由「法定工作日」改为「每天」/);
+        const kept = await patchGraphV2(gateway, '100', { replace: 'am at 11:30:00 days=workday -> on', dryRun: true });
+        assert.equal(kept.success && kept.data!.warnings, undefined);
+    });
+});

@@ -37,7 +37,7 @@
 | `a delay 1.5s` / `a last 5s` / `a loop 2min` | delay / statusLast / loop |
 | `a ntimes 1` / `a counter 3` | onlyNTimes / counter |
 | `a range 16:00:00-20:59:59 [days=1,2,3]` | timeRange（缺省为每天） |
-| `a at 21:00:00` | alarmClock 定时 |
+| `a at 21:00:00 [days=1,2,3]` | alarmClock 定时（缺省为每天） |
 | `a sunset -30 @30.0,120.0` / `a sunrise +30 @...` | alarmClock 日落/日出（偏移单位为分钟） |
 | `a condition`、`a signalOr`、`a onLoad` 等 | 没有参数的节点直接写类型名 |
 
@@ -45,6 +45,7 @@
 - **比较**支持 `=`、`!=`、`>`、`>=`、`<`、`<=`、`include [1,2]`、`between 1 5`。
 - **变量**：`$名` 是全局变量，`$R.名` 是本规则变量，`$作用域.名` 是其他作用域的变量。
 - **时长**单位：`ms`、`s`、`min`、`h`。
+- **日期过滤**（`range`、`at`、`sunset`/`sunrise` 通用）：不写 `days=` 为每天（`filter:{day:[0..6]}`）；`days=1,2,3` 为每周几（0=周日）；`days=workday` 为法定工作日（`filter:{inHoliday:false}`），`days=holiday` 为法定节假日（`filter:{inHoliday:true}`），与米家 App 的选项一致。改写已有定时节点时务必带上原来的 `days=`，否则会变成每天；`mijia_patch_graph` / `mijia_put_graph_text` 发现日期过滤语义变化时会在返回值 `warnings` 里提示。
 
 ## 连线
 
