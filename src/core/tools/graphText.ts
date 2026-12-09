@@ -16,7 +16,7 @@ import { applyGraphPatch, type GraphPatch } from './graphEdit';
 import { graphHash, layoutHash, positionChangedIds, positionKey } from './graphHash';
 import { arrangeNodes, type LayoutOptions, type LayoutReport } from './layout';
 import { applyNoteOperations, markdownToNoteContents, noteHeight, noteToMarkdown, type NoteOperation } from './ruleNote';
-import { collectDeviceTokens, nodeLines, nodesToText, sameNode, textToNodes, type RuleTextContext, type RuleTextVariable } from './ruleText';
+import { collectDeviceTokens, describeDayFilter, nodeLines, nodesToText, sameNode, textToNodes, type RuleTextContext, type RuleTextVariable } from './ruleText';
 import { getDeviceList, getDeviceListFor, invalidateGraph, scanGraphs } from './gatewayCache';
 
 /** 同时读取规则与设备表（设备表走短时缓存） */
@@ -169,6 +169,8 @@ export interface GraphChangeReport {
     layout?: LayoutSummary;
     /** 写入后的完整文本，仅 put 返回 */
     text?: string;
+    /** 需要留意的语义变化，例如定时/时间段的日期过滤被改掉 */
+    warnings?: string[];
     message: string;
 }
 
@@ -347,6 +349,22 @@ function formatErrors(errors: ValidationError[]): string {
     return errors.slice(0, 10).map((item) => `[${item.nodeId}] ${item.message}`).join('；') + (errors.length > 10 ? '；…' : '');
 }
 
+/** 定时与时间段节点的日期过滤语义变化（如法定工作日被改成每天），只在 diff 里列 changed 不够显眼 */
+function filterWarnings(before: GraphNode[], after: GraphNode[], changed: string[]): string[] {
+    const old = new Map(before.map((node) => [node.id, node]));
+    const warnings: string[] = [];
+    for (const id of changed) {
+        const node = after.find((item) => item.id === id);
+        const previous = old.get(id);
+        if (!node || !previous || node.type !== previous.type) continue;
+        if (node.type !== 'alarmClock' && node.type !== 'timeRange') continue;
+        const was = describeDayFilter((previous.props as Record<string, unknown>)?.filter);
+        const now = describeDayFilter((node.props as Record<string, unknown>)?.filter);
+        if (was !== now) warnings.push(`${id} 的日期过滤由「${was}」改为「${now}」；如需保留请写 days=workday / days=holiday 或沿用读取时的 +{...}`);
+    }
+    return warnings;
+}
+
 /**
  * 改动明细：普通节点给出写入后的整行；已有备注只给出增删的行（+ / -），避免把整篇备注传回对话。
  */
@@ -393,7 +411,8 @@ async function commitNodes(
     const moved = positionChangedIds(before, nodes);
     const noteChanged = [...added, ...changed, ...removed].some((nodeId) => (nodes.find((node) => node.id === nodeId) || before.find((node) => node.id === nodeId))?.type === 'nop');
     const diff = changeText(before, nodes, [...added, ...changed], options.ctx);
-    const base = { graphId: id, added, changed, removed, moved, placed: arranged.placedIds, noteChanged, diff };
+    const warnings = filterWarnings(before, nodes, changed);
+    const base = { graphId: id, added, changed, removed, moved, placed: arranged.placedIds, noteChanged, diff, ...(warnings.length ? { warnings } : {}) };
 
     const errors = structuralErrors(id, nodes);
     if (errors.length > 0) return { success: false, error: `规则校验失败（${errors.length} 个错误）：${formatErrors(errors)}` };

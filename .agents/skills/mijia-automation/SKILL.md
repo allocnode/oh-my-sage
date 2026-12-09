@@ -270,6 +270,8 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 ```
 ⚠️ 事件源，`inputs: {}`。连 delay 用 `delay1.input`，连 condition 用 `cond1.trigger`。禁止任何节点的 output 连到 alarmClock。
 
+⚠️ `filter` 三选一：`{"day":[...]}` 每周几（0=周日）、`{"inHoliday":false}` 法定工作日、`{"inHoliday":true}` 法定节假日；`day` 与 `inHoliday` 不能同时出现。紧凑文本写 `at 07:10:00 days=workday` / `days=holiday`。改写已有定时节点时必须保留原来的 `days=`（或读取时的 `+{...}`），只写 `at HH:MM:SS` 会变成每天；写入返回的 `warnings` 会提示日期过滤被改动。timeRange 同理。
+
 ### timeRange - 时间段（state 节点）
 ```json
 {"id":"$ID","type":"timeRange","cfg":{"name":"timeRange","version":1},"props":{"start":{"hour":$SH,"minute":$SM,"second":0},"end":{"hour":$EH,"minute":$EM,"second":0},"filter":{"day":[0,1,2,3,4,5,6]}},"inputs":{},"outputs":{"output":["$NEXT.condition"]}}

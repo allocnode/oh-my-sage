@@ -20,8 +20,8 @@
  *   id vset $R.x = "now()-{{$R.y}}"            varSetNumber；sset 为 varSetString
  *   id delay 1.5s | last 5s | loop 2min        delay / statusLast / loop
  *   id ntimes 1 | counter 3                    onlyNTimes / counter
- *   id range 16:00:00-20:59:59 [days=1,2]      timeRange
- *   id at 21:00:00 | sunset -30 @31.2,121.4    alarmClock
+ *   id range 16:00:00-20:59:59 [days=1,2]      timeRange（days=workday / holiday 为法定工作日 / 节假日）
+ *   id at 21:00:00 [days=workday] | sunset -30 @31.2,121.4    alarmClock
  *   id condition | signalOr | logicAnd ...     无参数节点直接写类型名
  *   ... -> a, b.input | c                      连线：| 分隔第一、第二输出端口；端口与目标默认端口相同时可省略
  *   <<< note1 ... >>>                          备注节点，正文为 Markdown（粗体标题、- 列表）
@@ -316,15 +316,32 @@ function parseClock(text: string, line: number): { hour: number; minute: number;
 
 function formatDays(filter: unknown): string | null {
     if (!filter || typeof filter !== 'object' || Object.keys(filter).length !== 1) return null;
+    const holiday = (filter as Record<string, unknown>).inHoliday;
+    // 米家 App 的「法定工作日 / 法定节假日」保存为 {inHoliday:false/true}
+    if (holiday === false) return 'days=workday';
+    if (holiday === true) return 'days=holiday';
     const days = (filter as Record<string, unknown>).day;
     if (!Array.isArray(days)) return null;
     return same(days, ALL_DAYS) ? '' : `days=${days.join(',')}`;
 }
 
-function takeDays(rest: string[], line: number): { filter: { day: number[] }; rest: string[] } {
+/** 日期过滤的可读说明，用于提示改动前后的语义差异 */
+export function describeDayFilter(filter: unknown): string {
+    if (!filter || typeof filter !== 'object') return '未设置';
+    const record = filter as Record<string, unknown>;
+    if (record.inHoliday === false) return '法定工作日';
+    if (record.inHoliday === true) return '法定节假日';
+    if (Array.isArray(record.day)) return same(record.day, ALL_DAYS) ? '每天' : `每周 ${record.day.join(',')}（0=周日）`;
+    if (Object.keys(record).length === 0) return '每天';
+    return JSON.stringify(filter);
+}
+
+function takeDays(rest: string[], line: number): { filter: Record<string, unknown>; rest: string[] } {
     const index = rest.findIndex((token) => token.startsWith('days='));
     if (index === -1) return { filter: { day: [...ALL_DAYS] }, rest };
-    const day = rest[index].slice(5).split(',').filter(Boolean).map((item) => {
+    const value = rest[index].slice(5);
+    if (value === 'workday' || value === 'holiday') return { filter: { inHoliday: value === 'holiday' }, rest: rest.filter((_, i) => i !== index) };
+    const day = value.split(',').filter(Boolean).map((item) => {
         const value = Number(item);
         if (!Number.isInteger(value)) fail(line, `days 只能是 0-6 的数字，当前 ${rest[index]}`);
         return value;
