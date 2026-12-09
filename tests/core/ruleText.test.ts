@@ -328,3 +328,38 @@ test('patchGraphV2 改写定时节点丢掉法定工作日时返回 warning', as
         assert.equal(kept.success && kept.data!.warnings, undefined);
     });
 });
+
+test('putGraphText 文本省略 cfg.simplified 时沿用网关上的值，显式写出时按文本修改', async () => {
+    const simplifiedBase = (): GraphNode[] => [
+        n('start', 'onLoad', { cfg: { name: 'onLoad', version: 1, simplified: true, pos: { x: 1, y: 2, width: 190, height: 90 } }, outputs: { output: ['on.trigger'] } }),
+        n('on', 'deviceOutput', { cfg: { name: 'deviceOutput', version: 1, urn: LAMP_URN, simplified: true, pos: { x: 300, y: 4, width: 190, height: 90 } }, props: { did: 'lamp1', siid: 2, piid: 1, value: true }, inputs: { trigger: null } }),
+    ];
+    await withSpec(async () => {
+        const { gateway, current, calls } = fakeGateway(simplifiedBase());
+        const omitted = await putGraphText(gateway, '100', { text: 'start onLoad -> on\non set lamp1 2/1 = true', baseHash: graphHash(simplifiedBase()) });
+        assert.equal(omitted.success, true, JSON.stringify(omitted));
+        assert.equal(omitted.success && omitted.data!.message, '无变化');
+        assert.equal(calls.some((call) => call.method === 'setGraph'), false);
+        const changed = await putGraphText(gateway, '100', { text: 'start onLoad -> on\non set lamp1 2/1 = false' });
+        assert.equal(changed.success, true, JSON.stringify(changed));
+        assert.deepEqual(changed.success && changed.data!.changed, ['on']);
+        assert.equal(current().find((node) => node.id === 'on')!.cfg.simplified, true);
+        assert.equal(current().find((node) => node.id === 'start')!.cfg.simplified, true);
+    });
+    await withSpec(async () => {
+        const { gateway, current } = fakeGateway(simplifiedBase());
+        const result = await putGraphText(gateway, '100', { text: 'start onLoad -> on\non set lamp1 2/1 = true +{"cfg":{"simplified":false}}' });
+        assert.equal(result.success, true, JSON.stringify(result));
+        assert.deepEqual(result.success && result.data!.changed, ['on']);
+        assert.equal(current().find((node) => node.id === 'on')!.cfg.simplified, false);
+    });
+});
+
+test('cfg.simplified 两种取值都能经紧凑文本无损往返', () => {
+    const ctx = context();
+    for (const simplified of [true, false]) {
+        const nodes = [n('on', 'deviceOutput', { cfg: { name: 'deviceOutput', version: 1, urn: LAMP_URN, simplified }, props: { did: 'lamp1', siid: 2, piid: 1, value: true }, inputs: { trigger: null } })];
+        const back = textToNodes(nodesToText(nodes, ctx), ctx).nodes;
+        assert.ok(sameNode(back[0], nodes[0]), JSON.stringify(back[0]));
+    }
+});
