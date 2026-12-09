@@ -280,14 +280,17 @@ function diffIds(before: GraphNode[], after: GraphNode[]): { added: string[]; ch
     return { added, changed, removed };
 }
 
-/** 保留原坐标；备注正文变化时按行数调整高度 */
+/** 保留原坐标与简化卡片状态（cfg.simplified）；备注正文变化时按行数调整高度 */
 function carryPositions(before: GraphNode[], after: GraphNode[]): GraphNode[] {
     const old = new Map(before.map((node) => [node.id, node]));
     return after.map((node) => {
         const previous = old.get(node.id);
-        const pos = (previous?.cfg as Record<string, unknown> | undefined)?.pos as Record<string, unknown> | undefined;
+        const previousCfg = previous?.cfg as Record<string, unknown> | undefined;
+        const pos = previousCfg?.pos as Record<string, unknown> | undefined;
         const cfg = { ...node.cfg } as Record<string, unknown>;
         if (cfg.pos === undefined && pos) cfg.pos = { ...pos };
+        // simplified 与 pos 一样是 UI 状态：文本没写时沿用原值，否则原生页面会按完整卡片渲染并溢出；同类型节点才继承
+        if (cfg.simplified === undefined && previousCfg?.simplified !== undefined && previous!.type === node.type) cfg.simplified = previousCfg.simplified;
         // 已有坐标的备注正文变化时按行数调整高度；新备注没有坐标，交给自动布局
         if (node.type === 'nop' && cfg.pos && typeof cfg.pos === 'object') {
             const md = noteToMarkdown(cfg.contents);
