@@ -7,8 +7,61 @@ import {z} from 'zod';
 import {tool} from 'ai';
 import {jsonSchema, type Schema, zodSchema} from '@ai-sdk/ui-utils';
 import {GatewayClient} from '@/core';
-import {callGatewayApi, getDevices, getDevice, getGraphs, getGraph, createGraph, updateGraph, deleteGraph, toggleGraph, getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, coerceVariableValue, validateGraph, validateGraphCapabilitiesWithGateway, getGraphText, patchGraphV2, putGraphText, queryRules, getGraphLog, checkGraphLayout, graphHash} from '@/core';
+import type {Graph, GraphNode} from '@/core';
+import {callGatewayApi, getDevices, getDevice, getGraphs, getGraph, createGraph, updateGraph, deleteGraph, toggleGraph, getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, coerceVariableValue, validateGraph, validateGraphCapabilitiesWithGateway, getGraphText, patchGraphV2, putGraphText, queryRules, getGraphLog, checkGraphLayout, graphHash, layoutHash, summarizeGraph, buildTextContext, textToNodes} from '@/core';
 import {getSkillByName, formatSkillContent, readSkillFile, getSkillCatalog} from '../skills/loader';
+
+// ==================== 规则校验参数（与 MCP 一致） ====================
+
+const graphInputSchema = z.object({
+    id: z.string().describe('规则ID'),
+    nodes: z.array(z.any()).describe('节点列表'),
+    cfg: z.any().optional().describe('规则配置，可省略'),
+});
+
+const ruleVariableSchema = z.discriminatedUnion('type', [
+    z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.literal('number'), value: z.number(), name: z.string().trim().min(1).optional()}),
+    z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.literal('string'), value: z.string(), name: z.string().trim().min(1).optional()}),
+]);
+
+/** 缺少 cfg 时补一个默认 cfg，便于只传 {id, nodes} 校验（与 MCP 的 withDefaultCfg 相同） */
+export function withDefaultCfg(graph: { id: string; nodes: unknown[]; cfg?: unknown }): Graph {
+    const cfg = (graph.cfg && typeof graph.cfg === 'object' ? graph.cfg : {
+        id: graph.id,
+        enable: true,
+        uiType: 'graph',
+        userData: {name: graph.id, lastUpdateTime: 0, transform: {x: 0, y: 0, scale: 1, rotate: 0}},
+    }) as Graph['cfg'];
+    return {id: graph.id, nodes: (graph.nodes || []) as GraphNode[], cfg};
+}
+
+/**
+ * get_graph 的 JSON 输出（与 MCP 的 shapeGraphOutput 相同）
+ * - nodeIds 非空：规则头 + 指定节点完整 JSON
+ * - detail=full：{hash, layoutHash, graph}
+ * - 默认 summary：紧凑摘要
+ */
+export function shapeGraph(graph: Graph, detail: 'summary' | 'full', nodeIds?: string[]): Record<string, unknown> {
+    const nodes: GraphNode[] = graph.nodes || [];
+    if (nodeIds && nodeIds.length > 0) {
+        const wanted = new Set(nodeIds);
+        const picked = nodes.filter((node) => wanted.has(node.id));
+        const found = new Set(picked.map((node) => node.id));
+        const missingIds = nodeIds.filter((id) => !found.has(id));
+        return {
+            id: graph.id,
+            name: graph.cfg?.userData?.name || graph.id,
+            enable: graph.cfg?.enable ?? false,
+            hash: graphHash(nodes),
+            layoutHash: layoutHash(nodes),
+            nodeCount: nodes.length,
+            nodes: picked,
+            ...(missingIds.length > 0 ? {missingIds} : {}),
+        };
+    }
+    if (detail === 'full') return {hash: graphHash(nodes), layoutHash: layoutHash(nodes), graph};
+    return {...summarizeGraph({...graph, nodes}), layoutHash: layoutHash(nodes)};
+}
 
 // ==================== 规则修改参数 ====================
 
@@ -169,42 +222,48 @@ export function createCoreTools(gateway: GatewayClient) {
         }),
 
         get_graph: defineTool({
-            description: '获取指定规则。修改已有规则前用 format="text" 读紧凑文本（一行一个节点，备注为 Markdown，附 hash 和 layoutHash），大规则用 focus 只看相关节点；不传 format 时返回完整 JSON。',
+            description: '获取指定规则，返回 hash（修改时传给 patch_graph 的 baseHash）。修改已有规则前用 format="text" 读紧凑文本（一行一个节点，备注为 Markdown，附 hash 和 layoutHash），大规则用 focus 只看相关节点；不传 format 时返回紧凑 JSON 摘要（detail="full" 返回完整规则，node_ids 只取指定节点的完整 JSON）。',
             parameters: z.object({
                 id: z.string().describe('规则ID'),
-                format: z.enum(['json', 'text']).optional().describe('text=紧凑文本（推荐），json=完整规则（默认）'),
+                format: z.enum(['json', 'text']).optional().describe('text=紧凑文本（推荐），json=沿用 detail/node_ids（默认）'),
                 focus: z.array(z.string()).optional().describe('只看这些节点及其上下游（自动使用文本格式）'),
                 depth: z.number().int().min(0).max(5).optional().describe('focus 的上下游步数，默认 1'),
                 ifNoneMatch: z.string().optional().describe('已知 hash；规则未变化时只返回 unchanged'),
+                detail: z.enum(['summary', 'full']).optional().describe('summary=紧凑摘要（默认），full=完整规则'),
+                node_ids: z.array(z.string()).optional().describe('只返回这些节点的完整 JSON'),
             }),
-            execute: async ({id, format, focus, depth = 1, ifNoneMatch}) => {
+            execute: async ({id, format, focus, depth = 1, ifNoneMatch, detail = 'summary', node_ids}) => {
                 const wantText = format === 'text' || (focus !== undefined && focus.length > 0);
+                let preloaded: Graph | undefined;
                 if (ifNoneMatch) {
                     const current = await getGraph(gateway, id);
                     if (!current.success) return current;
                     const hash = graphHash(current.data!.nodes || []);
                     if (hash === ifNoneMatch) return {success: true, data: {id, unchanged: true, hash}};
-                    if (!wantText) return current;
+                    preloaded = current.data!;
                 }
-                if (wantText) return getGraphText(gateway, id, {focus, depth});
-                return getGraph(gateway, id);
+                if (wantText) return getGraphText(gateway, id, {focus, depth, graph: preloaded});
+                const loaded = preloaded ? {success: true as const, data: preloaded} : await getGraph(gateway, id);
+                if (!loaded.success) return loaded;
+                return {success: true, data: shapeGraph(loaded.data!, detail, node_ids)};
             },
         }),
 
         patch_graph: defineTool({
             description: `修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验和写入。先用 get_graph({id, format:"text"}) 拿到 hash。
+- baseHash: get_graph 返回的 hash，规则已被他人修改时拒绝写入；baseLayoutHash: 读取时的 layoutHash，卡片被别人挪动过时拒绝写入
 - add: 新增节点（紧凑文本，可多行，可含 var 声明和 @tts/@pulse 宏）；ID 已存在时拒绝
 - replace: 整行替换已有节点（紧凑文本）；ID 不存在时拒绝
 - merge: 只改个别字段或连线（outputs 按端口整体替换）；removeIds: 删除节点并清理连线
 - note: 备注操作 {section, append} / {replace, with} / {changelog} / {set}
 - variables: 需要的变量，不存在才创建；scope 写 "rule" 表示本规则
 - positions: {节点ID: {x, y}} 只挪卡片；layout: 默认只给新卡片找空位，{mode:"full"} 全图重排
-- baseHash 必传；挪卡片或重排时同时传 baseLayoutHash；dryRun:true 只预览
+- dryRun: true 只预览，不写入
 本次摆放或移动的卡片与任何卡片重叠时拒绝写入。返回改动明细、diff（改动节点的文本）和布局检查摘要，无需再单独校验。`,
             parameters: z.object({
                 id: z.string().describe('规则ID'),
-                baseHash: z.string().optional().describe('get_graph 返回的 hash，规则已被他人修改时拒绝写入'),
-                baseLayoutHash: z.string().optional().describe('get_graph 返回的 layoutHash，卡片被别人挪动过时拒绝写入'),
+                baseHash: z.string().optional().describe('get_graph 返回的 hash，用于拒绝过期修改'),
+                baseLayoutHash: z.string().optional().describe('读取时的 layoutHash，用于拒绝覆盖他人挪动的位置'),
                 add: z.string().optional().describe('新增节点的紧凑文本'),
                 replace: z.string().optional().describe('替换已有节点的紧凑文本'),
                 merge: z.array(mergeSchema).optional().describe('局部合并的节点字段'),
@@ -287,18 +346,32 @@ export function createCoreTools(gateway: GatewayClient) {
         }),
 
         create_graph: defineTool({
-            description: '创建新的自动化规则',
+            description: '创建新的自动化规则。text（紧凑文本，推荐，支持 var 声明与 @tts/@pulse 宏）与 nodes 二选一。创建前可用 validate_graph / validate_graph_capabilities 预检（后者接受同样的 variables）。',
             parameters: z.object({
                 name: z.string().describe('规则名称'),
-                nodes: z.array(z.any()).describe('节点列表'),
-                variables: z.array(z.discriminatedUnion('type', [
-                    z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.literal('number'), value: z.number(), name: z.string().trim().min(1).optional()}),
-                    z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.literal('string'), value: z.string(), name: z.string().trim().min(1).optional()}),
-                ])).optional().describe('本规则变量定义；节点引用时 scope 使用 rule'),
+                nodes: z.array(z.any()).optional().describe('节点列表（与 text 二选一）'),
+                text: z.string().optional().describe('紧凑文本（与 nodes 二选一，推荐）；$R.名 指本规则变量，var $R.名 声明的变量随规则一起创建'),
+                variables: z.array(ruleVariableSchema).optional().describe('本规则变量定义；节点引用时 scope 使用 rule'),
                 enable: z.boolean().optional().describe('是否启用'),
             }),
-            execute: async ({name, nodes, variables, enable = true}) => {
-                return createGraph(gateway, {name, nodes, variables, enable});
+            execute: async ({name, nodes, text, variables, enable = true}) => {
+                if (!nodes === !text) return {success: false, error: 'nodes 与 text 必须且只能提供一个'};
+                let createNodes = nodes as GraphNode[] | undefined;
+                let createVariables = variables;
+                if (text) {
+                    try {
+                        const ctx = await buildTextContext(gateway, 'rule', [], text);
+                        ctx.scope = 'rule';
+                        const parsed = textToNodes(text, ctx);
+                        const foreign = parsed.variables.filter((variable) => variable.scope !== 'rule');
+                        if (foreign.length > 0) return {success: false, error: `新建规则的 var 只能声明本规则变量（$R.名），全局变量请先用 create_variable 创建：${foreign.map((v) => `${v.scope}/${v.id}`).join(', ')}`};
+                        createNodes = parsed.nodes;
+                        createVariables = [...(variables || []), ...parsed.variables.map(({id, type, value, name: label}) => ({id, type, value, ...(label ? {name: label} : {})}))] as typeof variables;
+                    } catch (error) {
+                        return {success: false, error: error instanceof Error ? error.message : String(error)};
+                    }
+                }
+                return createGraph(gateway, {name, nodes: createNodes!, variables: createVariables, enable});
             },
         }),
 
@@ -392,23 +465,27 @@ export function createCoreTools(gateway: GatewayClient) {
         }),
 
         validate_graph: defineTool({
-            description: '校验规则连接完整性',
+            description: '校验规则连接完整性（结构校验，不检查设备能力）。二选一：id 校验网关中已保存的规则；graph {id, nodes, cfg?} 校验待提交的规则，cfg 可省略。',
             parameters: z.object({
-                nodes: z.array(z.any()).describe('节点列表'),
-                cfg: z.object({
-                    id: z.string(),
-                    enable: z.boolean(),
-                    uiType: z.string(),
-                    userData: z.object({
-                        name: z.string(),
-                        lastUpdateTime: z.number(),
-                        transform: z.object({x: z.number(), y: z.number(), scale: z.number(), rotate: z.number()}),
-                    }),
-                }),
+                id: z.string().optional().describe('已保存规则的 ID（与 graph 二选一）'),
+                graph: graphInputSchema.optional().describe('待校验规则对象（与 id 二选一）'),
+                nodes: z.array(z.any()).optional().describe('兼容旧用法：节点列表，等同于 graph.nodes'),
+                cfg: z.any().optional().describe('兼容旧用法：规则配置，可省略'),
             }),
-            execute: async ({nodes, cfg}) => {
-                const graph = {id: cfg.id, nodes, cfg};
-                const errors = validateGraph(graph as any);
+            execute: async ({id, graph, nodes, cfg}) => {
+                let target: Graph;
+                if (graph) {
+                    target = withDefaultCfg(graph);
+                } else if (nodes) {
+                    target = withDefaultCfg({id: (cfg as {id?: string} | undefined)?.id || id || 'draft', nodes, cfg});
+                } else if (id) {
+                    const loaded = await getGraph(gateway, id);
+                    if (!loaded.success) return loaded;
+                    target = {...loaded.data!, nodes: loaded.data!.nodes || []};
+                } else {
+                    return {success: false, error: '必须提供 id 或 graph 之一'};
+                }
+                const errors = validateGraph(target);
 
                 if (errors.length === 0) {
                     return {success: true, valid: true, message: '规则校验通过'};
@@ -434,11 +511,26 @@ export function createCoreTools(gateway: GatewayClient) {
         }),
 
         validate_graph_capabilities: defineTool({
-            description: '根据真实 MIOT Spec 校验规则中的设备能力和变量引用',
+            description: '根据真实 MIOT Spec 校验规则中的设备能力和变量引用。二选一：id 校验网关中已保存的规则；graph {id, nodes, cfg?} 校验待提交的规则。可选 variables：与 create_graph 相同的本规则变量声明，使 scope="rule" 的引用在创建前即可通过校验。问题通过 valid=false 报告。',
             parameters: z.object({
-                graph: z.object({id: z.string(), nodes: z.array(z.any()), cfg: z.any()}),
+                id: z.string().optional().describe('已保存规则的 ID（与 graph 二选一）'),
+                graph: graphInputSchema.optional().describe('待校验规则对象（与 id 二选一）'),
+                variables: z.array(ruleVariableSchema).optional().describe('本规则变量声明，用于创建前校验 scope=rule 的引用'),
             }),
-            execute: async ({graph}) => validateGraphCapabilitiesWithGateway(gateway, graph as any),
+            execute: async ({id, graph, variables}) => {
+                let target: Graph;
+                if (graph) {
+                    target = withDefaultCfg(graph);
+                } else if (id) {
+                    const loaded = await getGraph(gateway, id);
+                    if (!loaded.success) return loaded;
+                    target = {...loaded.data!, nodes: loaded.data!.nodes || []};
+                } else {
+                    return {success: false, error: '必须提供 id 或 graph 之一'};
+                }
+                const ruleVariables = variables?.map((variable) => ({id: variable.id, type: variable.type}));
+                return validateGraphCapabilitiesWithGateway(gateway, target, ruleVariables ? {ruleVariables} : undefined);
+            },
         }),
 
         activate_skill: defineTool({
