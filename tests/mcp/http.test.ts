@@ -182,6 +182,66 @@ test('非回环地址未配置 token 时拒绝启动', async () => {
     );
 });
 
+/** 分块发送大请求体；服务端提前回复后客户端再写会失败（EPIPE/ECONNRESET），只要已收到响应就算成功 */
+function bigRequest(port: number, totalBytes: number, declareLength: boolean): Promise<{ status: number; text: string; connection?: string }> {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const headers: Record<string, string | number> = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+        if (declareLength) headers['Content-Length'] = totalBytes;
+        const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/mcp', headers }, (res) => {
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk) => { text += chunk; });
+            res.on('end', () => {
+                settled = true;
+                resolve({ status: res.statusCode ?? 0, text, connection: res.headers.connection });
+            });
+        });
+        req.on('error', (error) => { if (!settled) reject(error); });
+        const chunk = Buffer.alloc(256 * 1024, 0x20);
+        let sent = 0;
+        const pump = (): void => {
+            while (sent < totalBytes) {
+                const piece = chunk.subarray(0, Math.min(chunk.length, totalBytes - sent));
+                sent += piece.length;
+                if (!req.write(piece)) {
+                    req.once('drain', pump);
+                    return;
+                }
+            }
+            req.end();
+        };
+        pump();
+    });
+}
+
+test('请求体超过 8 MB 时返回 413 JSON-RPC 错误和 Connection: close，而不是直接断开', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-http-'));
+    const server = await startHttpServer({
+        host: '127.0.0.1',
+        port: 0,
+        authToken: TOKEN,
+        gatewayManager: stubManager(),
+        drafts: new GraphDraftStore(path.join(dir, 'drafts.json')),
+    });
+    try {
+        for (const declareLength of [true, false]) {
+            const res = await bigRequest(server.port, 9 * 1024 * 1024, declareLength);
+            assert.equal(res.status, 413, `declareLength=${declareLength}`);
+            assert.equal(res.connection, 'close');
+            const body = JSON.parse(res.text);
+            assert.equal(body.jsonrpc, '2.0');
+            assert.match(body.error.message, /请求体过大/);
+        }
+        // 超限请求之后服务仍正常
+        const health = await fetch(`http://127.0.0.1:${server.port}/healthz`);
+        assert.equal(health.status, 200);
+    } finally {
+        await server.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('空闲会话超过 TTL 后被回收', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-http-'));
     const server = await startHttpServer({
