@@ -3,7 +3,7 @@ name: mijia-automation
 description: 米家自动化极客版规则与变量管理指南。当用户想要创建智能场景、设备联动、定时任务、条件触发，或创建、读取、修改、删除自动化变量时使用此 Skill。
 metadata:
   author: oh-my-sage
-  version: "3.9"
+  version: "4.0"
 ---
 
 # 米家自动化规则创建
@@ -36,7 +36,7 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 视频案例只是设计线索。未达到 `runtime-verified` 的行为不得写成强制校验规则；达到 `reusable-pattern` 还必须满足脱敏、跨场景适用和边界明确，才可作为通用模式推荐。证据可从真实规则、源码或网关样本开始，不要求机械经过每一级。
 
-完整节点字段按需读取 [米家自动化规则完全参考](references/mijia-complete-reference.md)，不要把全部节点模板和全部案例同时加载。
+完整节点字段按需读取 [米家自动化规则完全参考](references/mijia-complete-reference.md)，只读需要的节点小节，不要把全部节点定义和全部案例同时加载。
 
 ## 变量生命周期能力
 
@@ -88,28 +88,9 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 ## 规则结构
 
-```json
-{
-  "id": "13位纯数字规则ID",
-  "nodes": [节点1, 节点2, ...],
-  "cfg": {
-    "id": "13位纯数字规则ID",
-    "enable": true,
-    "uiType": "graph",
-    "userData": {
-      "name": "规则名称",
-      "lastUpdateTime": 1710000000000,
-      "transform": {"x": 0, "y": 0, "scale": 1, "rotate": 0}
-    }
-  }
-}
-```
+规则 = `{id, nodes, cfg:{id, enable, uiType:"graph", userData:{name, lastUpdateTime, transform}}}`，`id` 为 13 位纯数字（完整结构见参考的「完整规则结构」）。创建与修改工具会自动补全 `cfg`，一般只需关心 `nodes`。
 
-**节点位置自动布局**：创建和修改时不需要手动设置 `cfg.pos`。
-- 新规则按连接关系分层排版：主流程从左到右，并列分支上下排列，长连线留出通道，自动减少连线交叉；回路允许向左回连；互不相连的部分作为独立分区上下排列；备注放在流程上方。
-- 修改已有规则时，已有卡片位置不动，只给新卡片找空位：靠近上下游、不与任何卡片重叠、尽量不压连线。
-- 卡片尺寸优先用网关保存的宽高（原生画布测量值），缺失时按 528×164 估算；检查重叠时按设备卡片原生可能的最大尺寸留出余量。
-- 写入前对全部卡片做碰撞复检：本次摆放或移动的卡片与任何卡片重叠时拒绝写入。
+**节点位置自动布局**：创建和修改时不需要手动设置 `cfg.pos`。新规则按连接关系分层排版（主流程从左到右，分支上下排列，备注在流程上方）；修改已有规则时已有卡片不动，只给新卡片找不重叠的空位；本次摆放或移动的卡片与任何卡片重叠时拒绝写入。
 
 ## 关键校验规则
 
@@ -120,10 +101,7 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 3. **outputs 值必须是数组**：`"output": []` ✓，`"output": null` ✗
 4. **所有节点必须声明 outputs 端口**：即使没有输出连接，也要声明端口（如 `"outputs": {"output": []}`）
 5. **deviceGet**：必须有 `outputs.output` 和 `outputs.output2`
-6. **inputs 命名**：
-   - `deviceGet`, `varGet`, `statusLast`, **`delay`** 用 `input`
-   - `deviceOutput`, `condition` 等用 `trigger`
-   - `timeRange`, `alarmClock` 等**源节点没有输入端口**（`inputs: {}`）
+6. **inputs 命名**：事件流程节点多用 `input`，`deviceOutput`、`condition` 用 `trigger`，各类型的完整端口名见下文「节点定义」；`timeRange`、`alarmClock` 等**源节点没有输入端口**（`inputs: {}`）
 7. **dtype 映射**：`bool`→`boolean`，`uint8`/`int32`→`int`，`float`→`float`
 8. **props 必须存在**：`"props": {}` 不能省略
 9. **cfg.name**：值为节点类型名（如 `"deviceInput"`）
@@ -133,23 +111,7 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 ## inputs/outputs 工作机制
 
-### inputs 中的 null 是什么？
-
-`"inputs": {"trigger": null}` 中的 `null` **不是"未连接"**，而是**声明端口存在**。信号实际由上游节点的 `outputs` 数组传来。
-
-```
-上游 outputs 数组 ──→ 决定 → 下游 inputs 端口
-"output": ["cond1.trigger"]      "inputs": {"trigger": null}  ← 端口声明，null 是正确的
-```
-
-### outputs 数组决定连接关系
-
-整个规则的**连接关系完全由每个节点的 outputs 数组决定**，inputs 只是端口声明。生成规则后必须逐个检查每个节点的 outputs 数组，确保：
-1. 引用的目标节点 ID 存在
-2. 引用的端口名是目标节点 inputs 中声明的端口名
-3. 点分隔格式正确：`"目标节点ID.目标端口名"`
-
-### 事件源、条件状态和流程节点
+`"inputs": {"trigger": null}` 里的 `null` **不是"未连接"**，而是**声明端口存在**。连接关系**完全由上游节点的 outputs 数组决定**（`"output": ["cond1.trigger"]`），所以生成规则后要逐个检查 outputs：目标节点存在、端口名是目标 inputs 里声明的、格式为 `目标节点ID.端口名`。
 
 | 类型 | 特征 | 代表节点 |
 |------|------|----------|
@@ -189,11 +151,7 @@ on2  set <灯组>   2/1 = true
 
 ### ⚠️ 网关不检查连接完整性（已验证）
 
-网关 `setGraph` **只校验节点级别结构**（字段类型、必填字段），**不校验连接级别的逻辑完整性**。以下错误都能通过网关校验但在运行时不工作：
-- condition 的 condition 端口未连接 → 网关允许保存，但实测不会执行 met 分支
-- deviceGet.output2 连到 state 节点 → 通过校验，但语义错误
-
-**因此，生成规则后必须自行验证连接完整性**，不能依赖网关报错。结构校验工具（`mijia_validate_graph` / `validate_graph`，写入工具也会自动执行）会拦下未声明的端口、连进无输入节点、condition 缺少来源等错误。
+网关 `setGraph` 只校验节点级别结构（字段类型、必填字段），不校验连接逻辑：condition 的 condition 端口未连接、deviceGet.output2 连到 state 节点都能保存，但运行时不工作。**因此不能依赖网关报错**；结构校验（`mijia_validate_graph` / `validate_graph`，写入工具也会自动执行）会拦下未声明的端口、连进无输入节点、condition 缺少来源等错误。
 
 ## 工作流程（必须遵循）
 
@@ -258,189 +216,42 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 
 **⚠️ create_graph / patch_graph / put_graph_text / update_graph 内置了校验逻辑。如果节点连接有 error 级别的问题，工具会返回错误并拒绝调用 setGraph。修复后重新调用即可。**
 
-## 节点模板（直接复制使用）
+## 节点定义
 
-### deviceInput - 设备触发（属性变化）
-```json
-{"id":"$ID","type":"deviceInput","cfg":{"urn":"$URN","name":"deviceInput","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"preload":false,"dtype":"$DTYPE","operator":"=","v1":$V1},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ **`deviceInput` 的比较条件决定下游是否执行**：属性变化后，比较为真才向下游事件卡发信号。四分支双向同步（见 `references/patterns/synchronization.md`）的实机结果依赖这一点；同类卡片 `varChange` 已用临时规则实测（`EXP-20261210-02`）。要同时响应「开」和「关」，写两张卡（`= true` 和 `= false`），不要指望一张卡两种变化都触发。
+每种节点的完整 JSON 结构、字段说明和已实测的注意事项见 [米家自动化规则完全参考](references/mijia-complete-reference.md) 的「设备类 / 时间类 / 流程类 / 逻辑类 / 其他类 / 变量类节点」各节，需要时按节点类型读取对应小节。修改已有规则优先用 [规则文本格式](references/rule-text-format.md)，不必手写节点 JSON。
 
-### deviceInput - 设备触发（事件）
-```json
-{"id":"$ID","type":"deviceInput","cfg":{"urn":"$URN","name":"deviceInput","version":1},"props":{"did":"$DID","siid":$SIID,"eiid":$EIID,"preload":false},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
-```
+最容易踩的几条（细节与实测依据见参考）：
 
-### deviceOutput - 控制设备（设置属性）
-```json
-{"id":"$ID","type":"deviceOutput","cfg":{"urn":"$URN","name":"deviceOutput","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"value":$VALUE},"inputs":{"trigger":null},"outputs":{"output":[]}}
-```
-
-### deviceOutput - 使用变量动态设置属性
-```json
-{"id":"$ID","type":"deviceOutput","cfg":{"urn":"$URN","name":"deviceOutput","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"id":"$VAR_ID","scope":"$SCOPE","dtype":"number","min":$MIN,"max":$MAX,"step":$STEP},"inputs":{"trigger":null},"outputs":{"output":[]}}
-```
-⚠️ 极客版 UI 实测支持将规则变量直接写入设备属性。`dtype` 数值属性用 `number`，`min/max/step` 必须与目标 MIOT 属性范围一致。
-
-### deviceOutput - 控制设备（执行动作）
-```json
-{"id":"$ID","type":"deviceOutput","cfg":{"urn":"$URN","name":"deviceOutput","version":1},"props":{"did":"$DID","siid":$SIID,"aiid":$AIID,"ins":[{"piid":$PIID,"value":$VALUE}]},"inputs":{"trigger":null},"outputs":{"output":[]}}
-```
-
-### deviceGet - 查询状态
-```json
-{"id":"$ID","type":"deviceGet","cfg":{"urn":"$URN","name":"deviceGet","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"dtype":"$DTYPE","operator":"=","v1":$V1},"inputs":{"input":null},"outputs":{"output":["$NEXT1.trigger"],"output2":["$NEXT2.trigger"]}}
-```
-⚠️ `inputs` 必须用 `input`，不是 `trigger`。`output` 和 `output2` 都应连到 event 节点（如 condition.trigger）。禁止将 output2 连到 state 节点。
-
-`deviceGet` 取得网关可用于判定的属性值，不得默认等同于物理设备的实时状态。缓存、最近上报、离线和未知值语义需按设备与固件实测；安全动作必须设计未知/旧值保护。
-
-### alarmClock - 定时触发（事件源）
-```json
-{"id":"$ID","type":"alarmClock","cfg":{"name":"alarmClock","version":1,"happenType":"now","tempOffset":0},"props":{"type":"periodicAlarm","hour":$H,"minute":$M,"second":0,"filter":{"day":[0,1,2,3,4,5,6]}},"inputs":{},"outputs":{"output":["$NEXT.input"]}}
-```
-⚠️ 事件源，`inputs: {}`。连 delay 用 `delay1.input`，连 condition 用 `cond1.trigger`。禁止任何节点的 output 连到 alarmClock。
-
-⚠️ `filter` 三选一：`{"day":[...]}` 每周几（0=周日）、`{"inHoliday":false}` 法定工作日、`{"inHoliday":true}` 法定节假日；`day` 与 `inHoliday` 不能同时出现。紧凑文本写 `at 07:10:00 days=workday` / `days=holiday`。改写已有定时节点时必须保留原来的 `days=`（或读取时的 `+{...}`），只写 `at HH:MM:SS` 会变成每天；写入返回的 `warnings` 会提示日期过滤被改动。timeRange 同理。
-
-### timeRange - 时间段（state 节点）
-```json
-{"id":"$ID","type":"timeRange","cfg":{"name":"timeRange","version":1},"props":{"start":{"hour":$SH,"minute":$SM,"second":0},"end":{"hour":$EH,"minute":$EM,"second":0},"filter":{"day":[0,1,2,3,4,5,6]}},"inputs":{},"outputs":{"output":["$NEXT.condition"]}}
-```
-⚠️ state 节点，`inputs: {}`。`output` 可直接连到 `condition.condition`，也可连到 `logicOr.inputN` / `logicAnd.inputN` / `logicNot.input` 后再进入 `condition.condition`。多分支时 output 数组可包含多个目标。禁止任何节点的 output 连到 timeRange。禁止使用 output2。
-
-### delay - 延时
-```json
-{"id":"$ID","type":"delay","cfg":{"name":"delay","version":1,"unit":"s","value":$SEC},"props":{"timeout":$MS},"inputs":{"input":null},"outputs":{"output":["$NEXT.input"]}}
-```
-⚠️ `inputs` 必须是 `{"input": null}`（用 input，不是 trigger）。`props.timeout` 是实际执行的毫秒数（整数）。`cfg.unit` 和 `cfg.value` 是 UI 显示用的，可选。
-
-### condition - 当-如果-就（条件判断）
-```json
-{"id":"$ID","type":"condition","cfg":{"name":"condition","version":1},"props":{},"inputs":{"trigger":null,"condition":null},"outputs":{"met":["$NEXT1.trigger"],"unmet":["$NEXT2.trigger"]}}
-```
-⚠️ **`trigger` 和 `condition` 必须都有信号来源**，缺一不可。`trigger` = "当"（event 节点触发），`condition` = "如果"（state/logic 节点提供条件值）。`condition` 未连接时网关虽允许保存，但实测不会执行 met 分支；`trigger` 未连接时节点不会被触发。
-
-### signalOr - 任一事件
-```json
-{"id":"$ID","type":"signalOr","cfg":{"name":"signalOr","version":1},"props":{},"inputs":{"input0":null,"input1":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ 输入名格式必须是 `input` + 连续数字（input0, input1, ...）。
-⚠️ **`signalOr` 输出不能接到 `statusLast.input`**：`signalOr` 发出的是事件脉冲，不是持续状态；`statusLast` 需要测量"状态持续时长"，脉冲无法维持到 `timeout`。语义上属错误连线，不要用 `signalOr` 喂 `statusLast`。需要"多源任一持续 N 秒"时，各源先各自走 `statusLast` 再由 `signalOr` 汇聚事件，或改用 `logicOr` 提供状态给 `statusLast`。
-
-### logicOr - 满足任一条件
-```json
-{"id":"$ID","type":"logicOr","cfg":{"name":"logicOr","version":1},"props":{},"inputs":{"input0":null,"input1":null},"outputs":{"output":["$NEXT.condition"]}}
-```
-⚠️ inputs 值可以是 `boolean | null`（状态条件）。
-
-### logicAnd - 满足全部条件
-```json
-{"id":"$ID","type":"logicAnd","cfg":{"name":"logicAnd","version":1},"props":{},"inputs":{"input0":null,"input1":null},"outputs":{"output":["$NEXT.condition"]}}
-```
-
-### logicNot - 状态取反
-```json
-{"id":"$ID","type":"logicNot","cfg":{"name":"logicNot","version":1},"props":{},"inputs":{"input":null},"outputs":{"output":["$NEXT.condition"]}}
-```
-⚠️ **`logicNot` 语义**：当输入条件**不满足**时，`logicNot` **满足**（输出 true）。曾被理解反以为永不触发。用作"条件不成立就走这条分支"时，把 `logicNot` 接在 `condition.condition` 即可。
-
-### loop - 循环
-```json
-{"id":"$ID","type":"loop","cfg":{"name":"loop","version":1},"props":{"interval":$MS},"inputs":{"start":null,"stop":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ `inputs` 是 `{start, stop}`，不是 `input`。已验证。
-
-### onlyNTimes - 最多触发N次
-```json
-{"id":"$ID","type":"onlyNTimes","cfg":{"name":"onlyNTimes","version":1},"props":{"n":$N},"inputs":{"input":null,"zero":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-
-### counter - 达到N次时触发
-```json
-{"id":"$ID","type":"counter","cfg":{"name":"counter","version":1},"props":{"n":$N},"inputs":{"input":null,"zero":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-
-### modeSwitch - 模式切换
-```json
-{"id":"$ID","type":"modeSwitch","cfg":{"name":"modeSwitch","version":1},"props":{},"inputs":{"input":null},"outputs":{"output0":[],"output1":[],"output2":[]}}
-```
-⚠️ outputs 根据模式数量声明 output0, output1, ...
-空 outputs 仍占用并推进一个模式轮次，当前网关已实测；规则重启后的游标位置仍需验证。外部 App、语音或实体控制会改变设备状态时，优先使用状态查询链，不依赖内部游标。
-
-### register - 自定义布尔状态
-```json
-{"id":"$ID","type":"register","cfg":{"name":"register","version":1},"props":{},"inputs":{"setTrue":null,"setFalse":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ `outputs.output` 是**上升沿触发**（已实测）：只在 false → true 那一刻发一次信号；`setFalse` 不发，重复 `setTrue` 也不发。接 `condition.condition` 时当状态读，接 `xxx.trigger` 时当上升沿事件用。需要「变 false 时也执行动作」必须另引事件链。
-
-### onLoad - 启用时触发（事件源）
-```json
-{"id":"$ID","type":"onLoad","cfg":{"name":"onLoad","version":1},"props":{},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
-```
-
-### statusLast - 状态持续一段时间
-```json
-{"id":"$ID","type":"statusLast","cfg":{"name":"statusLast","version":1},"props":{"timeout":$MS},"inputs":{"input":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ **`statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲，无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 应来自**状态型输出**：`deviceInput`（属性）、`varChange`、`timeRange`、`logicAnd` / `logicOr` / `logicNot`、`register`、`counter`、`statusLast`。`deviceGet`、`varGet` 的输出是事件，原生编辑器不允许接到状态输入。需要"多源任一持续 N 秒"时，各源先各自走 `statusLast`，再由 `signalOr` 汇聚事件；或用 `logicOr` 聚合状态后接 `statusLast.input`。
-⚠️ **`statusLast` 再次触发需要状态翻转**：输入必须**先假后真**才能再次触发。**持续为真只触发一次**。曾导致恢复路径卡死——例如"持续有人 5 分钟发提醒"只在第一次满足时发，人一直坐着不会再发；要重复提醒得让输入状态先翻回假（人离开再回来）。
-
-### eventSequence - 事件先后发生
-```json
-{"id":"$ID","type":"eventSequence","cfg":{"name":"eventSequence","version":1},"props":{"timeout":$MS},"inputs":{"input1":null,"input2":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-
-### varSetNumber - 数值运算
-```json
-{"id":"$ID","type":"varSetNumber","cfg":{"name":"varSetNumber","version":1},"props":{"scope":"global","id":"$VAR_ID","elements":[{"type":"const","value":"$ + 1"}]},"inputs":{"input":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ inputs 是 `input`，不是 `trigger`。
-
-### varSetString - 文本拼接
-```json
-{"id":"$ID","type":"varSetString","cfg":{"name":"varSetString","version":1},"props":{"scope":"global","id":"$VAR_ID","elements":[{"type":"const","value":"文本"}]},"inputs":{"input":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-
-### deviceInputSetVar - 设备触发赋值（事件源）
-```json
-{"id":"$ID","type":"deviceInputSetVar","cfg":{"urn":"$URN","name":"deviceInputSetVar","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"dtype":"number","scope":"global","id":"$VAR_ID","preload":false},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ 无输入事件源，`inputs: {}`。dtype 用 `"number"` 而非 `"int"`/`"float"`。
-
-### deviceGetSetVar - 查询设备赋值
-```json
-{"id":"$ID","type":"deviceGetSetVar","cfg":{"urn":"$URN","name":"deviceGetSetVar","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"dtype":"number","scope":"global","id":"$VAR_ID"},"inputs":{"input":null},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ `inputs` 用 `input`。极客版 UI 实测只生成 `outputs.output`，没有 `output2`；不要套用 `deviceGet` 的双输出结构。
-
-### varChange - 变量值更新时触发（事件源）
-```json
-{"id":"$ID","type":"varChange","cfg":{"name":"varChange","version":1},"props":{"scope":"global","id":"$VAR_ID","varType":"number","preload":true,"operator":">=","v1":$V1},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
-```
-⚠️ **`varChange` 只在值变化且比较为真时触发（已实测）**：变量依次变为 0、3、1、9、1 时，`= 1` 触发 2 次，`between 2 5` 触发 1 次（`EXP-20261210-02`）。比较本身就是过滤，不必再接 `condition`。作为状态源接 `condition.condition` 或逻辑卡时，提供的是比较结果的真假。
-
-### varGet - 查询变量值
-```json
-{"id":"$ID","type":"varGet","cfg":{"name":"varGet","version":1},"props":{"scope":"global","id":"$VAR_ID","varType":"number","operator":">=","v1":$V1},"inputs":{"input":null},"outputs":{"output":["$NEXT1.trigger"],"output2":["$NEXT2.trigger"]}}
-```
-⚠️ 同 deviceGet，`inputs` 用 `input`，outputs 必须有 `output` 和 `output2`。
+- **输入端口名**：`deviceGet`、`varGet`、`delay`、`statusLast`、`varSetNumber`、`varSetString`、`deviceGetSetVar`、`logicNot`、`modeSwitch` 用 `input`；`deviceOutput`、`condition` 用 `trigger`（condition 另有 `condition`）；`loop` 是 `start` / `stop`；`onlyNTimes`、`counter` 是 `input` / `zero`；`register` 是 `setTrue` / `setFalse`；`eventSequence` 是 `input1` / `input2`；`signalOr`、`logicOr`、`logicAnd` 是连续的 `input0..N`。
+- **deviceInput 属性卡**：比较为真才向下游发信号；要同时响应「开」和「关」写两张卡（`= true` 和 `= false`）。
+- **deviceGet / varGet**：必须同时声明 `output` 和 `output2`；`output2` 只表示比较不满足，不是查询失败，不能连 state 节点。查询结果不等于设备实时状态，安全动作要设计旧值和未知值保护。`deviceGetSetVar` 只有 `output`。
+- **condition**：`trigger` 和 `condition` 都必须有来源；`condition` 未连接时网关允许保存，但实测不会走 `met`。
+- **statusLast**：输入必须是持续状态（deviceInput 属性、varChange、timeRange、logic 节点、register、counter、statusLast），不能接 `signalOr` 等事件输出；持续为真只触发一次，要再触发需先翻回假。
+- **register.output** 是上升沿：只在 false → true 那一刻发一次；接 `condition.condition` 当状态读。
+- **logicNot**：输入条件不满足时它满足。
+- **varChange**：只在值变化且比较为真时触发，比较本身就是过滤。
+- **modeSwitch**：输出端口 `output0..N`；空分支仍占一个模式轮次；外部会改设备状态时优先用状态查询链。
+- **用变量写设备属性**：数值属性 `dtype` 用 `number`，`min/max/step` 与属性范围一致；布尔属性 `dtype` 用 `boolean`，不带范围。`deviceInputSetVar` / `deviceGetSetVar` 的 `dtype` 用 `number`，不用 `int` / `float`。
+- **定时与时间段**：`filter` 三选一（每周几 / 法定工作日 / 法定节假日）；改写已有节点时保留原来的 `days=`，否则会变成每天。
+- **delay**：`props.timeout` 是实际执行的整数毫秒；`cfg.unit` / `cfg.value` 只用于界面显示。
 
 ## 操作符与 dtype
 
 | dtype | 允许的 operator | v1 值类型 |
 |-------|----------------|----------|
 | boolean | `=` | true/false |
-| int | `>=`, `<=`, `=`, `!=`, `>`, `<`, `between`, `include` | 整数 |
+| int | `>=`, `<=`, `=`, `!=`, `>`, `<`, `between`, `include` | 整数（`include` 时为整数数组；枚举属性必须用 `include`） |
 | float | `>`, `<`, `between` | 数字 |
 | string | `=` | 字符串 |
 
+`include` 只用于整数型设备属性；`varGet` / `varChange` 不能用。
+
 ## 设备控制常见模式
 
-- 开关灯：`siid=2, piid=1, value=true/false`
-- 亮度：`siid=2, piid=2, value=1-100`
-- 窗帘开合：`siid=2, piid=1, value=0-100`
+常见取值（仍以目标设备 MIOT Spec 为准）：开关灯 `siid=2, piid=1, value=true/false`；亮度 `siid=2, piid=2, value=1-100`；窗帘开合 `siid=2, piid=1, value=0-100`。
 
 ## 详细参考
 
 - [完整节点定义与校验规则](references/mijia-complete-reference.md)
+- [规则文本格式](references/rule-text-format.md)
+- [知识索引](references/index.md)
