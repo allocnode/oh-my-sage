@@ -202,13 +202,15 @@ export async function validateGraphVariablesWithGateway(gateway: GatewayClient, 
     return errors;
 }
 
-export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<string, DeviceCapabilities>): CapabilityValidationReport {
+export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<string, DeviceCapabilities>, options: { reportedDids?: Set<string> } = {}): CapabilityValidationReport {
     const errors: ValidationError[] = [];
     const warnings: ValidationError[] = [];
     for (const node of nodes) {
         if (!['deviceInput', 'deviceGet', 'deviceOutput', 'deviceInputSetVar', 'deviceGetSetVar'].includes(node.type)) continue;
         const props = node.props;
         const did = props.did;
+        // 缺少 URN 或 Spec 读取失败的设备已在整图层面报过一次，不再逐节点重复报「找不到设备」
+        if (typeof did === 'string' && options.reportedDids?.has(did)) continue;
         if (typeof did !== 'string' || !devices.has(did)) { errors.push(error(node, 'unknown_device', `找不到设备 ${String(did)}`)); continue; }
         const device = devices.get(did)!;
         if (node.cfg.urn !== device.urn) { errors.push(error(node, 'urn_mismatch', `节点 URN 与设备 ${did} 的 URN 不一致`)); continue; }
@@ -274,6 +276,7 @@ export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClien
     const specs = new Map<string, DeviceCapabilities>();
     const specErrors = new Map<string, unknown>();
     const errors: ValidationError[] = [];
+    const reportedDids = new Set<string>();
     // 不同 URN 并行拉取（fetchMiotSpec 自带缓存与超时）
     const urns = [...new Set(dids.map((did) => response.devList?.[did]?.urn).filter((urn): urn is string => Boolean(urn)))];
     await Promise.all(urns.map(async (urn) => {
@@ -286,9 +289,14 @@ export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClien
     }));
     for (const did of dids) {
         const device = response.devList?.[did];
-        if (!device?.urn) { errors.push({ nodeId: '(graph)', type: 'unknown_device', level: 'error', message: `设备 ${did} 缺少本地 URN` }); continue; }
+        if (!device?.urn) {
+            errors.push({ nodeId: '(graph)', type: 'unknown_device', level: 'error', message: `设备 ${did} 缺少本地 URN` });
+            reportedDids.add(did);
+            continue;
+        }
         if (specErrors.has(device.urn)) {
             errors.push({ nodeId: '(graph)', type: 'spec_unavailable', level: 'error', message: `无法读取 ${device.urn} 的 MIOT Spec: ${String(specErrors.get(device.urn))}` });
+            reportedDids.add(did);
         }
     }
     const devices = new Map<string, DeviceCapabilities>();
@@ -296,7 +304,7 @@ export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClien
         const device = response.devList?.[did];
         if (device?.urn && specs.has(device.urn)) devices.set(did, specs.get(device.urn)!);
     }
-    const report = validateGraphCapabilities(graph.nodes, devices);
+    const report = validateGraphCapabilities(graph.nodes, devices, { reportedDids });
     report.errors.push(...await variableErrors);
     report.errors.unshift(...errors);
     report.valid = report.errors.length === 0;

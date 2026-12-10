@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateGraphCapabilities } from '../../src/core/tools/capabilityValidation';
+import type { GatewayClient } from '../../src/core/gateway/client';
+import type { Graph, GraphNode } from '../../src/core/types/graph';
+import { validateGraphCapabilities, validateGraphCapabilitiesWithGateway } from '../../src/core/tools/capabilityValidation';
+import { clearMiotSpecCache } from '../../src/core/tools/device';
 
 test('枚举字段比较必须用 include', () => {
     const device = {
@@ -86,4 +89,26 @@ test('事件存变量校验参数 piid、类型与重复', () => {
     assert.equal(validateGraphCapabilities([{ ...eventSetVar, props: { ...eventSetVar.props, arguments: [{ piid: 2, dtype: 'number', scope: 'R1', id: 'method' }] } }], new Map([['lock', lock]])).valid, false);
     assert.equal(validateGraphCapabilities([{ ...eventSetVar, props: { ...eventSetVar.props, arguments: [{ piid: 1, dtype: 'string', scope: 'R1', id: 'method' }] } }], new Map([['lock', lock]])).valid, false);
     assert.equal(validateGraphCapabilities([{ ...eventSetVar, props: { ...eventSetVar.props, arguments: [{ piid: 1, dtype: 'number', scope: 'R1', id: 'method' }, { piid: 1, dtype: 'number', scope: 'R1', id: 'method2' }] } }], new Map([['lock', lock]])).valid, false);
+});
+
+test('缺少 URN 或 Spec 读取失败的设备只在整图层面报一次，不再逐节点报找不到设备', async () => {
+    clearMiotSpecCache();
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('down', { status: 503 })) as typeof fetch;
+    try {
+        const gateway = {
+            async callApi(method: string): Promise<unknown> {
+                if (method === 'getDevList') return { devList: { lamp: { name: '灯', urn: 'urn:test:broken', online: true } } };
+                throw new Error(`意外的方法 ${method}`);
+            },
+        } as unknown as GatewayClient;
+        const node = (id: string, did: string): GraphNode => ({ id, type: 'deviceOutput', cfg: { name: 'deviceOutput', version: 1, urn: 'urn:test:broken' }, props: { did, siid: 2, piid: 1, value: true }, inputs: { trigger: null }, outputs: { output: [] } });
+        const report = await validateGraphCapabilitiesWithGateway(gateway, { id: '1', nodes: [node('a', 'lamp'), node('b', 'lamp'), node('c', 'ghost')], cfg: {} } as unknown as Graph);
+        assert.equal(report.valid, false);
+        assert.deepEqual(report.errors.map((item) => item.type).sort(), ['spec_unavailable', 'unknown_device']);
+        assert.equal(report.errors.some((item) => /找不到设备/.test(item.message)), false);
+    } finally {
+        globalThis.fetch = original;
+        clearMiotSpecCache();
+    }
 });
