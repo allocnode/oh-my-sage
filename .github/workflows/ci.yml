@@ -34,12 +34,13 @@ jobs:
   package:
     # 把要发布的 npm 包打成 tarball，装进一个空目录，再真实启动一次：
     # stdio 握手并列出 32 个工具、HTTP 模式 /healthz 与 initialize。不连接网关。
+    # macOS 托管机器经常排不上队（排队 15 分钟后取消），不放在日常 CI；改由 macos.yml 每天定时跑。
     name: npm package · ${{ matrix.os }} · node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v7
