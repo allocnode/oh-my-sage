@@ -155,9 +155,18 @@ GATEWAY_URL=http://<网关 IP>
 | OpenAI | `https://api.openai.com/v1` | `gpt-6.1-terra` |
 | 本地 Ollama | `http://localhost:11434/v1` | 你已拉取的模型名 |
 
-任何 OpenAI 兼容接口都可以。然后运行 `npm run dev`，浏览器打开 http://localhost:3000 ，输入登录码即可。长期使用可以 `npm run build` 后用 `npm start` 启动。更新：`git pull`、`npm install` 后重启。
+任何 OpenAI 兼容接口都可以。然后运行 `npm run dev`，浏览器打开 http://localhost:3000 ，输入登录码即可。长期使用可以 `npm run build` 后用 `npm start` 启动。更新：`git pull`、`npm install` 后重启。服务端已连上网关时，刷新页面不用重新输入登录码。
 
-网页版没有账号系统，不要把它暴露到公网。
+`npm run dev` 和 `npm start` 只监听 `127.0.0.1`，只有本机能打开。要在手机等局域网设备上用，改用 `npm run dev:lan` / `npm run start:lan`，并在 `.env` 里设置：
+
+```env
+WEB_ALLOWED_HOSTS=<本机局域网 IP>
+WEB_AUTH_TOKEN=<访问令牌>
+```
+
+`WEB_ALLOWED_HOSTS` 是允许的主机名（逗号分隔），不在列表里的请求一律拒绝；设置 `WEB_AUTH_TOKEN` 后页面会先要求输入令牌。网页版能直接读写你的米家规则，局域网访问时一定要设令牌，也不要把它暴露到公网。
+
+会话记录默认保存在启动目录下的 `.sessionstore/`，Skill 从启动目录的 `.agents/skills/` 读取；设置 `OH_MY_SAGE_HOME=<目录>` 可以改用另一个目录。`LLM_CONTEXT_TOKENS`（默认 100000）是对话上下文的预算，超过时自动压缩较早的对话，模型上下文较小时调低。
 
 </details>
 

@@ -12,7 +12,7 @@ Communicates with Xiaomi gateway via WebSocket+ECJPAKE. Uses LLM tool-calling fo
 
 ```bash
 # Web development
-npm run dev              # Start Next.js dev server
+npm run dev              # Start Next.js dev server (127.0.0.1 only; dev:lan / start:lan listen on 0.0.0.0)
 npm run build            # Production build
 
 # MCP development  
@@ -147,7 +147,13 @@ LLM_MODEL=gpt-6.1-terra
 LLM_API_KEY=                     # required
 # LLM_TEMPERATURE=0.7            # optional
 GATEWAY_URL=                     # required, e.g. http://192.168.0.5; there is no built-in default
+# WEB_ALLOWED_HOSTS=             # extra Host names accepted by src/middleware.ts (loopback always allowed)
+# WEB_AUTH_TOKEN=                # optional; when set every /api/* call needs Bearer or the cookie from POST /api/web-auth
+# LLM_CONTEXT_TOKENS=100000      # context budget that triggers history compression
+# OH_MY_SAGE_HOME=               # root for .sessionstore/ and .agents/skills/ (default cwd)
 ```
+
+`src/middleware.ts` guards `/api/*` (decision logic in `src/server/security/requestGuard.ts`, pure and edge-safe): non-loopback Host must be in `WEB_ALLOWED_HOSTS` (DNS rebinding), a present Origin must match Host, POST/PUT/PATCH must send `application/json` (bodyless DELETE may omit it), and `WEB_AUTH_TOKEN` if set. Not-connected API answers carry `code: "GATEWAY_NOT_CONNECTED"`; the page returns to login on it. Route handlers that only export `GET()` need `export const dynamic = 'force-dynamic'`, otherwise Next prerenders their response at build time.
 
 ## Comments
 
