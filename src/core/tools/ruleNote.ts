@@ -185,7 +185,9 @@ export function applyNoteOperations(md: string, operations: NoteOperation[]): st
             if (operation.with === undefined) throw new Error('备注 replace 需要同时提供 with');
             const count = text.split(operation.replace).length - 1;
             if (count !== 1) throw new Error(`备注中「${operation.replace}」出现 ${count} 次，必须恰好 1 次`);
-            text = text.replace(operation.replace, operation.with);
+            // 用函数替换，避免 with 中的 $&、$1 等被当作替换模式
+            const replacement = operation.with;
+            text = text.replace(operation.replace, () => replacement);
             continue;
         }
         const lines = text ? text.split('\n') : [];

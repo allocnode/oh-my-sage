@@ -408,3 +408,6 @@ test('modeSwitch 经紧凑文本无损往返，含空分支和末尾空端口', 
         if (outputs.output0 && Object.keys(outputs).length === 2 && outputs.output1.length > 0) assert.match(text, /^m modeSwitch -> a \| b$/m);
     }
 });
+test('备注 replace 的 with 原样插入，不解析 $& 等替换模式', () => {
+    assert.equal(applyNoteOperations('**用途**\n- 价格 10', [{ replace: '10', with: '$& 元 $1' }]), '**用途**\n- 价格 $& 元 $1');
+});
