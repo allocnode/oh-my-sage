@@ -23,7 +23,7 @@ const DATA_TYPE = {
     ECJPAKE_ROUND_TWO: 33,
 } as const;
 
-class AESGCMCipher {
+export class AESGCMCipher {
     private key: Buffer;
     private nonce: Buffer;
     private encryptCounter: number = 1;
@@ -61,7 +61,6 @@ class AESGCMCipher {
         if (data.length < 20) throw new Error('Data too short');
         const counter = data.readUInt32LE(0);
         if (counter <= this.decryptCounter) throw new Error('Replay attack');
-        this.decryptCounter = counter;
 
         const ciphertext = data.slice(4, data.length - 16);
         const tag = data.slice(data.length - 16);
@@ -69,7 +68,10 @@ class AESGCMCipher {
 
         const decipher = crypto.createDecipheriv('aes-128-gcm', this.key, iv);
         decipher.setAuthTag(tag);
-        return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+        const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+        // 认证通过后才推进计数器：伪造或损坏的帧不能把计数器抬高，导致后续合法帧被当作重放
+        this.decryptCounter = counter;
+        return plain;
     }
 }
 
