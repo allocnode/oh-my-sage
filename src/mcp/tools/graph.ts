@@ -259,7 +259,7 @@ export function registerGraphTools(
     "mijia_patch_graph",
     {
       title: "增量修改自动化规则",
-      description: `修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验、写入和回读。
+      description: `修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验和写入（写入后不再回读，verifyLayout=true 时回读确认坐标）。
 
   - baseHash: mijia_get_graph 返回的 hash，规则已被他人修改时拒绝写入
   - add: 新增节点（紧凑文本，可多行，可含 var 声明和 @tts/@pulse 宏）；节点 ID 已存在时拒绝，避免误覆盖
@@ -362,13 +362,14 @@ export function registerGraphTools(
         text: z.string().describe("完整紧凑文本"),
         layout: LayoutOptionsSchema.optional().describe("布局方式，默认只摆放新卡片"),
         dryRun: z.boolean().optional().describe("只预览，不写入"),
+        verifyLayout: z.boolean().optional().describe("写入后回读确认坐标已保存（多一次网关往返，默认不做）"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async ({ id, baseHash, baseLayoutHash, text, layout, dryRun }) => {
+    async ({ id, baseHash, baseLayoutHash, text, layout, dryRun, verifyLayout }) => {
       try {
         gatewayManager.ensureConnected();
-        const result = await putGraphText(gatewayManager.gateway!, id, { text, baseHash, baseLayoutHash, layout, dryRun });
+        const result = await putGraphText(gatewayManager.gateway!, id, { text, baseHash, baseLayoutHash, layout, dryRun, verifyLayout });
         if (!result.success) return errorResult(new Error(result.error), "put_graph_text");
         return jsonResult({ ...result.data! });
       } catch (error) {

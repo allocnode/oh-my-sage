@@ -248,6 +248,7 @@ export function createCoreTools(gateway: GatewayClient) {
                 text: z.string().describe('完整紧凑文本'),
                 layout: layoutOptionsSchema.optional().describe('布局方式，默认只摆放新卡片'),
                 dryRun: z.boolean().optional().describe('只预览，不写入'),
+                verifyLayout: z.boolean().optional().describe('写入后回读确认坐标已保存（多一次网关往返，默认不做）'),
             }),
             execute: async ({id, ...input}) => putGraphText(gateway, id, input),
         }),
