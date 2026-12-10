@@ -41,7 +41,6 @@ interface GraphSummary {
 export default function HomePage() {
     const [collapsed, setCollapsed] = useState(false);
     const [isLoggedIn, setIsLoggedIn] = useState(false);
-    const [passcode, setPasscode] = useState('');
     const [devicesLoading, setDevicesLoading] = useState(false);
     const [devices, setDevices] = useState<any[]>([]);
     const [stats, setStats] = useState({total: 0, online: 0, offline: 0, rooms: 0});
@@ -50,6 +49,11 @@ export default function HomePage() {
     const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
     const [currentMessages, setCurrentMessages] = useState<SessionMessage[]>([]);
     const [sessionsLoading, setSessionsLoading] = useState(false);
+    // Chat 组件的 key：用户切换、新建或删除 Session 时变化，使 Chat 重建并清空状态。
+    // Chat 自己新建 Session 时不变（否则正在显示的选项卡片等状态会丢失）
+    const [chatKey, setChatKey] = useState('new');
+    // 最近一次请求载入的 Session；较早发出的请求晚到时丢弃
+    const latestSessionRequestRef = useRef(0);
 
     const [graphs, setGraphs] = useState<GraphSummary[]>([]);
     const [graphsLoading, setGraphsLoading] = useState(false);
@@ -104,21 +108,33 @@ export default function HomePage() {
         }
     }, []);
 
-    const handleLoginSuccess = async (code: string) => {
-        setPasscode(code);
+    const handleLoginSuccess = async () => {
         setIsLoggedIn(true);
         await Promise.all([loadDevices(), loadSessions()]);
     };
 
-    const handleSelectSession = async (sessionId: string) => {
+    /** 切换到另一个 Session（或新对话）：重建 Chat，并作废进行中的载入请求 */
+    const switchSession = (sessionId: string | undefined): number => {
+        const request = ++latestSessionRequestRef.current;
         setActiveSessionId(sessionId);
+        setCurrentMessages([]);
+        setChatKey(sessionId ?? `new-${request}`);
+        return request;
+    };
+
+    const handleSelectSession = async (sessionId: string) => {
+        const request = switchSession(sessionId);
         try {
             const response = await fetch(`/api/sessions/${sessionId}`);
             const result = await response.json();
+            if (request !== latestSessionRequestRef.current) return;
             if (result.success) {
                 setCurrentMessages(result.messages || []);
+            } else {
+                message.error(result.error || '加载 Session 消息失败');
             }
         } catch (error) {
+            if (request !== latestSessionRequestRef.current) return;
             message.error('加载 Session 消息失败');
         }
     };
@@ -129,11 +145,10 @@ export default function HomePage() {
             const result = await response.json();
             if (result.success) {
                 setSessions(prev => prev.filter(s => s.id !== sessionId));
-                if (activeSessionId === sessionId) {
-                    setActiveSessionId(undefined);
-                    setCurrentMessages([]);
-                }
+                if (activeSessionId === sessionId) switchSession(undefined);
                 message.success('Session 已删除');
+            } else {
+                message.error(result.error || result.message || '删除 Session 失败');
             }
         } catch (error) {
             message.error('删除 Session 失败');
@@ -141,17 +156,19 @@ export default function HomePage() {
     };
 
     const handleNewSession = () => {
-        setActiveSessionId(undefined);
-        setCurrentMessages([]);
+        switchSession(undefined);
     };
 
     const handleSessionCreated = (sessionId: string, messages: SessionMessage[]) => {
+        // 不改 chatKey：Chat 已经在显示这次对话
+        latestSessionRequestRef.current++;
         setActiveSessionId(sessionId);
         setCurrentMessages(messages);
         loadSessions();
     };
 
     const handleResetSession = useCallback(async (sessionId: string, seq: number) => {
+        const request = latestSessionRequestRef.current;
         try {
             const response = await fetch(`/api/sessions/${sessionId}`, {
                 method: 'POST',
@@ -159,6 +176,7 @@ export default function HomePage() {
                 body: JSON.stringify({action: 'truncate', seq}),
             });
             const result = await response.json();
+            if (request !== latestSessionRequestRef.current) return;
             if (result.success) {
                 setCurrentMessages(result.messages || []);
                 message.success('已回退到指定位置，修改消息后重新发送即可');
@@ -182,7 +200,7 @@ export default function HomePage() {
                 setGraphs(prev => prev.map(g => g.id === id ? {...g, enable} : g));
                 message.success(enable ? '规则已启用' : '规则已禁用');
             } else {
-                message.error(result.message || '操作失败');
+                message.error(result.error || result.message || '操作失败');
             }
         } catch (error) {
             message.error('切换规则状态失败');
@@ -197,7 +215,7 @@ export default function HomePage() {
                 setGraphs(prev => prev.filter(g => g.id !== id));
                 message.success('规则已删除');
             } else {
-                message.error(result.message || '删除失败');
+                message.error(result.error || result.message || '删除失败');
             }
         } catch (error) {
             message.error('删除规则失败');
@@ -331,7 +349,7 @@ export default function HomePage() {
                             }}
                         >
                             <Chat
-                                passcode={passcode}
+                                key={chatKey}
                                 sessionId={activeSessionId}
                                 initialMessages={currentMessages}
                                 onSessionCreated={handleSessionCreated}
