@@ -39,7 +39,7 @@ const DRAFT_FILE_NAME = 'graph-drafts.json';
  * 不再用系统临时目录：那里是多用户共享的，文件可能被别人读到或预先占用。
  * 旧版本留在临时目录的 oh-my-sage-graph-drafts.json 不导入（草稿 30 分钟就过期，导入共享目录里的文件也不安全）。
  */
-export function defaultDraftStateDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+export function defaultDraftStateDir(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string {
     if (env.OH_MY_SAGE_STATE_DIR) return path.resolve(env.OH_MY_SAGE_STATE_DIR);
     if (platform === 'win32') return path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'oh-my-sage');
     if (env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME)) return path.join(env.XDG_STATE_HOME, 'oh-my-sage');
