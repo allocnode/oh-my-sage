@@ -8,7 +8,7 @@
     "build:mcp": "node -e \"require('fs').rmSync('dist/mcp',{recursive:true,force:true})\" && tsc -p tsconfig.mcp.json && node -e \"if(process.platform!=='win32')require('fs').chmodSync('dist/mcp/mcp/index.js',0o755)\"",
     "start": "next start",
     "lint": "next lint",
-    "test:unit": "tsx --test tests/**/*.test.ts",
+    "test:unit": "tsx --test \"tests/**/*.test.ts\"",
     "build:npm": "npm run build:mcp && node scripts/build-npm-package.mjs"
   },
   "bin": {

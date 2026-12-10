@@ -5,6 +5,18 @@ import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const invalidJson = (): NextResponse => NextResponse.json({success: false, error: '请求体不是有效的 JSON 对象'}, {status: 400});
+
+/** 读取 JSON 对象请求体；格式错误时返回 null */
+async function readJsonObject(request: NextRequest): Promise<Record<string, any> | null> {
+    try {
+        const body = await request.json();
+        return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+    } catch {
+        return null;
+    }
+}
+
 export async function GET(request: NextRequest) {
     if (!isGatewayConnected()) return NextResponse.json({success: false, error: '未连接到网关'}, {status: 400});
     const gateway = getGateway()!;
@@ -21,7 +33,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
     if (!isGatewayConnected()) return NextResponse.json({success: false, error: '未连接到网关'}, {status: 400});
     const gateway = getGateway()!;
-    const {id, type, value, name, scope = 'global'} = await request.json();
+    const body = await readJsonObject(request);
+    if (!body) return invalidJson();
+    const {id, type, value, name, scope = 'global'} = body;
     if (!/^[a-zA-Z0-9]+$/.test(id || '') || !['number', 'string'].includes(type) || typeof value !== type) {
         return NextResponse.json({success: false, error: '变量参数无效'}, {status: 400});
     }
@@ -32,7 +46,9 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
     if (!isGatewayConnected()) return NextResponse.json({success: false, error: '未连接到网关'}, {status: 400});
     const gateway = getGateway()!;
-    const {id, value, scope = 'global'} = await request.json();
+    const body = await readJsonObject(request);
+    if (!body) return invalidJson();
+    const {id, value, scope = 'global'} = body;
     if (typeof id !== 'string' || !['number', 'string'].includes(typeof value)) return NextResponse.json({success: false, error: '变量参数无效'}, {status: 400});
     const result = await setVariable(gateway, id, value, scope);
     return NextResponse.json(result, {status: result.success ? 200 : 502});

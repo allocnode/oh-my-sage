@@ -59,6 +59,7 @@ jobs:
           cd "$RUNNER_TEMP/consumer"
           npm init -y >/dev/null
           npm install "$RUNNER_TEMP/oh-my-sage-mcp-$version.tgz" --no-audit --no-fund
+          test "$(npx oh-my-sage-mcp --version)" = "$version"
           node smoke-npm-package.mjs "$version"
 
       - name: Publish to npm

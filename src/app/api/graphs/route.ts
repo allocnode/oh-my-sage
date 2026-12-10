@@ -5,7 +5,7 @@
 
 import {NextRequest, NextResponse} from 'next/server';
 import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
-import {createGraph, deleteGraph, toggleGraph, updateGraph} from '@/core';
+import {createGraph, deleteGraph, getGraphs, toggleGraph, updateGraph} from '@/core';
 import {z} from 'zod';
 
 export const runtime = 'nodejs';
@@ -35,19 +35,16 @@ export async function GET() {
 
         const gateway = getGateway()!;
 
-        // 获取规则列表
-        const result = await gateway.callApi('getGraphList', {}, 10000);
+        // 与 MCP 共用 core 的规则列表语义（缺少 enable 字段视为未启用）
+        const result = await getGraphs(gateway);
+        if (!result.success) throw new Error(result.error);
 
-        // 根据实际返回的数据结构，getGraphList 返回数组
-        // 每个元素包含: id, userData.name, userData.lastUpdateTime, enable, uiType
-        const graphList = Array.isArray(result) ? result : [];
-
-        // 转换为摘要格式
-        const graphSummaries = graphList.map((graph: any) => ({
+        // 转换为页面使用的摘要格式
+        const graphSummaries = (result.data || []).map((graph) => ({
             id: graph.id,
-            name: graph.userData?.name || '未命名规则',
-            enable: graph.enable !== false,  // 注意是 enable 不是 enabled
-            lastUpdateTime: graph.userData?.lastUpdateTime,
+            name: graph.name,
+            enable: graph.enable,
+            lastUpdateTime: graph.updateTime,
         }));
 
         return NextResponse.json({
