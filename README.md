@@ -368,7 +368,7 @@ src/app/ src/components/ src/server/  网页版
 deploy/       常驻服务脚本与 Docker，见 deploy/README.md
 ```
 
-更多文档：[部署指南](deploy/README.md) · [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md) · [网关参考](ref/GUIDE.md)
+更多文档：[部署指南](deploy/README.md) · [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md)
 
 ## License
 
