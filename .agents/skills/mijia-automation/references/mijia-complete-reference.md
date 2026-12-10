@@ -89,7 +89,9 @@
 2. 引用的端口名是目标节点 inputs 中声明的端口名
 3. 点分隔格式正确：`"目标节点ID.目标端口名"`
 
-**⚠️ 一个输入口只能接一条线**（硬约束）：同一个下游输入端口 `目标节点ID.端口名` 在整条规则里**只能被一个上游 `outputs` 数组指向**。多源汇聚（多个事件源触发同一节点）**必须先经过 `signalOr`（任一事件）**，再由 `signalOr.output` 单独连到目标输入。反例：`A.output` 与 `B.output` 都写 `["cond1.trigger"]` 是错误连线；正例：`A.output → or1.input0`、`B.output → or1.input1`，再由 `or1.output → cond1.trigger`。这条规则与下方"一个 output 可以连多个下游"（扇出）**不冲突**——扇出允许，扇入不允许。
+**⚠️ 一个输入口尽量只接一条线**：网关接受并能运行「多条线接到同一个输入端口」（不少通过 MCP 创建的规则在 `deviceOutput.trigger`、`varSetNumber.input`、`delay.input`、`loop.stop` 等事件输入上这样连，运行正常），但米家 App 的**原生极客版编辑器不允许**第二条线接进同一个输入，这样的规则在 App 里将无法再编辑。多源汇聚时优先先经过 `signalOr`（任一事件）：`A.output → or1.input0`、`B.output → or1.input1`，再由 `or1.output → cond1.trigger`，规则在 App 里仍可编辑。结构校验对多线接入同一输入只给 warning，不阻止写入。这条与"一个 output 可以连多个下游"（扇出）不冲突，扇出完全正常。
+
+**结构校验会拒绝**（error）：连到目标节点 `inputs` 里没有声明的端口（`logicOr`/`logicAnd`/`signalOr` 以已声明的 `inputN` 为准）；连到没有输入端口的节点（deviceInput、alarmClock、timeRange、onLoad、varChange、deviceInputSetVar、nop）。
 
 ### ⚠️ 网关不检查连接完整性（已验证）
 
@@ -572,6 +574,28 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 **⚠️ outputs 必须有 `"output"` 键**，即使没有后续节点也必须是 `"output": []`。否则网关报错 "No output"。
 
+#### 模式C：用变量设置属性（piid + 变量）
+
+```json
+{
+  "props": {
+    "did": "$DID_LIGHT",
+    "siid": 2,
+    "piid": 2,
+    "scope": "global",
+    "id": "varBrightness",
+    "dtype": "number",
+    "min": 1,
+    "max": 100,
+    "step": 1
+  },
+  "inputs": {"trigger": null},
+  "outputs": {"output": []}
+}
+```
+
+⚠️ 极客版 UI 实测支持将变量直接写入设备属性。数值属性 `dtype` 用 `"number"`，`min/max/step` 必须与目标 MIOT 属性范围一致；布尔属性按原生编辑器写 `"dtype": "boolean"`，不带 `min/max/step`。紧凑文本 `set <设备> 2/2 = $变量` 会按设备能力自动补全这些字段。
+
 **aiid vs piid 区别**：
 - `aiid` = 执行动作（可能涉及多个属性变更，通过 ins 传参）
 - `piid` = 直接设置单个属性值
@@ -665,6 +689,10 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 **filter.day**：整数数组，0=周日, 1=周一, ..., 6=周六
 **filter.inHoliday**：boolean（与 day 互斥，不能同时存在）
+
+⚠️ `filter` 三选一：`{"day":[...]}` 每周几、`{"inHoliday":false}` 法定工作日、`{"inHoliday":true}` 法定节假日。紧凑文本写 `at 07:10:00 days=workday` / `days=holiday`。改写已有定时节点时必须保留原来的 `days=`（或读取时的 `+{...}`），只写 `at HH:MM:SS` 会变成每天；写入返回的 `warnings` 会提示日期过滤被改动。timeRange 同理。
+
+⚠️ alarmClock 是事件源，`inputs: {}`；连 delay 用 `delay1.input`，连 condition 用 `cond1.trigger`。任何连到 alarmClock 的线都会被结构校验拒绝。
 
 **cfg 字段**：
 - `happenType`：`"now"` / `"before"` / `"after"`
@@ -766,7 +794,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 ```
 
 - `props.timeout`：毫秒（网关实际执行用这个值）
-- `cfg.unit`：`"ms"` / `"s"` / `"min"` / `"hour"`（UI 显示用）
+- `cfg.unit`：`"ms"` / `"s"` / `"min"` / `"hour"`（UI 显示用；紧凑文本的 `h` 写入为 `"hour"`）
 - `cfg.value`：数值（UI 显示用）
 
 ⚠️ **delay 关键规则（已验证）**：
@@ -791,7 +819,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 - `props.timeout`：整数，毫秒，必须 > 0
 - 当 `input` 输入的状态持续达到 timeout 毫秒时触发 output
 
-**⚠️ `statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲（瞬时信号），无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 必须来自**状态型输出**：`deviceInput`（属性）、`varChange`、`timeRange`、`logicAnd` / `logicOr` / `logicNot`、`register`、`counter`、`statusLast`。`deviceGet`、`varGet` 的输出是事件，原生编辑器会拒绝「事件输出连接状态输入」。若需要"多源任一持续 N 秒"，两种正确做法：
+**⚠️ `statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲（瞬时信号），无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 必须来自**状态型输出**：`deviceInput`（属性）、`varChange`、`timeRange`、`logicAnd` / `logicOr` / `logicNot`、`register`、`counter`、`statusLast`。`deviceGet`、`varGet` 的输出是事件，原生编辑器会拒绝「事件输出连接状态输入」。结构校验对事件输出（deviceGet、varGet、delay、deviceOutput、condition、signalOr、loop、onlyNTimes、varSet*、deviceGetSetVar、eventSequence、modeSwitch）接进 `statusLast.input` 给出 warning。若需要"多源任一持续 N 秒"，两种正确做法：
 1. 各源先各自走 `statusLast`，再由 `signalOr` 汇聚事件；
 2. 用 `logicOr` 聚合状态后接 `statusLast.input`。
 
@@ -969,6 +997,8 @@ deviceInput → condition1
 - `inputs.input`：触发输入
 - outputs 有多个分支，每次触发轮流走下一个
 - 第 1 次触发 → output0, 第 2 次 → output1, ..., 走完后循环
+- 空 outputs（如 `"output1": []`）仍占用并推进一个模式轮次，当前网关已实测；规则重启后的游标位置仍需验证。外部 App、语音或实体控制会改变设备状态时，优先使用状态查询链（`deviceGet` 判断当前状态再切换），不依赖内部游标。
+- 紧凑文本里 `->` 后用 `|` 按位置依次对应 `output0 | output1 | …`。
 
 ---
 
@@ -1246,7 +1276,7 @@ mijia_patch_graph (修改规则)
 | v1 | number/string | 比较值 |
 | v2 | number | 仅 `between` 时需要 |
 
-**⚠️ `varChange` 只在值变化且比较为真时触发（已实测）**：变量依次变为 0、3、1、9、1 时，`= 1` 触发 2 次，`between 2 5` 触发 1 次（`EXP-20261210-02`）。比较本身就是过滤，不必再接 `condition`。
+**⚠️ `varChange` 只在值变化且比较为真时触发（已实测）**：变量依次变为 0、3、1、9、1 时，`= 1` 触发 2 次，`between 2 5` 触发 1 次（`EXP-20261210-02`）。比较本身就是过滤，不必再接 `condition`。作为状态源接 `condition.condition` 或逻辑卡时，提供的是比较结果的真假。
 
 ---
 

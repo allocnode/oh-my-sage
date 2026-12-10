@@ -516,7 +516,7 @@ export function registerGraphTools(
     "mijia_graph_draft_begin",
     {
       title: "开始复杂规则草稿",
-      description: "为复杂规则创建内存草稿。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。草稿 30 分钟后自动过期。",
+      description: "为复杂规则创建草稿。草稿保存在系统临时目录的文件里（不是只在内存中），MCP 进程重启后仍可继续；30 分钟未改动自动过期。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。",
       inputSchema: z.object({
         name: z.string().min(1).describe("规则名称"),
         variables: z.array(GraphVariableSchema).optional().describe("本规则变量定义；节点引用时 scope 使用 rule"),
