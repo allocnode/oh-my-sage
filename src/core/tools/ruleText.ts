@@ -937,7 +937,7 @@ interface MacroResult {
  *   @tts <前缀> <音箱> volume=<数值或$变量> text=<"文本"或$变量> [restore=40s] [-> 播报之后]
  *     记住原音量 → 设音量 → 等 1.5 秒 → 播报并开始恢复计时 → 恢复原音量；自动声明 $R.<前缀>Vol
  *   @pulse <前缀> <$变量> hold=<时长> [-> 置 1 之后]
- *     先置 0 再置 1（保证 varChange 收到变化），保持一段时间后回 0
+ *     先置 0，隔 10ms 再置 1（保证 varChange 收到变化），保持一段时间后回 0
  */
 function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroResult {
     const tokens = tokenize(text);
@@ -956,7 +956,9 @@ function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroRes
         return {
             variables: [],
             lines: [
-                `${p} vset ${ref} = "0" -> ${p}On`,
+                // 同一执行链里连写 0、1 时 varChange 看不到变化（实测），中间隔一个短延时
+                `${p} vset ${ref} = "0" -> ${p}Gap`,
+                `${p}Gap delay 10ms -> ${p}On`,
                 `${p}On vset ${ref} = "1" -> ${[`${p}Hold`, after].filter(Boolean).join(', ')}`,
                 `${p}Hold delay ${hold} -> ${p}Off`,
                 `${p}Off vset ${ref} = "0"`,

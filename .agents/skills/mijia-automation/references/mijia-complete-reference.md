@@ -369,16 +369,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 ### 操作符（operator）
 
-| 操作符 | 说明 | 适用类型 |
-|--------|------|----------|
-| `=` | 等于 | 所有类型 |
-| `!=` | 不等于 | int, string |
-| `>` | 大于 | int, float |
-| `<` | 小于 | int, float |
-| `>=` | 大于等于 | int |
-| `<=` | 小于等于 | int |
-| `between` | 范围内 | int, float（需要 v1, v2） |
-| `include` | 包含 | int（v1 是整数数组） |
+各数据类型允许的操作符以网关校验为准，见下文「各类型允许的操作符」表：float 只能用 `>`、`<`、`between`；string 和 boolean 只能用 `=`；`include` 的 `v1` 是整数数组。
 
 ---
 
@@ -449,7 +440,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 | float | number |
 | string | string |
 
-**⚠️ `deviceInput` 在状态变化时触发**：条件（如 `= true`）决定**信号值**（真/假），**不是过滤**。灯变开时发"真"，灯变关时发"假"——状态一变就发，值随条件判定。曾被误解为"只在满足条件时才触发"，导致漏掉反向状态变化（如只想要"开灯"事件却把"关灯"也当触发源）。
+**⚠️ `deviceInput` 的比较条件决定下游是否执行**：属性变化后，比较为真才向下游事件卡发信号。四分支双向同步的实机结果依赖这一点；同类卡片 `varChange` 已用临时规则实测（`EXP-20261210-02`）。要同时响应「开」和「关」，写两张卡（`= true` 和 `= false`）。
 
 #### 模式B：事件触发（eiid）
 
@@ -800,7 +791,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 - `props.timeout`：整数，毫秒，必须 > 0
 - 当 `input` 输入的状态持续达到 timeout 毫秒时触发 output
 
-**⚠️ `statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲（瞬时信号），无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 必须来自**持续状态源**，例如 `deviceGet.output`、`varGet.output`、`logicOr.output`、`logicAnd.output`、`timeRange.output`。若需要"多源任一持续 N 秒"，两种正确做法：
+**⚠️ `statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲（瞬时信号），无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 必须来自**状态型输出**：`deviceInput`（属性）、`varChange`、`timeRange`、`logicAnd` / `logicOr` / `logicNot`、`register`、`counter`、`statusLast`。`deviceGet`、`varGet` 的输出是事件，原生编辑器会拒绝「事件输出连接状态输入」。若需要"多源任一持续 N 秒"，两种正确做法：
 1. 各源先各自走 `statusLast`，再由 `signalOr` 汇聚事件；
 2. 用 `logicOr` 聚合状态后接 `statusLast.input`。
 
@@ -1260,7 +1251,7 @@ mijia_patch_graph (修改规则)
 | v1 | number/string | 比较值 |
 | v2 | number | 仅 `between` 时需要 |
 
-**⚠️ `varChange` 在值变化时必然触发**：`between`（区间判断）等 operator 只是**卡内计算项**，**无论计算结果如何都输出信号**。曾被误解为"条件过滤"导致逻辑错误——它不做条件过滤，只是带计算的事件源。若要"只在区间内触发"，必须后接 `condition` 或 `logicAnd`/`logicOr` 做真正的过滤。
+**⚠️ `varChange` 只在值变化且比较为真时触发（已实测）**：变量依次变为 0、3、1、9、1 时，`= 1` 触发 2 次，`between 2 5` 触发 1 次（`EXP-20261210-02`）。比较本身就是过滤，不必再接 `condition`。
 
 ---
 

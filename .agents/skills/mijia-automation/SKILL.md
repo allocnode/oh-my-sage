@@ -262,7 +262,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 ```json
 {"id":"$ID","type":"deviceInput","cfg":{"urn":"$URN","name":"deviceInput","version":1},"props":{"did":"$DID","siid":$SIID,"piid":$PIID,"preload":false,"dtype":"$DTYPE","operator":"=","v1":$V1},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
 ```
-⚠️ **`deviceInput` 在状态变化时触发**：条件（如 `= true`）决定**信号值**（真/假），**不是过滤**。灯变开时发"真"，灯变关时发"假"——状态一变就发，值随条件判定。曾被误解为"只在满足条件时才触发"，导致漏掉反向状态变化。
+⚠️ **`deviceInput` 的比较条件决定下游是否执行**：属性变化后，比较为真才向下游事件卡发信号。四分支双向同步（见 `references/patterns/synchronization.md`）的实机结果依赖这一点；同类卡片 `varChange` 已用临时规则实测（`EXP-20261210-02`）。要同时响应「开」和「关」，写两张卡（`= true` 和 `= false`），不要指望一张卡两种变化都触发。
 
 ### deviceInput - 设备触发（事件）
 ```json
@@ -324,7 +324,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 {"id":"$ID","type":"signalOr","cfg":{"name":"signalOr","version":1},"props":{},"inputs":{"input0":null,"input1":null},"outputs":{"output":["$NEXT.trigger"]}}
 ```
 ⚠️ 输入名格式必须是 `input` + 连续数字（input0, input1, ...）。
-⚠️ **`signalOr` 输出不能接到 `statusLast.input`**：`signalOr` 发出的是事件脉冲，不是持续状态；`statusLast` 需要测量"状态持续时长"，脉冲无法维持到 `timeout`。语义上属错误连线，不要用 `signalOr` 喂 `statusLast`。需要"多源任一持续 N 秒"时，先各自走状态链（如 `deviceGet` → `statusLast`）再由 `signalOr` 汇聚事件，或改用 `logicOr` 提供状态给 `statusLast`。
+⚠️ **`signalOr` 输出不能接到 `statusLast.input`**：`signalOr` 发出的是事件脉冲，不是持续状态；`statusLast` 需要测量"状态持续时长"，脉冲无法维持到 `timeout`。语义上属错误连线，不要用 `signalOr` 喂 `statusLast`。需要"多源任一持续 N 秒"时，各源先各自走 `statusLast` 再由 `signalOr` 汇聚事件，或改用 `logicOr` 提供状态给 `statusLast`。
 
 ### logicOr - 满足任一条件
 ```json
@@ -381,7 +381,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 ```json
 {"id":"$ID","type":"statusLast","cfg":{"name":"statusLast","version":1},"props":{"timeout":$MS},"inputs":{"input":null},"outputs":{"output":["$NEXT.trigger"]}}
 ```
-⚠️ **`statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲，无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 应来自**持续状态源**（如 `deviceGet.output`、`varGet.output`、`logicOr.output`、`timeRange.output` 等能维持状态的节点）。需要"多源任一持续 N 秒"时，各源先各自走 `statusLast`，再由 `signalOr` 汇聚事件；或用 `logicOr` 聚合状态后接 `statusLast.input`。
+⚠️ **`statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲，无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 应来自**状态型输出**：`deviceInput`（属性）、`varChange`、`timeRange`、`logicAnd` / `logicOr` / `logicNot`、`register`、`counter`、`statusLast`。`deviceGet`、`varGet` 的输出是事件，原生编辑器不允许接到状态输入。需要"多源任一持续 N 秒"时，各源先各自走 `statusLast`，再由 `signalOr` 汇聚事件；或用 `logicOr` 聚合状态后接 `statusLast.input`。
 ⚠️ **`statusLast` 再次触发需要状态翻转**：输入必须**先假后真**才能再次触发。**持续为真只触发一次**。曾导致恢复路径卡死——例如"持续有人 5 分钟发提醒"只在第一次满足时发，人一直坐着不会再发；要重复提醒得让输入状态先翻回假（人离开再回来）。
 
 ### eventSequence - 事件先后发生
@@ -416,7 +416,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 ```json
 {"id":"$ID","type":"varChange","cfg":{"name":"varChange","version":1},"props":{"scope":"global","id":"$VAR_ID","varType":"number","preload":true,"operator":">=","v1":$V1},"inputs":{},"outputs":{"output":["$NEXT.trigger"]}}
 ```
-⚠️ **`varChange` 在值变化时必然触发**：`between`（区间判断）等 operator 只是**卡内计算项**，**无论计算结果如何都输出信号**。曾被误解为"条件过滤"导致逻辑错误——它不做条件过滤，只是带计算的事件源。若要"只在区间内触发"，必须后接 `condition` 或 `logicAnd`/`logicOr` 做真正的过滤。
+⚠️ **`varChange` 只在值变化且比较为真时触发（已实测）**：变量依次变为 0、3、1、9、1 时，`= 1` 触发 2 次，`between 2 5` 触发 1 次（`EXP-20261210-02`）。比较本身就是过滤，不必再接 `condition`。作为状态源接 `condition.condition` 或逻辑卡时，提供的是比较结果的真假。
 
 ### varGet - 查询变量值
 ```json

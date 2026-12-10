@@ -106,8 +106,9 @@ test('@tts 宏展开为读音量、设音量、播报和恢复，并声明变量
 
 test('@pulse 宏先置 0 再置 1 并在保持后回 0', () => {
     const { nodes } = textToNodes('@pulse arr $homeArrival hold=3min', context());
-    assert.deepEqual(nodes.map((node) => [node.id, node.type]), [['arr', 'varSetNumber'], ['arrOn', 'varSetNumber'], ['arrHold', 'delay'], ['arrOff', 'varSetNumber']]);
-    assert.equal(nodes[2].props.timeout, 180000);
+    assert.deepEqual(nodes.map((node) => [node.id, node.type]), [['arr', 'varSetNumber'], ['arrGap', 'delay'], ['arrOn', 'varSetNumber'], ['arrHold', 'delay'], ['arrOff', 'varSetNumber']]);
+    assert.equal(nodes[1].props.timeout, 10);
+    assert.equal(nodes[3].props.timeout, 180000);
 });
 
 test('备注 Markdown 往返，并支持按段追加、替换和变更记录', () => {

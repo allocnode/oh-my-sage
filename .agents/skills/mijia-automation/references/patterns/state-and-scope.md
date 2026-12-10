@@ -83,3 +83,45 @@
 如果需求是“条件刚成立就执行”，条件更新本身也必须成为触发事件，不能只维护 register。
 
 两个状态谁后成立都应触发时，使用对称结构：`(A事件且B状态) 或 (B事件且A状态)`，再汇合动作。需要处理近同时到达、重复上报和动作去重。
+
+## 动作会改变自己的条件：人在与光照开灯
+
+灯光会改变光照传感器的读数，人在传感器的「有人/无人」也有判定时间。只写「有人且暗 → 开灯，无人 → 关灯」会出现三类问题：
+
+| 现象 | 原因 | 写法 |
+|---|---|---|
+| 灯刚因无人关掉，马上又进门，灯不亮 | 灯刚灭时光照还没降到阈值下，「有人」事件来时条件不满足，之后不会回补 | 「有人」事件同时接一路 `statusLast 2s`，两路经 `signalOr` 进 `condition.trigger`，过一会儿再判一次 |
+| 人一直在，天慢慢黑了，灯不亮 | 只有「有人」是触发，天黑本身不触发 | 对称结构：`暗` 事件且 `有人` 状态，也开灯 |
+| 手动关灯后马上又被打开 | 关灯让光照立刻跌破阈值，「变暗」事件且有人 → 开灯 | 「变暗」先过 `statusLast 30s` 再触发；另设本规则变量 `auto`，手动操作置 0、所有自动分支要求 `auto = 1`，`auto` 变 0 后持续一段时间再自动回 1 |
+
+```text
+var $R.auto number 1 "自动模式"
+occ   in <传感器> <有人无人> include [有人] -> occ2s, or1.input0
+occ2s last 2s -> or1.input1
+or1   signalOr -> c1
+dark  in <传感器> <光照> < 50 -> dark30, and1.input0
+autoS vchange $R.auto = 1 preload -> and1.input1, and2.input1, and3.input1
+and1  logicAnd -> c1.condition
+c1    condition -> or2.input0
+dark30 last 30s -> c2
+occS  in <传感器> <有人无人> include [有人] -> and2.input0
+and2  logicAnd -> c2.condition
+c2    condition -> or2.input1
+or2   signalOr -> on
+on    set <灯> 2/1 = true
+none  in <传感器> <有人无人> include [无人] -> and3.input0
+and3  logicAnd -> off
+off   set <灯> 2/1 = false
+btn   in <实体按键> <单击> -> man
+man   vset $R.auto = "0" -> tog
+tog   do <灯> <切换动作>
+back  vchange $R.auto = 0 -> rest
+rest  last 30s -> resume
+resume vset $R.auto = "1"
+```
+
+状态 `video`，结构已用真实人在传感器（`xiaomi.sensor_occupy.03`，有人无人 `2/1078`、光照 `2/1005`）和单开智能开关做过 `dryRun` 结构预览（`dryRun` 目前不做设备能力检查），未写入运行。注意：
+
+- 光照阈值、2 秒、30 秒都依赖传感器的上报间隔和判定时间，不同型号要实测。
+- 手动开关要能作为无线按键上报事件（开关设为无线模式或灯不由该路继电器供电），否则按键本身就切断了灯。
+- `auto` 恢复为 1 时，若此时已无人，关灯分支不会自动补执行；需要的话在恢复时再查一次有人状态。
