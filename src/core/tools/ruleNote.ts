@@ -144,17 +144,6 @@ export function markdownToNoteContents(md: string): Array<Record<string, unknown
     return linesToDelta(markdownToLines(md));
 }
 
-/** 两份备注渲染后是否一致（忽略片段拆分方式和末尾空行） */
-export function sameNoteText(contents: unknown, md: string): boolean {
-    const current = deltaToLines(contents);
-    if (!current) return false;
-    try {
-        return JSON.stringify(current) === JSON.stringify(markdownToLines(md));
-    } catch {
-        return false;
-    }
-}
-
 export function noteHeight(md: string): number {
     const count = markdownToLines(md).length;
     return Math.max(NOTE_MIN_HEIGHT, count * LINE_HEIGHT + NOTE_PADDING);

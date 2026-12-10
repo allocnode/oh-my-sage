@@ -10,7 +10,6 @@ import { summarizeGraph, graphHash, layoutHash } from "../core/index.js";
 
 // 响应格式枚举
 export const ResponseFormatSchema = z.enum(["markdown", "json"]);
-export type ResponseFormat = z.infer<typeof ResponseFormatSchema>;
 
 // ==================== 输出卫生 ====================
 
@@ -105,44 +104,6 @@ export function jsonResult(data: Record<string, unknown>, options: TextResultOpt
 /** 错误结果（仅 content） */
 export function errorResult(error: unknown, context: string): CallToolResult {
   return textResult(handleError(error, context), undefined, true);
-}
-
-/**
- * 格式化 Markdown 输出
- */
-export function formatMarkdown(data: unknown, title: string): string {
-  if (typeof data !== "object" || data === null) {
-    return String(data);
-  }
-
-  if (Array.isArray(data)) {
-    if (data.length === 0) return `## ${title}\n\n无数据`;
-    const lines = [`## ${title}`, ""];
-    for (const item of data) {
-      if (typeof item === "object" && item !== null) {
-        lines.push(`- ${JSON.stringify(item)}`);
-      } else {
-        lines.push(`- ${item}`);
-      }
-    }
-    return lines.join("\n");
-  }
-
-  const obj = data as Record<string, unknown>;
-  const lines = [`## ${title}`, ""];
-
-  for (const [key, value] of Object.entries(obj)) {
-    if (typeof value === "object" && value !== null) {
-      lines.push(`### ${key}`);
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        lines.push(`- **${k}**: ${JSON.stringify(v)}`);
-      }
-    } else {
-      lines.push(`- **${key}**: ${JSON.stringify(value)}`);
-    }
-  }
-
-  return lines.join("\n");
 }
 
 /**

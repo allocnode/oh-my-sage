@@ -68,11 +68,6 @@ export function invalidateGraph(gateway: GatewayClient, id: string): void {
     cacheOf(gateway).graphs.delete(id);
 }
 
-/** 清空某个网关连接的全部缓存（测试或重新登录时用） */
-export function clearGatewayCache(gateway: GatewayClient): void {
-    caches.delete(gateway);
-}
-
 /** 有界并发 map，结果按输入顺序返回；单项失败返回 null 而不是整体失败 */
 async function settleLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<Array<R | null>> {
     const results = new Array<R | null>(items.length).fill(null);

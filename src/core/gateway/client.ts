@@ -544,10 +544,6 @@ export class GatewayClient {
         });
     }
 
-    async getDeviceList(): Promise<unknown> {
-        return this.callApi('getDevList', {}, 10000);
-    }
-
     async close(): Promise<void> {
         this.connected = false;
         this.secureEstablished = false;
