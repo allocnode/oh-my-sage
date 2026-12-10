@@ -73,6 +73,7 @@ export class GraphDraftStore {
             existing.set(copy.id, copy);
             appended++;
         }
+        if (candidate.length > MAX_DRAFT_NODES) throw new Error(`草稿最多允许 ${MAX_DRAFT_NODES} 个节点`);
         if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error('规则草稿不能超过 2 MiB');
         draft.nodes = candidate;
         this.touch(draft);

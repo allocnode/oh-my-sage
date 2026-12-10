@@ -111,3 +111,11 @@ test('复杂规则草稿拒绝过大的单批节点数据', () => withStore((dra
     oversized.props = { value: 'x'.repeat(129 * 1024) };
     assert.throws(() => drafts.append(id, [oversized]), /128 KiB/);
 }));
+
+test('追加节点同样受草稿节点数上限约束，超限时草稿不变', () => withStore((drafts) => {
+    const id = drafts.begin({ name: 'test' });
+    const nodes = Array.from({ length: 500 }, (_, index) => node(`n${index}`));
+    assert.deepEqual(drafts.append(id, nodes), { nodeCount: 500, appended: 500 });
+    assert.throws(() => drafts.append(id, [node('extra')]), /最多允许 500 个节点/);
+    assert.equal(drafts.status(id).nodeIds.length, 500);
+}));
