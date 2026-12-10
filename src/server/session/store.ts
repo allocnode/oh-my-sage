@@ -49,6 +49,21 @@ interface SessionIndex {
     sessions: SessionMeta[];
 }
 
+/** Session ID 格式，与 generateId 生成的一致：session_<时间戳>_<小写字母数字> */
+const SESSION_ID_PATTERN = /^session_\d+_[a-z0-9]+$/;
+
+export function isValidSessionId(id: unknown): id is string {
+    return typeof id === 'string' && SESSION_ID_PATTERN.test(id);
+}
+
+/** Session ID 格式不合法（可能是路径穿越尝试） */
+export class InvalidSessionIdError extends Error {
+    constructor(id: string) {
+        super(`无效的 Session ID: ${id}`);
+        this.name = 'InvalidSessionIdError';
+    }
+}
+
 /**
  * Session Store 类
  */
@@ -77,9 +92,10 @@ export class SessionStore {
     }
 
     /**
-     * 获取 Session 文件路径
+     * 获取 Session 文件路径（ID 不合法时抛错，防止路径穿越）
      */
     private getSessionPath(sessionId: string): string {
+        if (!isValidSessionId(sessionId)) throw new InvalidSessionIdError(sessionId);
         return path.join(this.baseDir, `${sessionId}.jsonl`);
     }
 
@@ -325,8 +341,9 @@ export class SessionStore {
     async clearAll(): Promise<void> {
         const index = this.readIndex();
 
-        // 删除所有 Session 文件
+        // 删除所有 Session 文件（跳过 ID 不合法的旧索引项）
         for (const session of index.sessions) {
+            if (!isValidSessionId(session.id)) continue;
             const sessionPath = this.getSessionPath(session.id);
             if (fs.existsSync(sessionPath)) {
                 fs.unlinkSync(sessionPath);

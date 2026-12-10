@@ -7,7 +7,7 @@ import {NextRequest} from 'next/server';
 import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
 import {Agent} from '@/server/agent/agent';
 import {getModelConfigFromEnv} from '@/server/ai/model';
-import {getSessionStore} from '@/server/session/store';
+import {getSessionStore, InvalidSessionIdError, isValidSessionId} from '@/server/session/store';
 
 export const runtime = 'nodejs';
 
@@ -41,6 +41,12 @@ export async function POST(request: NextRequest) {
 
         // 如果有 sessionId，加载历史
         if (sessionId) {
+            if (!isValidSessionId(sessionId)) {
+                return new Response(
+                    JSON.stringify({error: '无效的 Session ID'}),
+                    {status: 400, headers: {'Content-Type': 'application/json'}}
+                );
+            }
             await agent.loadSession(sessionId);
         } else {
             // 如果没有 sessionId，创建一个新的
@@ -76,6 +82,12 @@ export async function POST(request: NextRequest) {
         });
 
     } catch (error) {
+        if (error instanceof InvalidSessionIdError) {
+            return new Response(
+                JSON.stringify({error: error.message}),
+                {status: 400, headers: {'Content-Type': 'application/json'}}
+            );
+        }
         console.error('Chat API error:', error);
         return new Response(
             JSON.stringify({error: String(error)}),
