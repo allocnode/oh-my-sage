@@ -5,6 +5,7 @@
 | 需求 | 读取 |
 |---|---|
 | 节点字段、端口、完整 JSON 结构 | [mijia-complete-reference.md](mijia-complete-reference.md) |
+| 紧凑文本格式、宏、var 声明 | [rule-text-format.md](rule-text-format.md) |
 | 变量保存状态、局部/全局作用域、查询新鲜度、触发与状态时序、时间窗寄存器 | [patterns/state-and-scope.md](patterns/state-and-scope.md) |
 | 运算、取整、小数、量程转换 | [patterns/numeric-transforms.md](patterns/numeric-transforms.md) |
 | 多传感器、最值、至少满足 k 个、求和兜底、否则与状态组合 | [patterns/aggregation-and-thresholds.md](patterns/aggregation-and-thresholds.md) |

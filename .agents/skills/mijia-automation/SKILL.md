@@ -234,7 +234,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 
 ### 修改已有规则：用紧凑文本，一条规则一读一写
 
-读写已有规则时优先使用 [规则文本格式](../../../docs/rule-text-format.md)，不要来回传节点 JSON。MCP 与 Web Agent 都有这组工具，参数相同；下文写 MCP 工具名，Web Agent 去掉 `mijia_` 前缀即可（`get_graph`、`patch_graph`、`put_graph_text`、`query_rules`、`get_log`、`check_layout`）。
+读写已有规则时优先使用 [规则文本格式](references/rule-text-format.md)，不要来回传节点 JSON。MCP 与 Web Agent 都有这组工具，参数相同；下文写 MCP 工具名，Web Agent 去掉 `mijia_` 前缀即可（`get_graph`、`patch_graph`、`put_graph_text`、`query_rules`、`get_log`、`check_layout`）。
 
 1. **读**：`mijia_get_graph {id, format:"text"}` 一次拿到备注（Markdown）和全部节点（一行一个）以及 `hash`。大规则只看相关部分：`focus:["节点ID"], depth:1`。已读过且只想确认没变：`ifNoneMatch:<hash>`。
 2. **找引用**：「谁在读某变量 / 谁在写某设备属性」用 `mijia_query_rules {variable:"$livingOccupied"}` 或 `{device:"客厅音箱", property:"2/1"}`，不要逐条读规则。

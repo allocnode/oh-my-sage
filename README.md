@@ -180,7 +180,7 @@ chk get 客厅吸顶灯 2/1 = true -> off
 off set 客厅吸顶灯 2/1 = false
 ```
 
-定时和时间段可以写 `days=workday`（法定工作日）、`days=holiday`（法定节假日）或 `days=1,2,3`（每周几），与米家 App 的选项一致。改写规则时如果日期设置被改掉（比如法定工作日变成每天），返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](docs/rule-text-format.md)。
+定时和时间段可以写 `days=workday`（法定工作日）、`days=holiday`（法定节假日）或 `days=1,2,3`（每周几），与米家 App 的选项一致。改写规则时如果日期设置被改掉（比如法定工作日变成每天），返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md)。
 
 ## MCP 工具列表
 
@@ -368,7 +368,7 @@ src/app/ src/components/ src/server/  网页版
 deploy/       常驻服务脚本与 Docker，见 deploy/README.md
 ```
 
-更多文档：[部署指南](deploy/README.md) · [规则文本格式](docs/rule-text-format.md) · [网关参考](ref/GUIDE.md)
+更多文档：[部署指南](deploy/README.md) · [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md) · [网关参考](ref/GUIDE.md)
 
 ## License
 

@@ -206,7 +206,7 @@ export function registerGraphTools(
       title: "获取规则详情",
       description: `获取指定自动化规则，并返回 hash（修改时传给 baseHash 防止覆盖他人修改）。
 
-  - format="text"（推荐）：紧凑文本，一行一个节点，备注为 Markdown；体积约为 JSON 摘要的一半，可直接用于 mijia_patch_graph 的 add/replace 和 mijia_put_graph_text。语法见 mijia-automation Skill 的「规则文本格式」。
+  - format="text"（推荐）：紧凑文本，一行一个节点，备注为 Markdown；体积约为 JSON 摘要的一半，可直接用于 mijia_patch_graph 的 add/replace 和 mijia_put_graph_text。语法见 mijia-automation Skill 的 references/rule-text-format.md。
   - focus + depth：只返回这些节点及其上下游 depth 步内的节点（文本格式），读大规则时首选
   - ifNoneMatch：传入已知 hash，未变化时只返回 {unchanged:true, hash}
   - detail="summary"（默认，兼容旧用法）：紧凑 JSON 摘要
@@ -466,7 +466,7 @@ export function registerGraphTools(
 
 参数：
   - name (string): 规则名称
-  - text (string, 推荐): 紧凑文本（见 mijia-automation Skill 的「规则文本格式」），支持 var 声明与 @tts/@pulse 宏，与 nodes 二选一
+  - text (string, 推荐): 紧凑文本（见 mijia-automation Skill 的 references/rule-text-format.md），支持 var 声明与 @tts/@pulse 宏，与 nodes 二选一
   - nodes (array): 节点列表，包含触发器、条件、动作等（必须符合 mijia-automation Skill 中的模板规范）
   - variables (array, optional): 同时创建的本规则变量；节点中使用 scope="rule"，系统会替换为真实作用域
   - enable (boolean, optional): 是否立即启用，默认 true

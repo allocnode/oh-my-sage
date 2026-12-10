@@ -8,7 +8,7 @@
  * 并逐个节点校验「解码(编码(节点)) == 节点」，不一致时退回完整 JSON 写法。
  * 卡片坐标 cfg.pos 不进入文本，写回时按节点 ID 保留原坐标。
  *
- * 语法摘要（完整说明见 docs/rule-text-format.md）：
+ * 语法摘要（完整说明见 .agents/skills/mijia-automation/references/rule-text-format.md）：
  *   id in   <did> 2/1 = true [preload]         deviceInput 属性
  *   id in   <did> 3.e1012 [args=[...]]         deviceInput 事件
  *   id get  <did> 2/1 = false                  deviceGet
