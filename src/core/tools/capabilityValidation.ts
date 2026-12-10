@@ -45,9 +45,11 @@ function validScalar(value: unknown, dtype: string): boolean {
     return !/^u?int\d*$/.test(dtype) || Number.isInteger(value);
 }
 
-// 浮点步进取模带容差判断：JS 浮点精度下 (85 - 0) % 0.1 === 0.0999...，严格取模会把合法值误判为越界
+// 浮点步进取模带容差判断：JS 浮点精度下 (85 - 0) % 0.1 === 0.0999...，严格取模会把合法值误判为越界。
+// step 不是正数（0、负数、缺失）时取模没有意义，只检查上下限
 function inRange(value: number, range: { min: number; max: number; step: number }): boolean {
     if (value < range.min || value > range.max) return false;
+    if (!(range.step > 0)) return true;
     const mod = (value - range.min) % range.step;
     return mod < 1e-6 || range.step - mod < 1e-6;
 }
@@ -127,22 +129,24 @@ function variableReferences(nodes: GraphNode[]): VariableReference[] {
     };
 
     for (const node of nodes) {
-        const declaredType = node.props.varType === 'string' || node.props.dtype === 'string' ? 'string' : 'number';
+        const props = node.props as Record<string, unknown> | undefined;
+        if (!props || typeof props !== 'object') continue;
+        const declaredType = props.varType === 'string' || props.dtype === 'string' ? 'string' : 'number';
         const resultType = node.type === 'varSetString' ? 'string' : ['varSetNumber', 'deviceInputSetVar', 'deviceGetSetVar', 'varChange', 'varGet'].includes(node.type) ? declaredType : undefined;
-        if (resultType) add(node, node.props, resultType);
-        if (node.type === 'deviceOutput' && typeof node.props.aiid !== 'number') {
-            const dtype = node.props.dtype;
-            add(node, node.props, dtype === 'string' ? 'string' : dtype === 'number' ? 'number' : undefined);
+        if (resultType) add(node, props, resultType);
+        if (node.type === 'deviceOutput' && typeof props.aiid !== 'number') {
+            const dtype = props.dtype;
+            add(node, props, dtype === 'string' ? 'string' : dtype === 'number' ? 'number' : undefined);
         }
-        if (node.type === 'deviceOutput' && Array.isArray(node.props.ins)) for (const input of node.props.ins) {
+        if (node.type === 'deviceOutput' && Array.isArray(props.ins)) for (const input of props.ins) {
             const dtype = input && typeof input === 'object' ? (input as Record<string, unknown>).dtype : undefined;
             add(node, input, dtype === 'string' ? 'string' : dtype === 'number' ? 'number' : undefined);
         }
-        if (node.type === 'deviceInputSetVar' && Array.isArray(node.props.arguments)) for (const argument of node.props.arguments) {
+        if (node.type === 'deviceInputSetVar' && Array.isArray(props.arguments)) for (const argument of props.arguments) {
             const dtype = argument && typeof argument === 'object' ? (argument as Record<string, unknown>).dtype : undefined;
             add(node, argument, dtype === 'string' ? 'string' : 'number');
         }
-        if (Array.isArray(node.props.elements)) for (const element of node.props.elements) {
+        if (Array.isArray(props.elements)) for (const element of props.elements) {
             if (element && typeof element === 'object' && (element as Record<string, unknown>).type === 'var') add(node, element, node.type === 'varSetNumber' ? 'number' : undefined);
         }
     }
@@ -206,6 +210,8 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
     const errors: ValidationError[] = [];
     const warnings: ValidationError[] = [];
     for (const node of nodes) {
+        // 缺少 props 的节点无法检查，直接判为无效（不能抛错）
+        if (!node.props || typeof node.props !== 'object') { errors.push(error(node, 'missing_props', 'props 缺失（必须为 {}）')); continue; }
         if (!['deviceInput', 'deviceGet', 'deviceOutput', 'deviceInputSetVar', 'deviceGetSetVar'].includes(node.type)) continue;
         const props = node.props;
         const did = props.did;
@@ -213,7 +219,7 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
         if (typeof did === 'string' && options.reportedDids?.has(did)) continue;
         if (typeof did !== 'string' || !devices.has(did)) { errors.push(error(node, 'unknown_device', `找不到设备 ${String(did)}`)); continue; }
         const device = devices.get(did)!;
-        if (node.cfg.urn !== device.urn) { errors.push(error(node, 'urn_mismatch', `节点 URN 与设备 ${did} 的 URN 不一致`)); continue; }
+        if (node.cfg?.urn !== device.urn) { errors.push(error(node, 'urn_mismatch', `节点 URN 与设备 ${did} 的 URN 不一致`)); continue; }
         const siid = props.siid;
         if (typeof siid !== 'number') { errors.push(error(node, 'missing_siid', '缺少 siid')); continue; }
         if ((node.type === 'deviceInput' || node.type === 'deviceInputSetVar') && typeof props.eiid === 'number') {
@@ -268,7 +274,7 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
 }
 
 export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClient, graph: Graph, options?: VariableValidationOptions): Promise<CapabilityValidationReport> {
-    const dids = [...new Set(graph.nodes.map((node) => node.props.did).filter((did): did is string => typeof did === 'string'))];
+    const dids = [...new Set(graph.nodes.map((node) => node.props?.did).filter((did): did is string => typeof did === 'string'))];
     // 变量校验只依赖网关变量表，与设备能力拉取互不依赖，同时开始
     const variableErrors = validateGraphVariablesWithGateway(gateway, graph.nodes, options);
     variableErrors.catch(() => undefined);

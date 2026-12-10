@@ -112,3 +112,30 @@ test('缺少 URN 或 Spec 读取失败的设备只在整图层面报一次，不
         clearMiotSpecCache();
     }
 });
+test('节点缺少 props 时判为无效且不抛错', async () => {
+    const gateway = {
+        async callApi(method: string): Promise<unknown> {
+            if (method === 'getDevList') return { devList: {} };
+            return {};
+        },
+    } as unknown as GatewayClient;
+    const graph = { id: 'g', cfg: {}, nodes: [{ id: 'bad', type: 'deviceOutput', cfg: {}, inputs: {}, outputs: {} }] } as unknown as Graph;
+    const report = await validateGraphCapabilitiesWithGateway(gateway, graph);
+    assert.equal(report.valid, false);
+    assert.equal(report.errors[0].type, 'missing_props');
+    const local = validateGraphCapabilities([{ id: 'v', type: 'varSetNumber', cfg: {}, inputs: {}, outputs: {} } as unknown as GraphNode], new Map());
+    assert.equal(local.valid, false);
+    assert.equal(local.errors[0].type, 'missing_props');
+});
+
+test('范围 step 不是正数时只检查上下限', () => {
+    const device = {
+        urn: 'urn:test:fan',
+        properties: [{ siid: 2, piid: 3, desc: 'Speed', dtype: 'uint8', access: ['read', 'write'], range: { min: 1, max: 10, step: 0 } }],
+        events: [],
+        actions: [],
+    };
+    const node = { id: 'set', type: 'deviceOutput', cfg: { urn: 'urn:test:fan' }, props: { did: 'fan', siid: 2, piid: 3, value: 7 }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([node], new Map([['fan', device]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...node, props: { ...node.props, value: 11 } }], new Map([['fan', device]])).valid, false);
+});
