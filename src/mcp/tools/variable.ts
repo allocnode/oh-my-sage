@@ -5,7 +5,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { GatewayManager } from "../../core/gateway/manager.js";
-import { getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig } from "../../core/index.js";
+import { getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, coerceVariableValue } from "../../core/index.js";
 import {
   ResponseFormatSchema,
   formatJson,
@@ -18,15 +18,18 @@ import {
 export const CreateVariableToolInputSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9]+$/, "id 必须是纯字母数字，不能含下划线/连字符").describe("变量ID，纯字母数字"),
   type: z.enum(["number", "string"]).describe("变量类型"),
-  value: z.union([z.string(), z.number()]).describe("初始值"),
+  // number 放在前面：部分客户端按 anyOf 的第一个类型转换参数，string 在前时数字会被当作字符串传来
+  value: z.union([z.number(), z.string()]).describe("初始值；type=number 时传数字"),
   name: z.string().trim().min(1, "name 不能为空").optional().describe("显示名称，可选，默认与 id 相同"),
   scope: z.string().default("global").describe("变量作用域，默认 global"),
 });
 
-export const CreateVariableInputSchema = CreateVariableToolInputSchema.refine(
-  ({ type, value }) => typeof value === type,
-  { message: "value 必须与 type 匹配", path: ["value"] }
-);
+export const CreateVariableInputSchema = CreateVariableToolInputSchema
+  .transform((input) => ({ ...input, value: coerceVariableValue(input.type, input.value) }))
+  .refine(
+    ({ type, value }) => typeof value === type,
+    { message: "value 必须与 type 匹配", path: ["value"] }
+  );
 
 const VARIABLE_HINT = "变量过多，请用 mijia_get_variable_value 按 id 单独查询";
 
@@ -92,7 +95,7 @@ export function registerVariableTools(
   - scope (string, optional): 变量作用域，默认 "global"`,
       inputSchema: z.object({
         id: z.string().describe("变量ID"),
-        value: z.union([z.string(), z.number()]).describe("变量值"),
+        value: z.union([z.number(), z.string()]).describe("变量值"),
         scope: z.string().default("global").describe("变量作用域，默认 global"),
       }),
       annotations: {
@@ -144,11 +147,12 @@ export function registerVariableTools(
         if (!parsed.success) {
           return textResult(parsed.error.issues.map((issue) => issue.message).join("；"), undefined, true);
         }
+        const input = parsed.data;
         gatewayManager.ensureConnected();
-        const result = await createVariable(gatewayManager.gateway!, id, type, value, name, scope);
+        const result = await createVariable(gatewayManager.gateway!, input.id, input.type, input.value, input.name, input.scope);
         if (!result.success) return errorResult(new Error(result.error), "create_variable");
 
-        return textResult(result.message || `变量 ${id} 创建成功`, { success: true, id, type, value, scope });
+        return textResult(result.message || `变量 ${id} 创建成功`, { success: true, id, type, value: input.value, scope: input.scope });
       } catch (error) {
         return errorResult(error, "create_variable");
       }

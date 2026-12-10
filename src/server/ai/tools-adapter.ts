@@ -7,7 +7,7 @@ import {z} from 'zod';
 import {tool} from 'ai';
 import {jsonSchema, type Schema, zodSchema} from '@ai-sdk/ui-utils';
 import {GatewayClient} from '@/core';
-import {callGatewayApi, getDevices, getDevice, getGraphs, getGraph, createGraph, updateGraph, deleteGraph, toggleGraph, getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, validateGraph, validateGraphCapabilitiesWithGateway, getGraphText, patchGraphV2, putGraphText, queryRules, getGraphLog, checkGraphLayout, graphHash} from '@/core';
+import {callGatewayApi, getDevices, getDevice, getGraphs, getGraph, createGraph, updateGraph, deleteGraph, toggleGraph, getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, coerceVariableValue, validateGraph, validateGraphCapabilitiesWithGateway, getGraphText, patchGraphV2, putGraphText, queryRules, getGraphLog, checkGraphLayout, graphHash} from '@/core';
 import {getSkillByName, formatSkillContent, readSkillFile, getSkillCatalog} from '../skills/loader';
 
 // ==================== 规则修改参数 ====================
@@ -353,7 +353,7 @@ export function createCoreTools(gateway: GatewayClient) {
             description: '设置变量的值',
             parameters: z.object({
                 id: z.string().describe('变量ID'),
-                value: z.union([z.string(), z.number()]).describe('变量值'),
+                value: z.union([z.number(), z.string()]).describe('变量值'),
                 scope: z.string().optional().describe('变量作用域'),
             }),
             execute: async ({id, value, scope = 'global'}) => {
@@ -363,8 +363,9 @@ export function createCoreTools(gateway: GatewayClient) {
 
         create_variable: defineTool({
             description: '创建自动化变量',
-            parameters: z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.enum(['number', 'string']), value: z.union([z.number(), z.string()]), name: z.string().trim().min(1).optional(), scope: z.string().optional()}),
-            execute: async ({id, type, value, name, scope = 'global'}) => {
+            parameters: z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.enum(['number', 'string']), value: z.union([z.number(), z.string()]).describe('初始值；type=number 时传数字'), name: z.string().trim().min(1).optional(), scope: z.string().optional()}),
+            execute: async ({id, type, value: raw, name, scope = 'global'}) => {
+                const value = coerceVariableValue(type, raw);
                 if (typeof value !== type) return {success: false, error: 'value 必须与 type 匹配'};
                 return createVariable(gateway, id, type, value, name, scope);
             },

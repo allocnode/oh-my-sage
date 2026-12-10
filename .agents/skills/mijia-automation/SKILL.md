@@ -50,13 +50,13 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 关键规则：
 
-- ⚠️ **`mijia_create_variable` 的 `type: "number"` 有 bug**：数字类型始终报"value 必须与 type 匹配"，字符串类型正常。**创建数字变量优先走 `mijia_patch_graph` 的 `variables` 参数**（规则变量声明）；`mijia_create_variable` 仅在确认是字符串变量或测试 API 行为时使用。
-- **推荐的标准做法**（数字和字符串都支持）：
+- 单独的全局变量用 `mijia_create_variable` 创建，数字和字符串都支持；`type: "number"` 时 `value` 传数字（客户端把数字当字符串传来时，数字字符串会自动转成数字，非数字会被拒绝）。
+- 规则自己的变量随规则一起声明更省事：
   ```
   mijia_patch_graph (修改规则)
     → variables: [{id: "testNum01", name: "显示名", scope: "rule", type: "number", value: 0}]
   ```
-  `scope: "rule"` 表示本规则变量。变量 ID 只需满足下方的 `^[a-zA-Z0-9]+$`，没有固定前缀或长度要求。两种方式创建的变量在 UI 都正常显示（早期"变量已丢失"问题已不再复现）。
+  `scope: "rule"` 表示本规则变量。变量 ID 只需满足下方的 `^[a-zA-Z0-9]+$`，没有固定前缀或长度要求。两种方式创建的变量在 UI 都正常显示。
 - `mijia_set_variable` 只修改已存在变量，不会自动创建。
 - `varSetNumber`、`varSetString`、`deviceInputSetVar` 和 `deviceGetSetVar` 只写已存在变量，不能用作变量创建器。
 - 变量 ID 必须匹配 `^[a-zA-Z0-9]+$`，不能含下划线、连字符或中文；显示名称 `name` 可以包含中文。
@@ -69,7 +69,7 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 - 作用域名 = `R` + **规则 ID**（原样拼接）。例：规则 `1700000000000` → 作用域 `R1700000000000`。可用 `mijia_call_api getVarScopeList` 核对。
 - 节点里写 `"scope": "rule"` 会被替换成真实作用域的，**只有**新建规则的工具：`mijia_create_graph` 和 `mijia_graph_draft_begin`（草稿提交时创建规则）。
 - `mijia_patch_graph` 的 `variables` 参数可以为已有规则新增变量，但只替换 **`variables` 声明里**的 `scope: "rule"`；节点本身不会被改写。补丁里的节点必须用紧凑文本的 `$R.变量名`，或在 JSON 节点里写真实作用域 `R<规则ID>`。
-- `mijia_update_graph` 没有 `variables` 参数，也不会替换节点里的 `"scope": "rule"`。旧的"必须先单独调用 `mijia_create_variable` 并显式传真实作用域字符串"在数字变量场景**不要再走**（见上方 bug 说明），改用 `mijia_patch_graph` 的 `variables`。
+- `mijia_update_graph` 没有 `variables` 参数，也不会替换节点里的 `"scope": "rule"`；用它时先用 `mijia_create_variable` 以真实作用域 `R<规则ID>` 建好变量，或改用 `mijia_patch_graph` 的 `variables`。
 
 ### 工具缺失或写入失败时
 

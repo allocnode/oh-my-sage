@@ -1117,25 +1117,20 @@ deviceInput → condition1
 
 ## 变量类节点
 
-**⚠️ 变量创建方式选择（实测踩坑）**：
+**变量创建方式**：
 
-| 创建方式 | number（数字） | string（字符串） | UI 显示 |
-|----------|---------------|-----------------|---------|
-| `mijia_create_variable`（API 创建变量） | ❌ 报"value 必须与 type 匹配" | ✅ 成功 | ✅ 正常显示 |
-| `mijia_patch_graph`（规则变量声明 `variables`） | ✅ 成功 | ✅ 成功 | ✅ 正常显示 |
+| 创建方式 | 适用 | number / string | UI 显示 |
+|----------|------|-----------------|---------|
+| `mijia_create_variable` | 全局变量，或已知作用域的变量 | ✅ / ✅（`type: "number"` 时 `value` 传数字；数字字符串会自动转成数字） | ✅ 正常显示 |
+| `mijia_patch_graph` 的 `variables` | 某条规则自己的变量 | ✅ / ✅ | ✅ 正常显示 |
 
-**两个结论**：
-1. `mijia_create_variable` 的 `type: "number"` 有 bug——数字类型始终报"value 必须与 type 匹配"，字符串类型正常。**创建数字变量请用 `mijia_patch_graph` 的 `variables` 参数**。
-2. 早期"变量已丢失"问题已解决——现在无论哪种方式创建，UI 都正常显示。之前可能是命名格式、缓存或网关版本差异导致，现已不再复现。
-
-**标准做法**：
+本规则变量的标准做法：
 ```
 mijia_patch_graph (修改规则)
   → variables: [{id: "testNum01", name: "显示名", scope: "rule", type: "number", value: 0}]
 ```
 - 变量 ID 只需匹配 `^[a-zA-Z0-9]+$`，没有固定前缀或长度要求
 - `scope: "rule"` 表示本规则变量
-- 数字和字符串都支持
 
 ### deviceInputSetVar — 设备触发赋值
 
