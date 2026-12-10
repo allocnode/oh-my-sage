@@ -85,14 +85,6 @@ export class Agent {
     }
 
     /**
-     * 加载 Session 历史到 messages
-     */
-    async loadSession(sessionId: string): Promise<void> {
-        this.sessionId = sessionId;
-        await this.reloadMessages();
-    }
-
-    /**
      * 从 sessionStore 重新加载消息到 messages
      * 确保 this.messages 与 sessionStore 一致
      *
