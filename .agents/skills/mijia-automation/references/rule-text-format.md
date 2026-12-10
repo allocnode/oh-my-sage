@@ -42,9 +42,10 @@
 | `a condition`、`a signalOr`、`a onLoad` 等 | 没有参数的节点直接写类型名 |
 
 - **设备**可以写 did，也可以写设备名称（名称含空格时加双引号）。名称不唯一时会报错并列出候选。
-- **比较**支持 `=`、`!=`、`>`、`>=`、`<`、`<=`、`include [1,2]`、`between 1 5`。
+- **比较**支持 `=`、`!=`、`>`、`>=`、`<`、`<=`、`include [1,2]`、`between 1 5`。`include` 只用于整数型设备属性（`in`、`get` 的 int 属性，枚举属性必须用它）；`vget`、`vchange` 以及 float、bool、string 属性不能用 `include`。
 - **变量**：`$名` 是全局变量，`$R.名` 是本规则变量，`$作用域.名` 是其他作用域的变量。
-- **时长**单位：`ms`、`s`、`min`、`h`。
+- **时长**单位：`ms`、`s`、`min`、`h`。`h` 写入为原生编辑器的单位 `hour`（`cfg.unit:"hour"`），读回仍显示为 `h`；旧规则里保存的 `cfg.unit:"h"` 也能原样读写。`last`（statusLast）的时长必须大于 0，`eventSequence` 的 `timeout` 也不能为 0，网关不接受，解析时就会报错。
+- **日出日落偏移**必须是整数分钟（如 `sunset -30`），写小数会报错。
 - **日期过滤**（`range`、`at`、`sunset`/`sunrise` 通用）：不写 `days=` 为每天（`filter:{day:[0..6]}`）；`days=1,2,3` 为每周几（0=周日）；`days=workday` 为法定工作日（`filter:{inHoliday:false}`），`days=holiday` 为法定节假日（`filter:{inHoliday:true}`），与米家 App 的选项一致。改写已有定时节点时务必带上原来的 `days=`，否则会变成每天；`mijia_patch_graph` / `mijia_put_graph_text` 发现日期过滤语义变化时会在返回值 `warnings` 里提示。
 
 ## 连线
@@ -55,11 +56,16 @@ range range 16:00:00-20:59:59 -> cond.condition
 wait delay 1.5s -> speak, restDelay
 ```
 
-- `|` 分隔第一、第二个输出端口：varGet/deviceGet 是 `output | output2`，condition 是 `met | unmet`；modeSwitch 按位置依次是 `output0 | output1 | …`。
+- `|` 分隔第一、第二个输出端口：varGet/deviceGet 是 `output | output2`，condition 是 `met | unmet`；modeSwitch 没有固定端口，`|` 按位置依次对应 `output0 | output1 | output2 | …`，有几段就声明几个端口（空段也占一个模式）。
 - 逗号分隔同一端口的多个目标。
 - 目标只写节点 ID 时，自动使用目标的默认输入端口：delay、varGet、varSet 等为 `input`，deviceOutput、condition 为 `trigger`，loop 为 `start`，onlyNTimes/counter 为 `input`，register 为 `setTrue`。
-- 其他端口必须写明，例如 `cond.condition`、`loopL.stop`、`or1.input1`、`ntimes1.zero`。
+- 其他端口必须写明，例如 `cond.condition`、`loopL.stop`、`or1.input1`、`ntimes1.zero`。连到目标没有声明的端口、或连到没有输入端口的节点（in、at、range、vchange、onLoad 等）会被拒绝写入。
 - 少见的输出端口用 `端口名: 目标` 的写法。
+- 两条线接到同一个输入端口时网关可以运行，但米家 App 的原生编辑器不允许这样连，App 里将无法再编辑这条规则；写入时会在 `warnings` 里提示，建议先接到 `signalOr` 再汇合。
+
+## 注释
+
+整行以 `#` 开头（前面可以有空格）的行是注释，解析时跳过，可以写在任意两行节点之间。注释不会保存到网关：`mijia_get_graph` 读回、`scripts/rules.mjs push` 写入后刷新本地文件时都不再有注释，需要长期保留的说明请写进备注（`<<< ... >>>`）。行尾注释不支持（`#` 及其后的内容会被当作参数）；备注块内部以 `#` 开头的行是备注正文，不是注释。
 
 ## 备注
 
@@ -95,6 +101,10 @@ odd set lamp1 2/1 = false +{"cfg":{"version":0}}
 
 完全无法简写的节点写成 `节点ID raw {完整JSON}`。写入时这两种都会原样保留。
 
+## 预览（dryRun）
+
+`mijia_patch_graph` 和 `mijia_put_graph_text` 的 `dryRun:true` 只解析文本、做结构校验（连线、端口、ID 等）和卡片布局检查，返回改动明细后就停止：不做设备能力校验（属性是否存在、读写权限、取值范围），不检查引用的变量是否存在，也不创建变量。预览通过不代表正式写入一定成功，正式写入时会再做全部校验。
+
 ## 变量声明与宏
 
 ```text
@@ -103,7 +113,7 @@ var $R.at number 0 "清空时间"
 @tts hi 客厅音箱 volume=50 text=$R.sayText restore=40s -> after
 ```
 
-- `var`：写入前若变量不存在就创建，已存在且类型一致时跳过。写入失败会删除本次新建的变量。
+- `var`：写入前若变量不存在就创建，已存在且类型一致时跳过。写入失败会删除本次新建的变量。用 `mijia_create_graph` 的 `text` 新建规则时，`var` 只能声明本规则变量 `$R.名`；全局或其他作用域的变量要先用 `mijia_create_variable` 建好。
 - `@pulse 前缀 $变量 hold=时长`：变量先置 0，隔 10 毫秒再置 1（同一条执行链里连写 0、1 时 varChange 看不到变化，已实测），保持一段时间后回 0。展开为 `arr`、`arrGap`、`arrOn`、`arrHold`、`arrOff` 五个节点。
 - `@tts 前缀 音箱 volume=数值或$变量 text="文本"或$变量 [restore=40s]`：记住原音量、设置音量、等待 1.5 秒、播报，同时开始恢复计时，到时恢复原音量。展开为六个节点，并声明 `$R.前缀Vol`。音量属性和播放文本动作按设备能力自动查找。
 
