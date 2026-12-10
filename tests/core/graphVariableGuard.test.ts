@@ -501,6 +501,21 @@ test('删除无本规则变量的规则时不调用 deleteVar', async () => {
     assert.deepEqual(calls, ['getVarScopeList', 'deleteGraph']);
 });
 
+test('getVarScopeList 返回空值时仍能删除规则', async () => {
+    const calls: string[] = [];
+    const gateway = {
+        async callApi(method: string): Promise<unknown> {
+            calls.push(method);
+            return undefined;
+        },
+    } as unknown as GatewayClient;
+
+    const result = await deleteGraph(gateway, '123');
+
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.deepEqual(calls, ['getVarScopeList', 'deleteGraph']);
+});
+
 test('规则已删除但变量作用域清理失败时报告部分成功', async () => {
     const gateway = {
         async callApi(method: string): Promise<unknown> {

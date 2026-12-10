@@ -9,7 +9,7 @@ import type { ToolResponse } from '../types';
 import { validateGraph } from './base';
 import { arrangeNodes, type LayoutMode, type LayoutReport } from './layout';
 import { validateGraphCapabilitiesWithGateway } from './capabilityValidation';
-import { getDeviceList, invalidateGraph, scanGraphs } from './gatewayCache';
+import { getDeviceList, getDeviceListFor, invalidateGraph, scanGraphs } from './gatewayCache';
 
 function nextGraphId(): string {
     return String(randomInt(1_000_000_000_000, 10_000_000_000_000));
@@ -357,7 +357,7 @@ export async function deleteGraph(gateway: GatewayClient, id: string): Promise<T
     try {
         const scope = `R${id}`;
         const scopeResult = await gateway.callApi<{ scopes?: string[] } | string[]>('getVarScopeList', {}, 10000);
-        const scopes = Array.isArray(scopeResult) ? scopeResult : scopeResult.scopes || [];
+        const scopes = Array.isArray(scopeResult) ? scopeResult : scopeResult?.scopes || [];
         const hasRuleVariables = scopes.includes(scope);
         await deleteGraphConfirmed(gateway, id);
         invalidateGraph(gateway, id);
@@ -434,8 +434,8 @@ export async function findDeviceUsage(
     }
 
     try {
-        // 设备表与规则扫描互不依赖，同时进行；规则按更新时间缓存，只重读有变化的
-        const [devList, scanned] = await Promise.all([getDeviceList(gateway), scanGraphs(gateway)]);
+        // 设备表与规则扫描互不依赖，同时进行；规则按更新时间缓存，只重读有变化的。指定的 did 不在缓存中时刷新设备表
+        const [devList, scanned] = await Promise.all([explicitDids.length > 0 ? getDeviceListFor(gateway, explicitDids) : getDeviceList(gateway), scanGraphs(gateway)]);
 
         const targets = new Map<string, { name: string; found: boolean }>();
         for (const did of explicitDids) {

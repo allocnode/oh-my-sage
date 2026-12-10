@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { GatewayClient } from '../../src/core/gateway/client';
 import { getDeviceList, getDeviceListFor, scanGraphs, invalidateGraph, DEVICE_LIST_TTL_MS } from '../../src/core/tools/gatewayCache';
-import { getGraph } from '../../src/core/tools/graph';
+import { findDeviceUsage, getGraph } from '../../src/core/tools/graph';
+import { queryRules } from '../../src/core/tools/graphText';
 
 function fake(options: { delay?: number; versions?: Record<string, number> } = {}) {
     const calls: Array<{ method: string; params: any; start: number; end: number }> = [];
@@ -56,6 +57,31 @@ test('scanGraphs 只重读更新时间变化或已失效的规则', async () => 
     assert.deepEqual(calls.filter((call) => call.method === 'getGraph').slice(3).map((call) => call.params.id), ['a']);
     await scanGraphs(gateway, { fresh: true });
     assert.equal(calls.filter((call) => call.method === 'getGraph').length, 6, 'fresh 时全部重读');
+});
+
+test('有效期内已强制刷新过时，仍找不到的设备不再触发刷新', async () => {
+    const { gateway, calls } = fake();
+    await getDeviceListFor(gateway, ['已删除的设备']);
+    await getDeviceListFor(gateway, ['已删除的设备']);
+    await getDeviceListFor(gateway, ['另一个已删除的设备']);
+    assert.equal(calls.filter((call) => call.method === 'getDevList').length, 2, '首次读取 + 一次强制刷新');
+});
+
+test('findDeviceUsage 与 queryRules 指定的设备不在缓存中时刷新设备表', async () => {
+    const { gateway, calls, setDevices } = fake();
+    await getDeviceList(gateway);
+    setDevices({ d1: { name: '灯', urn: 'u' }, d2: { name: '新音箱', urn: 'v' } });
+    const usage = await findDeviceUsage(gateway, { dids: ['d2'] });
+    assert.equal(usage.success, true);
+    assert.equal(usage.success && usage.data!.devices[0].found, true);
+    assert.equal(calls.filter((call) => call.method === 'getDevList').length, 2);
+
+    const other = fake();
+    await getDeviceList(other.gateway);
+    other.setDevices({ d1: { name: '灯', urn: 'u' }, d3: { name: '新灯', urn: 'w' } });
+    const query = await queryRules(other.gateway, { device: '新灯' });
+    assert.equal(query.success, true);
+    assert.equal(other.calls.filter((call) => call.method === 'getDevList').length, 2);
 });
 
 test('getGraph 同时请求规则与规则列表', async () => {

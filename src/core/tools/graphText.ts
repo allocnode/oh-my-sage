@@ -28,12 +28,10 @@ async function loadGraphAndDevices(gateway: GatewayClient, id: string): Promise<
     return { graph, devList };
 }
 
-/** 文本里引用了缓存设备表中没有的设备时强制刷新一次 */
+/** 文本里引用了缓存设备表中没有的设备时强制刷新一次（有效期内只刷新一次） */
 async function devListFor(gateway: GatewayClient, devList: DeviceListResponse['devList'] | undefined, nodes: GraphNode[], text?: string): Promise<DeviceListResponse['devList']> {
     const tokens = [...(text ? collectDeviceTokens(text) : []), ...nodes.map((node) => node.props?.did).filter((did): did is string => typeof did === 'string')];
-    if (!devList) return getDeviceListFor(gateway, tokens);
-    const names = new Set(Object.values(devList).map((device) => device.name?.trim()));
-    return tokens.some((token) => !devList[token] && !names.has(token.trim())) ? getDeviceList(gateway, { force: true }) : devList;
+    return getDeviceListFor(gateway, tokens, devList);
 }
 
 
@@ -731,7 +729,7 @@ export async function queryRules(gateway: GatewayClient, query: RuleQuery): Prom
     }
     try {
         // 设备表与规则扫描同时进行；规则按更新时间缓存，只重读有变化的
-        const [devList, scanned] = await Promise.all([getDeviceList(gateway), scanGraphs(gateway, { ids: query.graphs })]);
+        const [devList, scanned] = await Promise.all([query.device ? getDeviceListFor(gateway, [query.device]) : getDeviceList(gateway), scanGraphs(gateway, { ids: query.graphs })]);
         const summaries = scanned.map((item) => item.summary);
         let did: string | undefined;
         if (query.device) {
