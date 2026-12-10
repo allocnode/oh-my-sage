@@ -10,6 +10,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import {getAppHome} from '../home';
 
 /**
  * Skill 元数据（渐进式披露第一层）
@@ -186,10 +187,10 @@ function scanSkillsDirectory(baseDir: string): Skill[] {
  * 加载项目级 Skills（<项目目录>/.agents/skills）
  *
  * 只读项目目录，不读用户主目录下的 ~/.agents/skills：那里是用户给其他 AI 工具装的 Skill，
- * 与本应用无关，混入后会污染系统提示。项目目录取 process.cwd()：Next.js 以项目根目录为工作目录运行，
- * 打包后的 __dirname 指向 .next 内部，不是更可靠的锚点。
+ * 与本应用无关，混入后会污染系统提示。项目目录默认取 process.cwd()：Next.js 以项目根目录为工作目录运行，
+ * 打包后的 __dirname 指向 .next 内部，不是更可靠的锚点；设置 OH_MY_SAGE_HOME 时改用该目录。
  */
-export function loadSkills(projectDir: string = process.cwd()): Skill[] {
+export function loadSkills(projectDir: string = getAppHome()): Skill[] {
     const skillsMap = new Map<string, Skill>();
 
     const projectSkillsDir = path.join(projectDir, '.agents', 'skills');
