@@ -40,12 +40,15 @@ export function createModel(config: ModelConfig) {
  *   LLM_BASE_URL  - API 地址，如 https://api.openai.com/v1
  *   LLM_API_KEY   - API Key
  *   LLM_MODEL     - 模型名称，如 gpt-6.1-terra
+ *   LLM_TEMPERATURE - 温度（可选）；缺省或不是数字时为 0.7，0 有效
  */
 export function getModelConfigFromEnv(): ModelConfig {
+    const raw = process.env.LLM_TEMPERATURE?.trim();
+    const temperature = raw ? Number(raw) : NaN;
     return {
         baseURL: process.env.LLM_BASE_URL || '',
         apiKey: process.env.LLM_API_KEY || '',
         model: process.env.LLM_MODEL || '',
-        temperature: parseFloat(process.env.LLM_TEMPERATURE || '0.7'),
+        temperature: Number.isFinite(temperature) ? temperature : 0.7,
     };
 }

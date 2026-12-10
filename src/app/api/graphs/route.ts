@@ -5,17 +5,22 @@
 
 import {NextRequest, NextResponse} from 'next/server';
 import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
-import {createGraph, deleteGraph, toggleGraph, updateGraph} from '@/core';
-import {z} from 'zod';
+import {deleteGraph, getGraphs, toggleGraph} from '@/core';
+import {GATEWAY_NOT_CONNECTED, toggleResultStatus} from '@/server/apiErrors';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-const variableSchema = z.discriminatedUnion('type', [
-    z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.literal('number'), value: z.number(), name: z.string().trim().min(1).optional()}),
-    z.object({id: z.string().regex(/^[a-zA-Z0-9]+$/), type: z.literal('string'), value: z.string(), name: z.string().trim().min(1).optional()}),
-]);
-const createSchema = z.object({name: z.string().trim().min(1), nodes: z.array(z.any()), variables: z.array(variableSchema).optional(), enable: z.boolean().optional()});
-const updateSchema = z.object({id: z.string().min(1), name: z.string().trim().min(1).optional(), nodes: z.array(z.any()).optional(), enable: z.boolean().optional()}).refine(value => value.name !== undefined || value.nodes !== undefined || value.enable !== undefined, '至少提供一个更新字段');
+/** 网关未连接时的统一响应，前端据 code 回到登录页 */
+function notConnected(extra: Record<string, unknown> = {}): NextResponse {
+    return NextResponse.json({
+        success: false,
+        error: '未连接到网关',
+        code: GATEWAY_NOT_CONNECTED,
+        message: '请先登录连接网关',
+        ...extra,
+    }, {status: 400});
+}
 
 /**
  * GET 请求处理
@@ -25,29 +30,21 @@ export async function GET() {
     try {
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return NextResponse.json({
-                success: false,
-                error: '未连接到网关',
-                message: '请先登录连接网关',
-                graphs: [],
-            }, {status: 400});
+            return notConnected({graphs: []});
         }
 
         const gateway = getGateway()!;
 
-        // 获取规则列表
-        const result = await gateway.callApi('getGraphList', {}, 10000);
+        // 与 MCP 共用 core 的规则列表语义（缺少 enable 字段视为未启用）
+        const result = await getGraphs(gateway);
+        if (!result.success) throw new Error(result.error);
 
-        // 根据实际返回的数据结构，getGraphList 返回数组
-        // 每个元素包含: id, userData.name, userData.lastUpdateTime, enable, uiType
-        const graphList = Array.isArray(result) ? result : [];
-
-        // 转换为摘要格式
-        const graphSummaries = graphList.map((graph: any) => ({
+        // 转换为页面使用的摘要格式
+        const graphSummaries = (result.data || []).map((graph) => ({
             id: graph.id,
-            name: graph.userData?.name || '未命名规则',
-            enable: graph.enable !== false,  // 注意是 enable 不是 enabled
-            lastUpdateTime: graph.userData?.lastUpdateTime,
+            name: graph.name,
+            enable: graph.enable,
+            lastUpdateTime: graph.updateTime,
         }));
 
         return NextResponse.json({
@@ -67,32 +64,6 @@ export async function GET() {
     }
 }
 
-export async function POST(request: NextRequest) {
-    try {
-        if (!isGatewayConnected()) return NextResponse.json({success: false, error: '未连接到网关'}, {status: 400});
-        const parsed = createSchema.safeParse(await request.json());
-        if (!parsed.success) return NextResponse.json({success: false, error: '规则参数无效', details: parsed.error.issues}, {status: 400});
-        const {name, nodes, variables, enable = true} = parsed.data;
-        const result = await createGraph(getGateway()!, {name, nodes, variables, enable});
-        return NextResponse.json(result, {status: result.success ? 201 : 502});
-    } catch (error) {
-        return NextResponse.json({success: false, error: `创建规则失败: ${error}`}, {status: 500});
-    }
-}
-
-export async function PUT(request: NextRequest) {
-    try {
-        if (!isGatewayConnected()) return NextResponse.json({success: false, error: '未连接到网关'}, {status: 400});
-        const parsed = updateSchema.safeParse(await request.json());
-        if (!parsed.success) return NextResponse.json({success: false, error: '规则参数无效', details: parsed.error.issues}, {status: 400});
-        const {id, name, nodes, enable} = parsed.data;
-        const result = await updateGraph(getGateway()!, id, {name, nodes, enable});
-        return NextResponse.json(result, {status: result.success ? 200 : 502});
-    } catch (error) {
-        return NextResponse.json({success: false, error: `更新规则失败: ${error}`}, {status: 500});
-    }
-}
-
 /**
  * PATCH 请求处理
  * 启用/禁用规则
@@ -101,13 +72,16 @@ export async function PATCH(request: NextRequest) {
     try {
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return NextResponse.json({
-                success: false,
-                error: '未连接到网关',
-            }, {status: 400});
+            return notConnected();
         }
 
-        const body = await request.json();
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json({
+                success: false,
+                error: '请求体不是有效的 JSON 对象',
+            }, {status: 400});
+        }
         const {id, enable} = body;
 
         if (!id) {
@@ -125,7 +99,7 @@ export async function PATCH(request: NextRequest) {
         }
 
         const result = await toggleGraph(getGateway()!, id, enable);
-        return NextResponse.json(result, {status: result.success ? 200 : 404});
+        return NextResponse.json(result, {status: toggleResultStatus(result)});
     } catch (error) {
         console.error('修改规则状态错误:', error);
 
@@ -145,10 +119,7 @@ export async function DELETE(request: NextRequest) {
     try {
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return NextResponse.json({
-                success: false,
-                error: '未连接到网关',
-            }, {status: 400});
+            return notConnected();
         }
 
         const {searchParams} = new URL(request.url);

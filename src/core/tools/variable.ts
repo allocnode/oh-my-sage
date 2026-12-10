@@ -8,6 +8,15 @@ import type { ToolResponse } from '../types';
 import { graphReferencesVariable } from './capabilityValidation';
 import { scanGraphs } from './gatewayCache';
 
+/** type=number 时把数字字符串（如 "0"、"1.5"）转成数字；非数字字符串保持原样，由类型检查拒绝 */
+export function coerceVariableValue(type: 'number' | 'string', value: number | string): number | string {
+    if (type !== 'number' || typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    if (!trimmed) return value;
+    const number = Number(trimmed);
+    return Number.isFinite(number) ? number : value;
+}
+
 export async function getVariables(gateway: GatewayClient, scope: string = 'global'): Promise<ToolResponse<Variable[]>> {
     try {
         const variables = await gateway.callApi<Variable[] | Record<string, Variable>>('getVarList', { scope }, 10000);

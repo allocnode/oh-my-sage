@@ -12,7 +12,7 @@ Communicates with Xiaomi gateway via WebSocket+ECJPAKE. Uses LLM tool-calling fo
 
 ```bash
 # Web development
-npm run dev              # Start Next.js dev server
+npm run dev              # Start Next.js dev server (127.0.0.1 only; dev:lan / start:lan listen on 0.0.0.0)
 npm run build            # Production build
 
 # MCP development  
@@ -30,7 +30,7 @@ npm run test:unit        # node:test via tsx, runs tests/**/*.test.ts
 npx tsx --test <file>    # Run a single test file
 ```
 
-**Note**: No Jest/Vitest. Unit tests use the built-in `node:test` runner through `tsx` and never touch a real gateway. The `npm run test` script points at `src/test.ts`, which does not exist; use `test:unit`.
+**Note**: No Jest/Vitest. Unit tests use the built-in `node:test` runner through `tsx` and never touch a real gateway. There is no plain `npm test` script; use `test:unit`.
 
 ## Dual Architecture
 
@@ -46,7 +46,7 @@ npx tsx --test <file>    # Run a single test file
 
 ## MCP Development
 
-**Building**: `npm run build:mcp` outputs to `dist/mcp/mcp/index.js`
+**Building**: `npm run build:mcp` outputs to `dist/mcp/`. `dist/mcp/mcp/cli.js` is the command-line entry (package `bin`, Docker `CMD`, `deploy/install-local.*`); `dist/mcp/mcp/index.js` only exports `createServer` and friends and starts nothing when imported (run directly it still forwards to `cli.js` so services installed by older versions keep working)
 
 **Global command**: users get `oh-my-sage-mcp` from npm (`npx -y oh-my-sage-mcp` or `npm install -g`); `npm link` is only for testing a local build
 
@@ -63,7 +63,7 @@ npx tsx --test <file>    # Run a single test file
 
 **User-specific values in docs**: never write a concrete gateway IP, server IP, token, API key or passcode into anything a user copies (config blocks, commands, prompts to paste into an AI Agent, `.env.example`). Use placeholders such as `http://<网关 IP>`, `<服务器 IP>`, `<访问密码>`, `<登录码>`; a concrete value may appear only in prose as "例如 …". `.env.example` files leave required values empty so a forgotten field fails loudly instead of pointing at someone else's network.
 
-**npm package**: the root `package.json` is the private web app and is never published. `scripts/build-npm-package.mjs` assembles `dist/npm/` as the standalone `oh-my-sage-mcp` package: version from the root `package.json`, dependencies limited to what `dist/mcp` actually requires (shared with the Docker image via `deploy/mcp-runtime-package.mjs`), plus `deploy/install-local.*`, README with absolute image URLs, and LICENSE. `scripts/smoke-npm-package.mjs` installs-and-runs the packed tarball (stdio handshake with 32 tools, HTTP `/healthz` + initialize). CI (`.github/workflows/ci.yml`) runs lint, both typechecks, unit tests, that smoke test on ubuntu/windows × Node 20/22/24, and a Docker build. macOS is deliberately not in the PR/main CI: hosted macOS runners are often never acquired and the job is cancelled after 15 minutes, failing the run with no code fault. `.github/workflows/macos.yml` runs the same smoke test on macOS × Node 20/22/24 daily (03:00 Beijing) and on manual dispatch; trigger it before a release. Release: bump `version` in the root `package.json`, merge, push tag `v<version>`; `.github/workflows/release.yml` publishes via npm trusted publishing (OIDC, no token) and creates the GitHub release. The MCP server reports the package version (`SERVER_VERSION` reads `package.json`), so never hard-code it.
+**npm package**: the root `package.json` is the private web app and is never published. `scripts/build-npm-package.mjs` assembles `dist/npm/` as the standalone `oh-my-sage-mcp` package: version from the root `package.json`, dependencies limited to what `dist/mcp` actually requires (shared with the Docker image via `deploy/mcp-runtime-package.mjs`), plus `deploy/install-local.*`, README with absolute image URLs, and LICENSE. `scripts/smoke-npm-package.mjs` installs-and-runs the packed tarball (stdio handshake with 32 tools, HTTP `/healthz` + initialize). CI (`.github/workflows/ci.yml`) runs lint, both typechecks, unit tests, that smoke test on ubuntu/windows × Node 20/22/24, and a Docker build. The smoke test lives in the reusable `.github/workflows/package-smoke.yml` (builds and packs once on ubuntu, uploads the tarball as an artifact, then installs and runs it on each OS × Node without a repo `npm ci`); the install-and-run steps are the composite action `.github/actions/package-smoke`, which `release.yml` also uses. macOS is deliberately not in the PR/main CI: hosted macOS runners are often never acquired and the job is cancelled after 15 minutes, failing the run with no code fault. `.github/workflows/macos.yml` runs the same smoke test on macOS × Node 20/22/24 daily (03:00 Beijing) and on manual dispatch; trigger it before a release. Release: bump `version` in the root `package.json`, merge, push tag `v<version>`; `.github/workflows/release.yml` publishes via npm trusted publishing (OIDC, no token) and creates the GitHub release. The MCP server reports the package version (`SERVER_VERSION` reads `package.json`), so never hard-code it.
 
 **Configuration** (stdio; users run the published npm package through `npx`):
 ```json
@@ -84,7 +84,7 @@ Client config shapes differ. `mcpServers` (`command` string + `env`) is the prim
 
 **Tool count**: 32 tools registered in `src/mcp/tools/` (auth 3, device 3, graph 13 + graph draft 6, variable 6, misc 1). Keep the README tool table in sync when adding or removing one.
 
-**Output size**: tools return compact output by default. `mijia_get_graph` and `mijia_get_device` default to `detail="summary"`; pass `detail="full"` or `node_ids` for full objects. Prefer the compact rule text format (`docs/rule-text-format.md`, parser in `src/core/tools/ruleText.ts`): `mijia_get_graph format="text"` or `focus` to read, `mijia_patch_graph` with `add`/`replace`/`note`/`variables` to edit in one call, `mijia_put_graph_text` for whole-file sync (`scripts/rules.mjs`). Any change to the text format must keep the JSON -> text -> JSON round trip lossless; `nodesToText` falls back to a per-node `+{diff}` or `raw` line rather than dropping data. `mijia_update_graph` (full replace) is kept for compatibility. Card layout lives in `src/core/tools/layout.ts` (`arrangeNodes`: layered layout for new rules, incremental placement that never moves existing cards, collision re-check; `layoutReport` for overlap/edge-through-card/crossing estimates). `graphHash` ignores `cfg.pos` by design; position changes are tracked separately by `layoutHash` / `positionChangedIds` (`src/core/tools/graphHash.ts`), so a position-only patch is saved and guarded by `baseLayoutHash`. Never make `graphHash` include coordinates. Gateway reads go through `src/core/tools/gatewayCache.ts`: device list cached 30 s (forced refresh when a did/name is missing), rule scans cached by `getGraphList` `lastUpdateTime`; call `invalidateGraph` after any write/delete, and use `scanGraphs({fresh:true})` for safety checks such as variable deletion. Independent gateway requests should be issued with `Promise.all`; the gateway handles concurrent requests. Both validators accept a saved rule `id`; `mijia_validate_graph_capabilities` reports problems via `valid=false`, not `isError`.
+**Output size**: tools return compact output by default. `mijia_get_graph` and `mijia_get_device` default to `detail="summary"`; pass `detail="full"` or `node_ids` for full objects. Prefer the compact rule text format (`.agents/skills/mijia-automation/references/rule-text-format.md`, shipped with the Skill; `docs/rule-text-format.md` is only a pointer; parser in `src/core/tools/ruleText.ts`): `mijia_get_graph format="text"` or `focus` to read, `mijia_patch_graph` with `add`/`replace`/`note`/`variables` to edit in one call, `mijia_put_graph_text` for whole-file sync (`scripts/rules.mjs`). Any change to the text format must keep the JSON -> text -> JSON round trip lossless; `nodesToText` falls back to a per-node `+{diff}` or `raw` line rather than dropping data. `mijia_update_graph` (full replace) is kept for compatibility. Card layout lives in `src/core/tools/layout.ts` (`arrangeNodes`: layered layout for new rules, incremental placement that never moves existing cards, collision re-check; `layoutReport` for overlap/edge-through-card/crossing estimates). `graphHash` ignores `cfg.pos` by design; position changes are tracked separately by `layoutHash` / `positionChangedIds` (`src/core/tools/graphHash.ts`), so a position-only patch is saved and guarded by `baseLayoutHash`. Never make `graphHash` include coordinates. Gateway reads go through `src/core/tools/gatewayCache.ts`: device list cached 30 s (forced refresh when a did/name is missing), rule scans cached by `getGraphList` `lastUpdateTime`; call `invalidateGraph` after any write/delete, and use `scanGraphs({fresh:true})` for safety checks such as variable deletion. Independent gateway requests should be issued with `Promise.all`; the gateway handles concurrent requests. Both validators accept a saved rule `id`; `mijia_validate_graph_capabilities` reports problems via `valid=false`, not `isError`.
 
 ## Skill System
 
@@ -147,7 +147,13 @@ LLM_MODEL=gpt-6.1-terra
 LLM_API_KEY=                     # required
 # LLM_TEMPERATURE=0.7            # optional
 GATEWAY_URL=                     # required, e.g. http://192.168.0.5; there is no built-in default
+# WEB_ALLOWED_HOSTS=             # extra Host names accepted by src/middleware.ts (loopback always allowed)
+# WEB_AUTH_TOKEN=                # optional; when set every /api/* call needs Bearer or the cookie from POST /api/web-auth
+# LLM_CONTEXT_TOKENS=100000      # context budget that triggers history compression
+# OH_MY_SAGE_HOME=               # root for .sessionstore/ and .agents/skills/ (default cwd)
 ```
+
+`src/middleware.ts` guards `/api/*` (decision logic in `src/server/security/requestGuard.ts`, pure and edge-safe): non-loopback Host must be in `WEB_ALLOWED_HOSTS` (DNS rebinding), a present Origin must match Host, POST/PUT/PATCH must send `application/json` (bodyless DELETE may omit it), and `WEB_AUTH_TOKEN` if set. Not-connected API answers carry `code: "GATEWAY_NOT_CONNECTED"`; the page returns to login on it. Route handlers that only export `GET()` need `export const dynamic = 'force-dynamic'`, otherwise Next prerenders their response at build time.
 
 ## Comments
 

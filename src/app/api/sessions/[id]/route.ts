@@ -4,9 +4,13 @@
  */
 
 import {NextRequest, NextResponse} from 'next/server';
-import {getSessionStore} from '@/server/session/store';
+import {getSessionStore, isValidSessionId, parseSessionMetaUpdate} from '@/server/session/store';
 
 export const runtime = 'nodejs';
+
+function invalidIdResponse(id: string): NextResponse | null {
+    return isValidSessionId(id) ? null : NextResponse.json({success: false, error: '无效的 Session ID'}, {status: 400});
+}
 
 /**
  * GET /api/sessions/[id]
@@ -18,6 +22,8 @@ export async function GET(
 ) {
     try {
         const {id} = params;
+        const invalid = invalidIdResponse(id);
+        if (invalid) return invalid;
         const store = getSessionStore();
 
         const session = await store.getSessionMeta(id);
@@ -55,6 +61,8 @@ export async function PATCH(
 ) {
     try {
         const {id} = params;
+        const invalid = invalidIdResponse(id);
+        if (invalid) return invalid;
         const text = await request.text();
         if (!text) {
             return NextResponse.json({success: false, error: '请求体为空'}, {status: 400});
@@ -65,7 +73,10 @@ export async function PATCH(
         } catch {
             return NextResponse.json({success: false, error: '无效的 JSON'}, {status: 400});
         }
-        const {title, isActive} = body;
+        const parsed = parseSessionMetaUpdate(body);
+        if ('error' in parsed) {
+            return NextResponse.json({success: false, error: parsed.error}, {status: 400});
+        }
 
         const store = getSessionStore();
         const session = await store.getSessionMeta(id);
@@ -77,11 +88,7 @@ export async function PATCH(
             }, {status: 404});
         }
 
-        const updates: any = {};
-        if (title !== undefined) updates.title = title;
-        if (isActive !== undefined) updates.isActive = isActive;
-
-        await store.updateSessionMeta(id, updates);
+        await store.updateSessionMeta(id, parsed.updates);
 
         return NextResponse.json({
             success: true,
@@ -107,6 +114,8 @@ export async function POST(
 ) {
     try {
         const {id} = params;
+        const invalid = invalidIdResponse(id);
+        if (invalid) return invalid;
         const text = await request.text();
         if (!text) {
             return NextResponse.json({
@@ -168,6 +177,8 @@ export async function DELETE(
 ) {
     try {
         const {id} = params;
+        const invalid = invalidIdResponse(id);
+        if (invalid) return invalid;
         const store = getSessionStore();
 
         await store.deleteSession(id);

@@ -2,6 +2,7 @@ name: Release
 
 # 推送 v* 标签时发布 oh-my-sage-mcp 到 npm，并创建 GitHub Release。
 # 标签必须与 package.json 的 version 一致，例如 version 0.1.0 对应标签 v0.1.0。
+# 手动运行（workflow_dispatch）只做检查、打包和冒烟测试，不发布、不建 Release。
 #
 # 发布使用 npm 可信发布（OIDC），不需要在仓库里保存 npm 令牌。
 # 包的 npm 设置里已登记本仓库的这个工作流（Settings → Trusted Publisher：
@@ -50,19 +51,22 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Smoke test the packed package
+      - name: Pack
         run: |
-          version=${{ steps.meta.outputs.version }}
-          (cd dist/npm && npm pack --pack-destination "$RUNNER_TEMP")
-          mkdir "$RUNNER_TEMP/consumer"
-          cp scripts/smoke-npm-package.mjs "$RUNNER_TEMP/consumer/"
-          cd "$RUNNER_TEMP/consumer"
-          npm init -y >/dev/null
-          npm install "$RUNNER_TEMP/oh-my-sage-mcp-$version.tgz" --no-audit --no-fund
-          node smoke-npm-package.mjs "$version"
+          mkdir -p "$RUNNER_TEMP/tarball"
+          cd dist/npm
+          npm pack --pack-destination "$RUNNER_TEMP/tarball"
+
+      # 与 CI 共用同一套冒烟步骤；发布的仍是本任务里构建并冒烟过的 dist/npm
+      - name: Smoke test the packed package
+        uses: ./.github/actions/package-smoke
+        with:
+          tarball-dir: ${{ runner.temp }}/tarball
+          version: ${{ steps.meta.outputs.version }}
 
       - name: Publish to npm
-        if: steps.meta.outputs.published == 'false'
+        # 只在推送标签时发布；手动运行（workflow_dispatch）只做检查和打包冒烟测试
+        if: github.ref_type == 'tag' && steps.meta.outputs.published == 'false'
         # 路径必须带 ./，否则 npm 会把 dist/npm 解析成 GitHub 仓库 github:dist/npm
         run: npm publish ./dist/npm --access public --provenance
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { normalizeMiotSpec } from '../../src/core/tools/device';
 import { graphHash } from '../../src/core/tools/graphEdit';
+import { layoutHash } from '../../src/core/tools/graphHash';
 import type { DeviceInfo } from '../../src/core/types/device';
 import type { Graph } from '../../src/core/types/graph';
 import {
@@ -214,6 +215,7 @@ test('shapeGraphOutput 默认返回摘要并包含 hash', () => {
     const graph = fixtureGraph();
     const output = shapeGraphOutput(graph);
     assert.equal(output.hash, graphHash(graph.nodes));
+    assert.equal(output.layoutHash, layoutHash(graph.nodes));
     assert.equal(output.nodeCount, 2);
     assert.equal(output.name, '测试规则');
     const text = formatJson(output);
@@ -227,7 +229,8 @@ test('shapeGraphOutput full 返回完整规则，node_ids 只返回指定节点'
     assert.deepEqual(full.graph, graph);
 
     const picked = shapeGraphOutput(graph, { detail: 'full', nodeIds: ['b1', 'zz'] });
-    assert.deepEqual(Object.keys(picked).sort(), ['enable', 'hash', 'id', 'missingIds', 'name', 'nodeCount', 'nodes']);
+    assert.deepEqual(Object.keys(picked).sort(), ['enable', 'hash', 'id', 'layoutHash', 'missingIds', 'name', 'nodeCount', 'nodes']);
+    assert.equal(picked.layoutHash, layoutHash(graph.nodes));
     assert.deepEqual(picked.nodes, [graph.nodes[1]]);
     assert.deepEqual(picked.missingIds, ['zz']);
     assert.equal(picked.nodeCount, 2);

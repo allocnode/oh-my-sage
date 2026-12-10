@@ -29,7 +29,7 @@ Oh My Sage 直接连接局域网里的米家中枢网关。你说想要什么效
 | *「离家规则的卡片乱成一团，整理一下」* | 检查重叠和穿过卡片的连线，按连接关系重新排版 |
 | *「sleepMode 这个变量没用了，删掉」* | 先扫描全部规则，还有规则在用就拒绝，并告诉你是哪几条 |
 
-第一项网页版和 AI Agent 都能做，其余几项目前只在 AI Agent 里提供。
+以上几项网页版和 AI Agent 都能做：网页版内置同一套读写规则（含紧凑文本 `get_graph`/`patch_graph`/`put_graph_text`）、跨规则查询、执行日志、布局检查和变量工具。分批上传大规则的草稿工具只在 MCP 里提供。
 
 ---
 
@@ -114,7 +114,7 @@ npx -y add-mcp http://<服务器 IP>:3790/mcp -g -n oh-my-sage --header "Authori
 
 | 用法 | 升级 | 卸载 |
 |------|------|------|
-| 按需启动 | 自动，每次启动都会用 npm 上的最新版 | 删掉 AI Agent 配置里的 `oh-my-sage` |
+| 按需启动 | 把 AI Agent 配置里的 `oh-my-sage-mcp` 写成 `oh-my-sage-mcp@latest`，再重启 AI Agent | 删掉 AI Agent 配置里的 `oh-my-sage` |
 | 本机常驻 | `npm install -g oh-my-sage-mcp`，再运行一次安装脚本 | 安装脚本加 `-Uninstall`（Windows）或 `-u` 运行，再 `npm uninstall -g oh-my-sage-mcp` |
 | 私有服务器 | 见 [部署指南](deploy/README.md#方式三私有服务器docker) | 在 `deploy` 目录运行 `docker compose down` |
 
@@ -155,9 +155,18 @@ GATEWAY_URL=http://<网关 IP>
 | OpenAI | `https://api.openai.com/v1` | `gpt-6.1-terra` |
 | 本地 Ollama | `http://localhost:11434/v1` | 你已拉取的模型名 |
 
-任何 OpenAI 兼容接口都可以。然后运行 `npm run dev`，浏览器打开 http://localhost:3000 ，输入登录码即可。长期使用可以 `npm run build` 后用 `npm start` 启动。更新：`git pull`、`npm install` 后重启。
+任何 OpenAI 兼容接口都可以。然后运行 `npm run dev`，浏览器打开 http://localhost:3000 ，输入登录码即可。长期使用可以 `npm run build` 后用 `npm start` 启动。更新：`git pull`、`npm install` 后重启。服务端已连上网关时，刷新页面不用重新输入登录码。
 
-网页版没有账号系统，不要把它暴露到公网。
+`npm run dev` 和 `npm start` 只监听 `127.0.0.1`，只有本机能打开。要在手机等局域网设备上用，改用 `npm run dev:lan` / `npm run start:lan`，并在 `.env` 里设置：
+
+```env
+WEB_ALLOWED_HOSTS=<本机局域网 IP>
+WEB_AUTH_TOKEN=<访问令牌>
+```
+
+`WEB_ALLOWED_HOSTS` 是允许的主机名（逗号分隔），不在列表里的请求一律拒绝；设置 `WEB_AUTH_TOKEN` 后页面会先要求输入令牌。网页版能直接读写你的米家规则，局域网访问时一定要设令牌，也不要把它暴露到公网。
+
+会话记录默认保存在启动目录下的 `.sessionstore/`，Skill 从启动目录的 `.agents/skills/` 读取；设置 `OH_MY_SAGE_HOME=<目录>` 可以改用另一个目录。`LLM_CONTEXT_TOKENS`（默认 100000）是对话上下文的预算，超过时自动压缩较早的对话，模型上下文较小时调低。
 
 </details>
 
@@ -180,7 +189,7 @@ chk get 客厅吸顶灯 2/1 = true -> off
 off set 客厅吸顶灯 2/1 = false
 ```
 
-定时和时间段可以写 `days=workday`（法定工作日）、`days=holiday`（法定节假日）或 `days=1,2,3`（每周几），与米家 App 的选项一致。改写规则时如果日期设置被改掉（比如法定工作日变成每天），返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](docs/rule-text-format.md)。
+定时和时间段可以写 `days=workday`（法定工作日）、`days=holiday`（法定节假日）或 `days=1,2,3`（每周几），与米家 App 的选项一致。改写规则时如果日期设置被改掉（比如法定工作日变成每天），返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md)。
 
 ## MCP 工具列表
 
@@ -368,7 +377,7 @@ src/app/ src/components/ src/server/  网页版
 deploy/       常驻服务脚本与 Docker，见 deploy/README.md
 ```
 
-更多文档：[部署指南](deploy/README.md) · [规则文本格式](docs/rule-text-format.md) · [网关参考](ref/GUIDE.md)
+更多文档：[部署指南](deploy/README.md) · [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md)
 
 ## License
 

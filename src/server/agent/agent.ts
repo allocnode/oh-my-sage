@@ -8,29 +8,197 @@ import {createModel, ModelConfig, getModelConfigFromEnv} from '../ai/model';
 import {createCoreTools} from '../ai/tools-adapter';
 import {SYSTEM_PROMPT} from '../ai/prompts';
 import {GatewayClient} from '@/core';
-import {getSessionStore, ToolCall} from '../session/store';
+import {getSessionStore, SessionMessage, ToolCall} from '../session/store';
 import {formatSkillCatalogForPrompt} from '../skills/loader';
 
 
 /**
  * Agent 输出类型
+ * thinking：模型输出的文本增量，供前端流式显示；最终回复以 complete.message 为准
  */
 export type AgentOutput =
-    | { type: 'text'; content: string }
     | { type: 'thinking'; content: string }
-    | { type: 'tool_start'; tool: string; args: any }
-    | { type: 'tool_result'; tool: string; result: any }
+    | { type: 'tool_start'; toolCallId: string; tool: string; args: any }
+    | { type: 'tool_result'; toolCallId: string; tool: string; result: any }
     | { type: 'waiting_input'; question?: string; options?: string[] }
     | { type: 'complete'; message?: string }
     | { type: 'error'; error: string };
+
+/**
+ * 选出进入对话上下文的 Session 消息
+ *
+ * 以最后一条 compressed 为准：
+ * - 带 keepFromSeq（新格式）：摘要 + 所有 seq >= keepFromSeq 的非摘要消息，
+ *   压缩时保留的最近几轮和当时正在处理的用户问题都在其中；
+ * - 不带 keepFromSeq（旧格式）：摘要 + 其后的消息。
+ */
+export function selectContextMessages(all: SessionMessage[]): { summary?: string; messages: SessionMessage[] } {
+    let compressedIndex = -1;
+    for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i].role === 'compressed') {
+            compressedIndex = i;
+            break;
+        }
+    }
+    if (compressedIndex < 0) return {messages: all};
+    const compressed = all[compressedIndex];
+    const keepFromSeq = compressed.keepFromSeq;
+    if (typeof keepFromSeq !== 'number') {
+        return {summary: compressed.content, messages: all.slice(compressedIndex + 1).filter(m => m.role !== 'compressed')};
+    }
+    return {summary: compressed.content, messages: all.filter(m => m.role !== 'compressed' && m.seq >= keepFromSeq)};
+}
+
+// ==================== 上下文预算 ====================
+
+/** 默认上下文预算（token 估算值） */
+export const DEFAULT_CONTEXT_TOKENS = 100000;
+
+/** 最近几轮对话的工具结果原样保留，更早的大结果换成占位说明 */
+export const FULL_TOOL_RESULT_TURNS = 3;
+
+/** 不超过这个长度（JSON 字符数）的旧工具结果照样保留：小结果里常有规则/设备 ID，比占位说明更有用 */
+export const TOOL_RESULT_KEEP_CHARS = 1000;
+
+/** 读取 LLM_CONTEXT_TOKENS；缺省或不是正数时用默认值 */
+export function getContextTokenBudget(): number {
+    const raw = Number(process.env.LLM_CONTEXT_TOKENS?.trim());
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_CONTEXT_TOKENS;
+}
+
+/** 较早的大工具结果在重放时使用的占位内容 */
+export function omittedToolResult(tool: string, result: unknown): { success?: boolean; omitted: true; note: string } {
+    const size = JSON.stringify(result ?? null).length;
+    const success = (result as { success?: unknown } | null)?.success;
+    return {
+        ...(typeof success === 'boolean' ? {success} : {}),
+        omitted: true,
+        note: `较早的 ${tool} 结果已省略（约 ${size} 字符），需要时请重新调用`,
+    };
+}
+
+/**
+ * Session 消息转为模型上下文
+ * fullToolTurns：从最后一条用户消息往前数，这么多轮之内的工具结果原样保留；更早的大结果换成占位
+ */
+export function buildContextMessages(summary: string | undefined, sessionMessages: SessionMessage[], fullToolTurns: number = FULL_TOOL_RESULT_TURNS): CoreMessage[] {
+    const messages: CoreMessage[] = [];
+
+    if (summary !== undefined) {
+        // 压缩摘要：作为 user 消息注入，为后续对话提供上下文
+        messages.push({
+            role: 'user',
+            content: `[以下是对之前对话的摘要]\n${summary}\n[摘要结束，请基于以上上下文继续对话]`,
+        });
+    }
+
+    // 保留完整工具结果的起点：倒数第 fullToolTurns 条用户消息
+    let fullFromSeq = -Infinity;
+    let userCount = 0;
+    for (let i = sessionMessages.length - 1; i >= 0; i--) {
+        if (sessionMessages[i].role !== 'user') continue;
+        userCount++;
+        if (userCount >= fullToolTurns) {
+            fullFromSeq = sessionMessages[i].seq;
+            break;
+        }
+    }
+
+    for (const msg of sessionMessages) {
+        if (msg.role === 'user') {
+            messages.push({role: 'user', content: msg.content});
+        } else if (msg.role === 'assistant') {
+            if (msg.toolCalls && msg.toolCalls.length > 0) {
+                // 包含工具调用的消息需要分成 assistant + tool 两个消息
+                const baseId = `call_${msg.seq}`;
+                const keepFull = msg.seq >= fullFromSeq;
+
+                messages.push({
+                    role: 'assistant',
+                    content: msg.toolCalls.map((tc, i) => ({
+                        type: 'tool-call' as const,
+                        toolCallId: tc.toolCallId || `${baseId}_${i}`,
+                        toolName: tc.tool,
+                        // args 缺失时兜底为空对象：部分服务端（如 DeepSeek）会严格校验
+                        // tool_calls[].function.arguments 字段必须存在，否则直接 400/422
+                        args: tc.args ?? {},
+                    })),
+                });
+
+                messages.push({
+                    role: 'tool',
+                    content: msg.toolCalls.map((tc, i) => ({
+                        type: 'tool-result' as const,
+                        toolCallId: tc.toolCallId || `${baseId}_${i}`,
+                        toolName: tc.tool,
+                        result: keepFull || JSON.stringify(tc.result ?? null).length <= TOOL_RESULT_KEEP_CHARS
+                            ? tc.result
+                            : omittedToolResult(tc.tool, tc.result),
+                    })),
+                });
+
+                // 如果有最终文本回复，也添加一个普通的 assistant 消息
+                if (msg.content) {
+                    messages.push({role: 'assistant', content: msg.content});
+                }
+            } else {
+                messages.push({role: 'assistant', content: msg.content});
+            }
+        }
+    }
+    return messages;
+}
+
+/** 工具参数的简短文本：保留短字符串（ID、名称）和短数组，长文本截断，嵌套对象只写类型 */
+export function briefToolArgs(args: unknown): string {
+    if (!args || typeof args !== 'object') return '';
+    const clip = (text: string, max: number): string => text.length > max ? `${text.slice(0, max)}…` : text;
+    const parts: string[] = [];
+    for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+        if (value === undefined) continue;
+        if (typeof value === 'string') parts.push(`${key}=${clip(value, 80)}`);
+        else if (typeof value === 'number' || typeof value === 'boolean' || value === null) parts.push(`${key}=${String(value)}`);
+        else if (Array.isArray(value)) {
+            parts.push(value.every(item => typeof item !== 'object' || item === null)
+                ? `${key}=[${clip(value.slice(0, 10).map(String).join(','), 120)}${value.length > 10 ? ',…' : ''}]`
+                : `${key}=[${value.length} 项]`);
+        } else parts.push(`${key}={…}`);
+    }
+    return parts.join(', ');
+}
+
+/** 压缩摘要的输入文本：对话 + 工具调用名称和简短参数（保留规则/设备 ID） */
+export function formatHistoryForSummary(previousSummary: string | undefined, messages: SessionMessage[]): string {
+    return [
+        previousSummary ? `之前的对话摘要: ${previousSummary}` : null,
+        ...messages.flatMap(m => {
+            if (m.role === 'user') return [`用户: ${m.content}`];
+            if (m.role !== 'assistant') return [];
+            const lines = (m.toolCalls || []).map(tc => {
+                const result = tc.result as { success?: boolean; error?: unknown; data?: { id?: unknown; graphId?: unknown } } | undefined;
+                const outcome = result?.success === false
+                    ? ` → 失败: ${String(result.error ?? '').slice(0, 80)}`
+                    : (result?.data?.graphId ?? result?.data?.id) !== undefined ? ` → id=${String(result?.data?.graphId ?? result?.data?.id)}` : '';
+                return `助手调用 ${tc.tool}(${briefToolArgs(tc.args)})${outcome}`;
+            });
+            if (m.content) lines.push(`助手: ${m.content}`);
+            else if (lines.length === 0) lines.push('助手: (无文本回复)');
+            return lines;
+        }),
+    ].filter(Boolean).join('\n');
+}
+
+/** 运行选项 */
+export interface AgentRunOptions {
+    /** 客户端断开或停止时中止模型请求 */
+    abortSignal?: AbortSignal;
+}
 
 /**
  * Agent 类
  * 实现持续运行的思考-行动循环
  */
 export class Agent {
-    /** 上下文压缩阈值（token 估算值），超过此值触发压缩 */
-    private static readonly MAX_CONTEXT_TOKENS = 200000;
     /** 压缩时保留的最近消息轮数（这些消息不参与压缩，直接保留） */
     private static readonly KEEP_RECENT_TURNS = 3;
 
@@ -41,6 +209,8 @@ export class Agent {
     private sessionId: string | null = null;
     private sessionStore = getSessionStore();
     private systemPrompt: string;
+    /** 上下文压缩阈值（token 估算值），来自 LLM_CONTEXT_TOKENS */
+    private contextTokens = getContextTokenBudget();
 
     constructor(gateway: GatewayClient, modelConfig?: ModelConfig) {
         this.gateway = gateway;
@@ -60,102 +230,17 @@ export class Agent {
     }
 
     /**
-     * 加载 Session 历史到 messages
-     */
-    async loadSession(sessionId: string): Promise<void> {
-        this.sessionId = sessionId;
-        await this.reloadMessages();
-    }
-
-    /**
      * 从 sessionStore 重新加载消息到 messages
      * 确保 this.messages 与 sessionStore 一致
      *
-     * 如果 Session 中存在 compressed 类型的消息，取最后一条 compressed 作为起点，
-     * 丢弃其之前的所有历史，以压缩摘要作为对话上下文的起点
+     * 存在 compressed 消息时，以压缩摘要作为对话上下文的起点，
+     * 再接上摘要未覆盖的消息（见 selectContextMessages）
      */
     private async reloadMessages(): Promise<void> {
         if (!this.sessionId) return;
 
-        const allSessionMessages = await this.sessionStore.getMessages(this.sessionId);
-
-        // 找到最后一条 compressed 消息的索引
-        let compressedIndex = -1;
-        for (let i = allSessionMessages.length - 1; i >= 0; i--) {
-            if (allSessionMessages[i].role === 'compressed') {
-                compressedIndex = i;
-                break;
-            }
-        }
-
-        // 如果有 compressed 消息，截断其前面的历史
-        let sessionMessages = allSessionMessages;
-        if (compressedIndex >= 0) {
-            sessionMessages = allSessionMessages.slice(compressedIndex);
-        }
-
-        // 转换为 CoreMessage 格式
-        this.messages = [];
-
-        for (const msg of sessionMessages) {
-            if (msg.role === 'compressed') {
-                // 压缩摘要：作为 user 消息注入，为后续对话提供上下文
-                this.messages.push({
-                    role: 'user',
-                    content: `[以下是对之前对话的摘要]\n${msg.content}\n[摘要结束，请基于以上上下文继续对话]`,
-                });
-            } else if (msg.role === 'user') {
-                // 用户消息
-                this.messages.push({
-                    role: 'user',
-                    content: msg.content,
-                });
-            } else if (msg.role === 'assistant') {
-                // 助手消息
-                if (msg.toolCalls && msg.toolCalls.length > 0) {
-                    // 包含工具调用的消息需要分成 assistant + tool 两个消息
-                    const baseId = `call_${Date.now()}`;
-
-                    // 添加 assistant 消息（包含工具调用）
-                    this.messages.push({
-                        role: 'assistant',
-                        content: msg.toolCalls.map((tc, i) => ({
-                            type: 'tool-call' as const,
-                            toolCallId: tc.toolCallId || `${baseId}_${i}`,
-                            toolName: tc.tool,
-                            // args 缺失时兜底为空对象：部分服务端（如 DeepSeek）会严格校验
-                            // tool_calls[].function.arguments 字段必须存在，否则直接 400/422
-                            args: tc.args ?? {},
-                        })),
-                    });
-
-                    // 添加 tool 消息（工具结果）
-                    this.messages.push({
-                        role: 'tool',
-                        content: msg.toolCalls.map((tc, i) => ({
-                            type: 'tool-result' as const,
-                            toolCallId: tc.toolCallId || `${baseId}_${i}`,
-                            toolName: tc.tool,
-                            result: tc.result,
-                        })),
-                    });
-
-                    // 如果有最终文本回复，也添加一个普通的 assistant 消息
-                    if (msg.content) {
-                        this.messages.push({
-                            role: 'assistant',
-                            content: msg.content,
-                        });
-                    }
-                } else {
-                    // 没有工具调用的普通消息
-                    this.messages.push({
-                        role: 'assistant',
-                        content: msg.content,
-                    });
-                }
-            }
-        }
+        const {summary, messages: sessionMessages} = selectContextMessages(await this.sessionStore.getMessages(this.sessionId));
+        this.messages = buildContextMessages(summary, sessionMessages);
     }
 
     /**
@@ -196,30 +281,16 @@ export class Agent {
 
     /**
      * 压缩对话历史
-     * 1. 找到最后一条 compressed 消息（如有），取其后的所有消息
-     2. 保留最近 N 轮消息不动，压缩前面的部分
-     3. 调用 LLM 生成摘要
-     4. 将摘要写入 Session 作为新的 compressed 消息
-     5. 重新加载 messages
+     * 1. 取当前上下文（上一次摘要 + 摘要未覆盖的消息）
+     * 2. 保留最近 N 轮消息不动，压缩前面的部分（连同上一次摘要）
+     * 3. 调用 LLM 生成摘要
+     * 4. 将摘要连同截止点 keepFromSeq 写入 Session 作为新的 compressed 消息
+     * 5. 重新加载 messages（摘要 + 截止点之后的消息，含当前用户问题）
      */
-    private async compressHistory(): Promise<void> {
+    private async compressHistory(abortSignal?: AbortSignal): Promise<void> {
         if (!this.sessionId) return;
 
-        const allMessages = await this.getAllSessionMessages();
-
-        // 找到最后一条 compressed 消息的索引
-        let lastCompressedIndex = -1;
-        for (let i = allMessages.length - 1; i >= 0; i--) {
-            if (allMessages[i].role === 'compressed') {
-                lastCompressedIndex = i;
-                break;
-            }
-        }
-
-        // 取最后一条 compressed 之后的所有消息
-        const currentMessages = lastCompressedIndex >= 0
-            ? allMessages.slice(lastCompressedIndex + 1)
-            : allMessages;
+        const {summary: previousSummary, messages: currentMessages} = selectContextMessages(await this.getAllSessionMessages());
 
         // 需要至少有足够多的消息才值得压缩
         const userMsgCount = currentMessages.filter(m => m.role === 'user').length;
@@ -244,34 +315,35 @@ export class Agent {
         const toCompress = currentMessages.filter(m => m.seq < cutoffSeq);
         if (toCompress.length === 0) return;
 
-        // 构造压缩请求的对话内容
-        const historyText = toCompress.map(m => {
-            if (m.role === 'user') return `用户: ${m.content}`;
-            if (m.role === 'assistant') return `助手: ${m.content || '(执行了工具调用)'}`;
-            return null;
-        }).filter(Boolean).join('\n');
+        // 构造压缩请求的对话内容：上一次摘要放在最前面，否则它覆盖的信息会在这次压缩中丢失；
+        // 工具调用写成名称 + 简短参数，保留规则/设备 ID
+        const historyText = formatHistoryForSummary(previousSummary, toCompress);
 
-        // 调用 LLM 生成摘要（独立调用，不使用 tools）
+        const summary = await this.summarize(historyText, abortSignal);
+        if (!summary) return;
+
+        // 将压缩摘要写入 Session
+        await this.sessionStore.insertCompressedSummary(this.sessionId, summary, cutoffSeq);
+
+        // 重新加载 messages（摘要 + 截止点之后的消息）
+        await this.reloadMessages();
+    }
+
+    /** 调用 LLM 生成摘要（独立调用，不使用 tools） */
+    private async summarize(historyText: string, abortSignal?: AbortSignal): Promise<string> {
         const model = createModel(this.modelConfig);
         const summaryResult = await generateText({
             model,
             messages: [
                 {
                     role: 'user',
-                    content: `请将以下对话历史压缩为一段简洁的摘要，保留所有关键信息（用户需求、已做的操作、设备/规则的状态、未完成的事项等）。用中文输出，不要超过 500 字。\n\n对话历史：\n${historyText}`,
+                    content: `请将以下对话历史压缩为一段简洁的摘要，保留所有关键信息（用户需求、已做的操作、设备/规则的状态、未完成的事项等）。规则 ID、设备 did、变量 ID 和节点 ID 必须原样保留。用中文输出，不要超过 500 字。\n\n对话历史：\n${historyText}`,
                 },
             ],
             temperature: 0.3,
+            abortSignal,
         });
-
-        const summary = summaryResult.text.trim();
-        if (!summary) return;
-
-        // 将压缩摘要写入 Session
-        await this.sessionStore.insertCompressedSummary(this.sessionId, summary);
-
-        // 重新加载 messages（会自动截断 compressed 之前的历史）
-        await this.reloadMessages();
+        return summaryResult.text.trim();
     }
 
     /**
@@ -292,11 +364,10 @@ export class Agent {
     }
 
     /**
-     * 保存助手消息到 Session
+     * 保存助手消息到 Session（模型没有单独的推理输出，thinking 不再保存）
      */
     private async saveAssistantMessage(
         content: string,
-        thinking: string,
         toolCalls: ToolCall[]
     ): Promise<void> {
         if (!this.sessionId) return;
@@ -306,7 +377,6 @@ export class Agent {
                 role: 'assistant',
                 content,
                 timestamp: new Date().toISOString(),
-                thinking: thinking || undefined,
                 toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
             });
         } catch (error) {
@@ -316,9 +386,49 @@ export class Agent {
 
     /**
      * Agent 主循环
-     * 返回一个异步生成器，用于流式输出
+     * 返回一个异步生成器，用于流式输出。
+     *
+     * 本轮的文本和已执行的工具调用在 finally 中只保存一次：正常结束、等待用户输入、模型返回 error 块、
+     * 抛出异常、abortSignal 中止或调用方提前停止迭代（generator.return）都会走到这里。
      */
-    async* run(userInput?: string): AsyncGenerator<AgentOutput> {
+    async* run(userInput?: string, options: AgentRunOptions = {}): AsyncGenerator<AgentOutput> {
+        const {abortSignal} = options;
+        // fullText 是最终回复：各步的文本之间用空行分隔
+        let fullText = '';
+        const toolCalls: ToolCall[] = [];
+        // 按 toolCallId 记录待返回的工具调用。
+        // 不能用单个变量：模型并行发起多个工具调用时，后一个会覆盖前一个，
+        // 导致 args 丢失或错配（落库后重放会触发服务端 missing field 'arguments'）。
+        const pendingToolCalls = new Map<string, { tool: string; args: any }>();
+        // 用户消息落库后才保存助手消息；saved 保证只保存一次
+        let turnStarted = false;
+        let saved = false;
+
+        const saveTurn = async (): Promise<void> => {
+            if (saved || !turnStarted) return;
+            saved = true;
+            // 已发起但没拿到结果的调用（中止或出错）：工具可能已经执行，记为结果未知，
+            // 同时保证每个 tool-call 都有对应的 tool-result，重放时不会被服务端拒绝
+            for (const [toolCallId, started] of pendingToolCalls) {
+                toolCalls.push({
+                    toolCallId,
+                    tool: started.tool,
+                    args: started.args ?? {},
+                    result: {success: false, error: '请求已中止或出错，工具可能已执行，结果未知'},
+                    success: false,
+                });
+            }
+            pendingToolCalls.clear();
+            if (!fullText && toolCalls.length === 0) return;
+            try {
+                await this.saveAssistantMessage(fullText, toolCalls);
+                // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
+                await this.reloadMessages();
+            } catch (error) {
+                console.error('保存本轮对话失败:', error);
+            }
+        };
+
         try {
             // 确保 this.messages 与 sessionStore 一致
             await this.reloadMessages();
@@ -329,17 +439,20 @@ export class Agent {
                 // 保存用户消息到 Session
                 await this.saveUserMessage(userInput);
             }
+            turnStarted = true;
 
             // 检查上下文大小，必要时自动压缩
             const estimatedTokens = this.estimateTokens();
-            if (estimatedTokens > Agent.MAX_CONTEXT_TOKENS && this.sessionId) {
+            if (estimatedTokens > this.contextTokens && this.sessionId) {
                 try {
-                    await this.compressHistory();
+                    await this.compressHistory(abortSignal);
                 } catch (compressError) {
                     // 压缩失败不应阻断对话，记录日志继续
                     console.error('对话历史压缩失败，继续执行:', compressError);
                 }
             }
+            abortSignal?.throwIfAborted();
+
             // 创建模型实例
             const model = createModel(this.modelConfig);
 
@@ -350,29 +463,27 @@ export class Agent {
                 messages: this.messages,
                 tools: this.tools,
                 maxSteps: 15,  // 防止无限循环
-                temperature: this.modelConfig.temperature || 0.7,
+                temperature: this.modelConfig.temperature ?? 0.7,
+                abortSignal,
             });
 
             // 处理流式输出
-            let fullText = '';
-            let thinkingText = '';
-            const toolCalls: ToolCall[] = [];
+            let stepHasText = false;
             let needsUserInput = false;
             let waitingQuestion: string | undefined;
             let waitingOptions: string[] | undefined;
-            // 按 toolCallId 记录待返回的工具调用。
-            // 不能用单个变量：模型并行发起多个工具调用时，后一个会覆盖前一个，
-            // 导致 args 丢失或错配（落库后重放会触发服务端 missing field 'arguments'）。
-            const pendingToolCalls = new Map<string, { tool: string; args: any }>();
 
             for await (const chunk of result.fullStream) {
                 switch (chunk.type) {
-                    case 'text-delta':
-                        // 文本输出（思考过程）
-                        fullText += chunk.textDelta;
-                        thinkingText += chunk.textDelta;
-                        yield {type: 'thinking', content: chunk.textDelta};
+                    case 'text-delta': {
+                        // 文本输出：新一步的第一段文本前补空行，流式内容与最终回复保持一致
+                        const delta = !stepHasText && fullText ? `\n\n${chunk.textDelta}` : chunk.textDelta;
+                        if (!chunk.textDelta) break;
+                        stepHasText = true;
+                        fullText += delta;
+                        yield {type: 'thinking', content: delta};
                         break;
+                    }
 
                     case 'tool-call':
                         // 工具调用开始：按 toolCallId 记录，支持并行调用
@@ -382,12 +493,13 @@ export class Agent {
                         });
                         yield {
                             type: 'tool_start',
+                            toolCallId: chunk.toolCallId,
                             tool: chunk.toolName,
                             args: chunk.args,
                         };
                         break;
 
-                    case 'tool-result':
+                    case 'tool-result': {
                         // 工具执行结果：按 toolCallId 取回对应的调用信息
                         const started = pendingToolCalls.get(chunk.toolCallId);
                         pendingToolCalls.delete(chunk.toolCallId);
@@ -403,6 +515,7 @@ export class Agent {
 
                         yield {
                             type: 'tool_result',
+                            toolCallId: chunk.toolCallId,
                             tool: chunk.toolName,
                             result: chunk.result,
                         };
@@ -414,16 +527,14 @@ export class Agent {
                             waitingOptions = chunk.result.options;
                         }
                         break;
+                    }
 
                     case 'step-finish':
                         // 一步完成
+                        stepHasText = false;
                         if (needsUserInput) {
                             // 需要用户输入，暂停循环
-                            // 保存到 sessionStore（复用现有架构）
-                            await this.saveAssistantMessage(fullText, thinkingText, toolCalls);
-                            // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
-                            await this.reloadMessages();
-
+                            await saveTurn();
                             yield {
                                 type: 'waiting_input',
                                 question: waitingQuestion,
@@ -435,52 +546,31 @@ export class Agent {
 
                     case 'finish':
                         // 整体完成
-                        // 保存到 sessionStore（复用现有架构）
-                        await this.saveAssistantMessage(fullText, thinkingText, toolCalls);
-                        // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
-                        await this.reloadMessages();
-
+                        await saveTurn();
                         yield {type: 'complete', message: fullText};
                         return;
 
                     case 'error':
+                        // 已执行的工具调用和已输出的文本照样保存
+                        await saveTurn();
                         yield {type: 'error', error: String(chunk.error)};
                         return;
                 }
             }
 
             // 如果循环结束但没有收到 finish 事件
-            // 保存到 sessionStore
-            await this.saveAssistantMessage(fullText, thinkingText, toolCalls);
-            // 从 sessionStore 重新加载
-            await this.reloadMessages();
-
+            await saveTurn();
             yield {type: 'complete', message: fullText};
 
         } catch (error) {
-            yield {type: 'error', error: String(error)};
+            await saveTurn();
+            if (abortSignal?.aborted) return;
             console.log("Agent run got error", error);
+            yield {type: 'error', error: String(error)};
+        } finally {
+            // 调用方提前停止迭代（客户端断开）时也会执行到这里
+            await saveTurn();
         }
-    }
-
-    /**
-     * 简化版 run 方法
-     * 返回完整响应（非流式）
-     */
-    async chat(userInput: string): Promise<string> {
-        let response = '';
-
-        for await (const output of this.run(userInput)) {
-            if (output.type === 'thinking') {
-                response += output.content;
-            } else if (output.type === 'complete') {
-                response = output.message || response;
-            } else if (output.type === 'error') {
-                throw new Error(output.error);
-            }
-        }
-
-        return response;
     }
 
     /**
@@ -488,26 +578,5 @@ export class Agent {
      */
     getHistory(): CoreMessage[] {
         return [...this.messages];
-    }
-
-    /**
-     * 清空对话
-     */
-    clear(): void {
-        this.messages = [];
-    }
-
-    /**
-     * 设置模型配置
-     */
-    setModelConfig(config: ModelConfig): void {
-        this.modelConfig = config;
-    }
-
-    /**
-     * 获取当前模型配置
-     */
-    getModelConfig(): ModelConfig {
-        return this.modelConfig;
     }
 }

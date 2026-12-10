@@ -89,13 +89,12 @@
 `varSetString` 的 `elements` 是固定拼接，没有条件表达式。需要按条件切换用词时：
 
 ```text
-数值计算 → varGet(标志位) ─┬─ output  → varSetString(词 = "甲")
-                          └─ output2 → varSetString(词 = "乙")
-                                          ↓ 两条汇合
-                          varSetString(整句 = 前缀 + 数字 + 词 + 后缀)
+数值计算 → varGet(标志位) ─┬─ output  → varSetString(词 = "甲") → signalOr.input0
+                          └─ output2 → varSetString(词 = "乙") → signalOr.input1
+                          signalOr → varSetString(整句 = 前缀 + 数字 + 词 + 后缀)
 ```
 
-两个分支写**同一个字符串变量**，再汇合到同一个拼接节点。`varGet` 两条输出互斥，只会执行一条。
+两个分支写**同一个字符串变量**，再经 `signalOr` 汇合到同一个拼接节点（原生编辑器不允许一个输入端口接多条线，汇合后规则仍可在 App 里编辑）。`varGet` 两条输出互斥，只会执行一条。
 
 配套已验证结论：`elements` 可以连续放多个 `var` 元素；多个不同节点写同一个变量不会互相干扰。
 

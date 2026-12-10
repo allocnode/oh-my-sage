@@ -19,10 +19,10 @@ export { nodesToText, textToNodes, nodeLines, sameNode } from './tools/ruleText'
 export type { RuleTextContext, RuleTextVariable, ParsedRuleText } from './tools/ruleText';
 export { noteToMarkdown, markdownToNoteContents, applyNoteOperations } from './tools/ruleNote';
 export type { NoteOperation } from './tools/ruleNote';
-export { getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig } from './tools/variable';
+export { getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, coerceVariableValue } from './tools/variable';
 export { callGatewayApi, READ_ONLY_GATEWAY_METHODS } from './tools/misc';
 export { validateGraphCapabilitiesWithGateway, validateGraphVariablesWithGateway } from './tools/capabilityValidation';
-export type { CapabilityValidationReport, VariableValidationOptions } from './tools/capabilityValidation';
+export type { CapabilityValidationReport, CapabilityValidationOptions, VariableValidationOptions } from './tools/capabilityValidation';
 export { validateGraph, layoutNodes, mapLimit } from './tools/base';
 export { arrangeNodes, layoutReport, estimateSize } from './tools/layout';
 export type { LayoutOptions, LayoutReport, LayoutResult } from './tools/layout';

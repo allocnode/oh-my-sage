@@ -23,7 +23,7 @@ const DATA_TYPE = {
     ECJPAKE_ROUND_TWO: 33,
 } as const;
 
-class AESGCMCipher {
+export class AESGCMCipher {
     private key: Buffer;
     private nonce: Buffer;
     private encryptCounter: number = 1;
@@ -61,7 +61,6 @@ class AESGCMCipher {
         if (data.length < 20) throw new Error('Data too short');
         const counter = data.readUInt32LE(0);
         if (counter <= this.decryptCounter) throw new Error('Replay attack');
-        this.decryptCounter = counter;
 
         const ciphertext = data.slice(4, data.length - 16);
         const tag = data.slice(data.length - 16);
@@ -69,7 +68,10 @@ class AESGCMCipher {
 
         const decipher = crypto.createDecipheriv('aes-128-gcm', this.key, iv);
         decipher.setAuthTag(tag);
-        return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+        const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+        // 认证通过后才推进计数器：伪造或损坏的帧不能把计数器抬高，导致后续合法帧被当作重放
+        this.decryptCounter = counter;
+        return plain;
     }
 }
 
@@ -258,8 +260,17 @@ class ECJPAKE {
     }
 }
 
+/** WebSocket 握手（TCP 连接 + HTTP Upgrade）超时，网关不可达时不至于无限等待 */
+export const DEFAULT_CONNECT_TIMEOUT_MS = 10000;
+
+export interface GatewayClientOptions {
+    /** WebSocket 握手超时（毫秒），默认 DEFAULT_CONNECT_TIMEOUT_MS */
+    connectTimeout?: number;
+}
+
 export class GatewayClient {
     private ws: WebSocket | null = null;
+    private readonly connectTimeout: number;
     private sessionIdCounter = 0;
     private pendingRequests = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }>();
     private handshakeFrames: Buffer[] = [];
@@ -273,6 +284,15 @@ export class GatewayClient {
     private frameErrorCount = 0;
     private frameErrorLastPrint = 0;
     private static readonly FRAME_ERROR_SUMMARY_INTERVAL_MS = 60000;
+
+    constructor(options: GatewayClientOptions = {}) {
+        this.connectTimeout = options.connectTimeout ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    }
+
+    /** 本客户端使用的 WebSocket 握手超时（毫秒） */
+    getConnectTimeout(): number {
+        return this.connectTimeout;
+    }
 
     private static parseUrl(url: string): string {
         const match = url.match(/^(https?):\/\/([^/:]+)(?::(\d+))?((?:\/.*)?)/);
@@ -291,7 +311,7 @@ export class GatewayClient {
         this.handshakeError = null;
 
         return new Promise((resolve, reject) => {
-            const ws = new WebSocket(url);
+            const ws = new WebSocket(url, { handshakeTimeout: this.connectTimeout });
             this.ws = ws;
             const fail = (error: Error) => {
                 if (this.ws !== ws) return;
@@ -542,10 +562,6 @@ export class GatewayClient {
                 }
             }, timeout);
         });
-    }
-
-    async getDeviceList(): Promise<unknown> {
-        return this.callApi('getDevList', {}, 10000);
     }
 
     async close(): Promise<void> {

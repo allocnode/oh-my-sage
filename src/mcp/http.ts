@@ -14,7 +14,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createGatewayManager } from "../core/index.js";
 import type { GatewayManager } from "../core/gateway/manager.js";
-import type { Config } from "./config.js";
+import { getConfig, type Config } from "./config.js";
 import { GraphDraftStore } from "./tools/graphDraft.js";
 import { createServer } from "./server.js";
 
@@ -158,22 +158,86 @@ function tokenMatches(header: string | undefined, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+/** 请求体超过 MAX_BODY_BYTES */
+class BodyTooLargeError extends Error {
+  constructor() {
+    super(`请求体过大（上限 ${MAX_BODY_BYTES / 1024 / 1024} MB）`);
+  }
+}
+
+/**
+ * 读取请求体。先看 Content-Length，声明就超限时不缓存任何数据；分块传输时累计超限即停止缓存。
+ * 超限后不销毁连接，而是继续读走剩余数据（req.resume()），让调用方能把 413 发回给客户端；
+ * 413 响应带 Connection: close，响应发完后连接关闭。
+ */
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+      req.resume();
+      reject(new BodyTooLargeError());
+      return;
+    }
     const chunks: Buffer[] = [];
     let size = 0;
-    req.on("data", (chunk: Buffer) => {
+    const onData = (chunk: Buffer): void => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new Error("请求体过大"));
-        req.destroy();
+        chunks.length = 0;
+        req.removeListener("data", onData);
+        req.resume();
+        reject(new BodyTooLargeError());
         return;
       }
       chunks.push(chunk);
-    });
+    };
+    req.on("data", onData);
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
+}
+
+/** 超限后最多再读走多少数据、等多久；超过就直接断开（此时客户端可能收不到 413） */
+const MAX_DRAIN_BYTES = 64 * 1024 * 1024;
+const DRAIN_TIMEOUT_MS = 30_000;
+
+/**
+ * 回复 413 并关闭连接。响应带 Content-Length，先整体写出，客户端收全即可读到错误；
+ * 但要等客户端把剩余请求体发完（读走丢弃）才结束响应：服务端带着未读数据关闭连接时，
+ * 内核会回 RST，客户端常常连已收到的 413 都读不到。
+ */
+function rejectOversized(req: http.IncomingMessage, res: http.ServerResponse, message: string): void {
+  const payload = JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null });
+  res.writeHead(413, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload), Connection: "close" });
+  res.write(payload);
+  if (req.complete) {
+    res.end();
+    return;
+  }
+  let drained = 0;
+  const giveUp = (): void => {
+    cleanup();
+    req.socket.destroy();
+  };
+  const onData = (chunk: Buffer): void => {
+    drained += chunk.length;
+    if (drained > MAX_DRAIN_BYTES) giveUp();
+  };
+  const onEnd = (): void => {
+    cleanup();
+    res.end();
+  };
+  const timer = setTimeout(giveUp, DRAIN_TIMEOUT_MS);
+  timer.unref();
+  const cleanup = (): void => {
+    clearTimeout(timer);
+    req.off("data", onData);
+    req.off("end", onEnd);
+  };
+  req.on("data", onData);
+  req.once("end", onEnd);
+  req.once("close", cleanup);
+  req.resume();
 }
 
 function containsInitialize(body: unknown): boolean {
@@ -201,7 +265,7 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
   }
 
   const ownsManager = !options.gatewayManager;
-  const gatewayManager = options.gatewayManager ?? createGatewayManager();
+  const gatewayManager = options.gatewayManager ?? createGatewayManager({ connectTimeout: getConfig(options.userConfig).connectTimeout });
   const drafts = options.drafts ?? new GraphDraftStore();
   const sessions = new Map<string, SessionEntry>();
 
@@ -286,7 +350,8 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
       try {
         text = await readBody(req);
       } catch (error) {
-        sendRpcError(res, 413, -32000, String(error instanceof Error ? error.message : error));
+        if (error instanceof BodyTooLargeError) rejectOversized(req, res, error.message);
+        else sendRpcError(res, 400, -32000, `读取请求体失败: ${error instanceof Error ? error.message : error}`);
         return;
       }
       try {

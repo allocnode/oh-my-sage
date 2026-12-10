@@ -3,10 +3,10 @@
  */
 
 import { GatewayClient } from '../gateway/client';
+import { getDeviceList, getDeviceListFor } from './gatewayCache';
 import type {
     Device,
     DeviceInfo,
-    DeviceListResponse,
     MiotActionCapability,
     MiotEventCapability,
     MiotPropertyCapability,
@@ -191,8 +191,7 @@ export function clearMiotSpecCache(): void {
 
 export async function getDevices(gateway: GatewayClient): Promise<ToolResponse<Device[]>> {
     try {
-        const response = await gateway.callApi<DeviceListResponse>('getDevList', {}, 10000);
-        const devList = response.devList || {};
+        const devList = await getDeviceList(gateway);
         const devices: Device[] = Object.entries(devList).map(([did, device]) => ({
             did,
             name: device.name,
@@ -208,8 +207,8 @@ export async function getDevices(gateway: GatewayClient): Promise<ToolResponse<D
 
 export async function getDevice(gateway: GatewayClient, dids: string[]): Promise<ToolResponse<DeviceInfo[]>> {
     try {
-        const response = await gateway.callApi<DeviceListResponse>('getDevList', {}, 10000);
-        const devList = response.devList || {};
+        // 走设备表缓存；有 did 未命中时自动强制刷新一次
+        const devList = await getDeviceListFor(gateway, dids);
 
         // 不同 URN 并行拉取，相同 URN 只请求一次
         const urns = [...new Set(dids.map((did) => devList[did]?.urn).filter((urn): urn is string => Boolean(urn)))];

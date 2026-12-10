@@ -18,6 +18,29 @@
 
 瞬时事件映射为状态时，必须定义置位、复位、超时、重启和离线路径。只有“检测到移动 → 写有人”会永久卡在有人状态。
 
+## 一个输入控制多台设备：单击做标记
+
+旋钮、加减键这类输入要轮流控制几台设备时，用本规则变量记住「当前控制谁」：
+
+```text
+var $R.sel number 0 "当前选中"
+click in <按键> <单击事件> -> wait
+wait  delay 100ms -> pick
+pick  vget $R.keyType between 1 4 -> mark
+mark  vset $R.sel = "{{$R.keyType}}"
+selCh vchange $R.sel != 0 -> any.input0
+rot   in <旋钮> <旋转事件> -> any.input1, route
+any   signalOr -> reset
+reset delay 5s -> clr
+clr   vset $R.sel = "0"
+route vget $R.sel = 1 -> devA | r2
+```
+
+- `wait` 的 100 ms 让按键类型变量先写完再读；`reset` 每次单击或旋转都重新计时（已实测 delay 重新计时）；`route` 之后依次判断 2、3、4，各自接对应设备的计算与动作。
+- 标记和复位都在本规则内，不影响按键原有的单击功能以外的手势；代价是单击被占用。用双击或长按做标记记忆成本高，不推荐。
+- 另一种不占单击的写法：按住按键再旋转，由设备在同一事件参数里上报组合键值，用 `eventSequence`（先按键、后旋转，5 秒内）加键值区间判断。组合键值因型号而异，必须从设备事件参数实测。
+- 状态 `video`；delay 重新计时已在网关实测，整套未接真实旋钮运行。
+
 ## 模板复制安全
 
 复制时必须重新处理：

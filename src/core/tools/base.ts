@@ -12,6 +12,15 @@ const STATE_NODE_TYPES = new Set([
 
 const DUAL_OUTPUT_TYPES = new Set(['deviceGet', 'varGet']);
 
+/** 没有输入端口的节点：不能接收任何连线 */
+const NO_INPUT_NODE_TYPES = new Set([...STATE_NODE_TYPES, 'deviceInput']);
+
+/** 输出是一瞬间的事件信号（不是持续状态）的节点类型 */
+const EVENT_OUTPUT_TYPES = new Set([
+    'deviceGet', 'varGet', 'delay', 'deviceOutput', 'condition', 'signalOr', 'loop', 'onlyNTimes',
+    'varSetNumber', 'varSetString', 'deviceGetSetVar', 'eventSequence', 'modeSwitch',
+]);
+
 const STATE_CONDITION_INPUT_TYPES = new Set(['condition', 'logicOr', 'logicAnd', 'logicNot']);
 
 /** Canvas annotations do not participate in execution. */
@@ -84,7 +93,8 @@ export function validateGraph(graph: Graph): ValidationError[] {
         nodeMap.set(node.id, node);
     }
 
-    const incoming = new Map<string, Set<string>>();
+    // 目标端口 "节点ID.端口" → {连线描述 → 来源节点}
+    const incoming = new Map<string, Map<string, GraphNode>>();
     for (const node of graph.nodes) {
         if (!node.outputs) continue;
         for (const portName of Object.keys(node.outputs)) {
@@ -104,8 +114,8 @@ export function validateGraph(graph: Graph): ValidationError[] {
                     continue;
                 }
                 const key = `${targetId}.${targetPort}`;
-                if (!incoming.has(key)) incoming.set(key, new Set());
-                incoming.get(key)!.add(srcDesc);
+                if (!incoming.has(key)) incoming.set(key, new Map());
+                incoming.get(key)!.set(srcDesc, node);
             }
         }
     }
@@ -215,16 +225,47 @@ export function validateGraph(graph: Graph): ValidationError[] {
     }
 
     incoming.forEach((sources, key) => {
-        const nid = key.substring(0, key.indexOf('.'));
+        const dotIdx = key.lastIndexOf('.');
+        const nid = key.substring(0, dotIdx);
+        const port = key.substring(dotIdx + 1);
         const n = nodeMap.get(nid);
-        if (n && STATE_NODE_TYPES.has(n.type)) {
-            sources.forEach((s) => {
-                errors.push({ nodeId: nid, type: 'state_has_incoming', level: 'error', message: `state 节点 "${nid}" (${n.type}) 不应被触发，收到连接: ${s}` });
+        if (!n) return;
+        const descs = [...sources.keys()];
+        if (NO_INPUT_NODE_TYPES.has(n.type)) {
+            descs.forEach((s) => {
+                errors.push({ nodeId: nid, type: 'state_has_incoming', level: 'error', message: `"${nid}" (${n.type}) 没有输入端口，不能接收连接: ${s}` });
+            });
+            return;
+        }
+        if (ANNOTATION_NODE_TYPES.has(n.type)) {
+            descs.forEach((s) => {
+                errors.push({ nodeId: nid, type: 'nop_has_incoming', level: 'error', message: `备注节点 "${nid}" (${n.type}) 不应被连接，收到连接: ${s}` });
+            });
+            return;
+        }
+        if (n.inputs && typeof n.inputs === 'object' && !Object.prototype.hasOwnProperty.call(n.inputs, port)) {
+            const declared = Object.keys(n.inputs);
+            descs.forEach((s) => {
+                errors.push({ nodeId: nid, type: 'undeclared_input', level: 'error', message: `连到 "${nid}" (${n.type}) 未声明的输入端口 "${port}"（已声明: ${declared.join(', ') || '无'}）: ${s}` });
             });
         }
-        if (n && ANNOTATION_NODE_TYPES.has(n.type)) {
-            sources.forEach((s) => {
-                errors.push({ nodeId: nid, type: 'nop_has_incoming', level: 'error', message: `备注节点 "${nid}" (${n.type}) 不应被连接，收到连接: ${s}` });
+        if (descs.length > 1) {
+            errors.push({
+                nodeId: nid,
+                type: 'multiple_incoming',
+                level: 'warn',
+                message: `输入端口 "${key}" 接了 ${descs.length} 条线（${descs.join('；')}）：网关可以运行，但原生编辑器不允许一个输入接多条线，App 里将无法再编辑此规则；建议用 signalOr 汇合`,
+            });
+        }
+        if (n.type === 'statusLast' && port === 'input') {
+            sources.forEach((source, s) => {
+                if (!EVENT_OUTPUT_TYPES.has(source.type)) return;
+                errors.push({
+                    nodeId: nid,
+                    type: 'event_to_status_last',
+                    level: 'warn',
+                    message: `statusLast "${nid}" 判断的是状态持续时长，应接状态输出（设备属性、时间段、逻辑节点）；${source.type} 的输出是一瞬间的事件信号: ${s}`,
+                });
             });
         }
     });

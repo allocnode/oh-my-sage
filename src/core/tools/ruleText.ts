@@ -8,7 +8,7 @@
  * 并逐个节点校验「解码(编码(节点)) == 节点」，不一致时退回完整 JSON 写法。
  * 卡片坐标 cfg.pos 不进入文本，写回时按节点 ID 保留原坐标。
  *
- * 语法摘要（完整说明见 docs/rule-text-format.md）：
+ * 语法摘要（完整说明见 .agents/skills/mijia-automation/references/rule-text-format.md）：
  *   id in   <did> 2/1 = true [preload]         deviceInput 属性
  *   id in   <did> 3.e1012 [args=[...]]         deviceInput 事件
  *   id get  <did> 2/1 = false                  deviceGet
@@ -91,9 +91,12 @@ const DEFAULT_OUTPUTS: Record<string, string[]> = {
     deviceGet: ['output', 'output2'],
     varGet: ['output', 'output2'],
     condition: ['met', 'unmet'],
+    // modeSwitch 的输出端口是 output0..outputN，个数随模式数变化，没有固定默认端口
+    modeSwitch: [],
 };
 
-const TIMER_UNITS: Record<string, number> = { ms: 1, s: 1000, min: 60000, h: 3600000 };
+// 原生编辑器的单位为 ms/s/min/hour；文本里写 h，写入 cfg.unit 为 hour；旧规则里的 "h" 仍可无损读回
+const TIMER_UNITS: Record<string, number> = { ms: 1, s: 1000, min: 60000, hour: 3600000, h: 3600000 };
 const TIMER_TYPES: Record<string, { alias: string; key: string }> = {
     delay: { alias: 'delay', key: 'timeout' },
     statusLast: { alias: 'last', key: 'timeout' },
@@ -149,14 +152,14 @@ function fail(line: number, message: string): never {
 
 // ==================== 词法 ====================
 
-interface Token {
+export interface Token {
     text: string;
     start: number;
     end: number;
 }
 
 /** 按空白切分，双引号字符串与 [] {} 内部整体保留 */
-function tokenize(line: string): Token[] {
+export function tokenize(line: string): Token[] {
     const tokens: Token[] = [];
     let i = 0;
     while (i < line.length) {
@@ -288,7 +291,7 @@ function parseSiidPiid(text: string, line: number): { siid: number; piid: number
 // ==================== 时间 ====================
 
 function formatDuration(value: unknown, unit: unknown, ms: unknown): string {
-    if (typeof unit === 'string' && TIMER_UNITS[unit] && typeof value === 'number' && value * TIMER_UNITS[unit] === ms) return `${value}${unit}`;
+    if (typeof unit === 'string' && TIMER_UNITS[unit] && typeof value === 'number' && value * TIMER_UNITS[unit] === ms) return `${value}${unit === 'hour' ? 'h' : unit}`;
     return `${ms}ms`;
 }
 
@@ -297,7 +300,8 @@ function parseDuration(text: string, line: number): { ms: number; value?: number
     if (!match) return fail(line, `时长应写成 5s、2min、1h 或 500ms，当前 ${text}`);
     const value = Number(match[1]);
     const ms = Math.round(value * TIMER_UNITS[match[2]]);
-    return match[2] === 'ms' ? { ms } : { ms, value, unit: match[2] };
+    if (match[2] === 'ms') return { ms };
+    return { ms, value, unit: match[2] === 'h' ? 'hour' : match[2] };
 }
 
 function formatClock(time: unknown): string | null {
@@ -311,7 +315,9 @@ function formatClock(time: unknown): string | null {
 function parseClock(text: string, line: number): { hour: number; minute: number; second: number } {
     const match = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(text);
     if (!match) return fail(line, `时间应写成 HH:MM:SS，当前 ${text}`);
-    return { hour: Number(match[1]), minute: Number(match[2]), second: Number(match[3]) };
+    const [hour, minute, second] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    if (hour > 23 || minute > 59 || second > 59) return fail(line, `时间超出范围（时 0-23，分秒 0-59），当前 ${text}`);
+    return { hour, minute, second };
 }
 
 function formatDays(filter: unknown): string | null {
@@ -343,7 +349,7 @@ function takeDays(rest: string[], line: number): { filter: Record<string, unknow
     if (value === 'workday' || value === 'holiday') return { filter: { inHoliday: value === 'holiday' }, rest: rest.filter((_, i) => i !== index) };
     const day = value.split(',').filter(Boolean).map((item) => {
         const value = Number(item);
-        if (!Number.isInteger(value)) fail(line, `days 只能是 0-6 的数字，当前 ${rest[index]}`);
+        if (!Number.isInteger(value) || value < 0 || value > 6) fail(line, `days 只能是 0-6 的数字，当前 ${rest[index]}`);
         return value;
     });
     return { filter: { day }, rest: rest.filter((_, i) => i !== index) };
@@ -511,6 +517,8 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
             if (args[3].startsWith('$')) {
                 const ref = parseVar(args[3], ctx, line);
                 const property = deviceProperty(ctx, did, siid, piid);
+                // 布尔属性按原生编辑器写 dtype=boolean，不带 min/max/step
+                if (property?.dtype === 'bool') return node('deviceOutput', { did, siid, piid, id: ref.id, scope: ref.scope, dtype: 'boolean' }, deviceUrn(ctx, did));
                 const range = property?.range ? { min: property.range.min, max: property.range.max, step: property.range.step } : {};
                 return node('deviceOutput', { did, siid, piid, id: ref.id, scope: ref.scope, dtype: property?.dtype === 'string' ? 'string' : 'number', ...range }, deviceUrn(ctx, did));
             }
@@ -666,6 +674,13 @@ function splitTarget(target: string): { id: string; port?: string } {
     return dot === -1 ? { id: target } : { id: target.slice(0, dot), port: target.slice(dot + 1) };
 }
 
+/** modeSwitch 从 output0 起连续存在的端口，可按位置写出 */
+function modeSwitchPorts(node: GraphNode): string[] {
+    const ports: string[] = [];
+    while (Array.isArray(node.outputs?.[`output${ports.length}`])) ports.push(`output${ports.length}`);
+    return ports;
+}
+
 function formatTargets(targets: string[], types: Map<string, string>): string {
     return targets.map((target) => {
         const { id, port } = splitTarget(target);
@@ -675,7 +690,7 @@ function formatTargets(targets: string[], types: Map<string, string>): string {
 }
 
 function formatOutputs(node: GraphNode, types: Map<string, string>): string {
-    const defaults = defaultOutputPorts(node.type);
+    const defaults = node.type === 'modeSwitch' ? modeSwitchPorts(node) : defaultOutputPorts(node.type);
     const segments = defaults.map((port) => formatTargets(Array.isArray(node.outputs?.[port]) ? node.outputs[port] : [], types));
     while (segments.length > 0 && segments[segments.length - 1] === '') segments.pop();
     for (const [port, targets] of Object.entries(node.outputs || {})) {
@@ -690,7 +705,8 @@ function parseOutputs(text: string, type: string, line: number): Record<string, 
     const outputs: Record<string, string[]> = {};
     text.split('|').forEach((segment, index) => {
         let body = segment.trim();
-        let port: string | undefined = defaults[index];
+        // modeSwitch 按位置对应 output0、output1……
+        let port: string | undefined = type === 'modeSwitch' ? `output${index}` : defaults[index];
         const named = /^([A-Za-z0-9]+):\s*(.*)$/.exec(body);
         if (named) {
             port = named[1];
@@ -827,6 +843,8 @@ function encodeNote(node: GraphNode): string[] | null {
     if (md === null) return null;
     const baseline = noteBaseline(node.id, md);
     const diff = diffNode(baseline, node);
+    // 差异里带 contents 时正文会被差异覆盖，改备注块正文将被静默忽略；退回 raw 行
+    if (diff.cfg && 'contents' in diff.cfg) return null;
     if (!sameNode(applyDiff(baseline, diff), node)) return null;
     return [`<<< ${node.id}${diffText(diff)}`, ...(md ? [md] : []), '>>>'];
 }
@@ -850,7 +868,12 @@ export function nodesToText(nodes: GraphNode[], ctx: RuleTextContext): string {
             const headTokens = tokenize(head).map((token) => token.text);
             const baseline = decodeHead(headTokens[0], headTokens[1], headTokens.slice(2), ctx, 0);
             if (MULTI_INPUT_TYPES.has(baseline.type)) baseline.inputs = multiInputs(baseline.id, refs);
-            const candidate = `${head}${diffText(diffNode(baseline, node))}${formatOutputs(node, types)}`;
+            const outputsText = formatOutputs(node, types);
+            // modeSwitch 没有固定端口：连线里写出的端口不必再记入差异
+            if (baseline.type === 'modeSwitch' && outputsText) {
+                baseline.outputs = Object.fromEntries(Object.keys(parseOutputs(outputsText.slice(' -> '.length), 'modeSwitch', 0)).map((port) => [port, []]));
+            }
+            const candidate = `${head}${diffText(diffNode(baseline, node))}${outputsText}`;
             const parsed = parseNodeLine(candidate, ctx, 0);
             // 用整图的类型表与引用表复原，确保与真实节点一致
             const resolved = finalizeOne(parsed, types, refs);
@@ -918,7 +941,7 @@ interface MacroResult {
  *   @tts <前缀> <音箱> volume=<数值或$变量> text=<"文本"或$变量> [restore=40s] [-> 播报之后]
  *     记住原音量 → 设音量 → 等 1.5 秒 → 播报并开始恢复计时 → 恢复原音量；自动声明 $R.<前缀>Vol
  *   @pulse <前缀> <$变量> hold=<时长> [-> 置 1 之后]
- *     先置 0 再置 1（保证 varChange 收到变化），保持一段时间后回 0
+ *     先置 0，隔 10ms 再置 1（保证 varChange 收到变化），保持一段时间后回 0
  */
 function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroResult {
     const tokens = tokenize(text);
@@ -937,7 +960,9 @@ function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroRes
         return {
             variables: [],
             lines: [
-                `${p} vset ${ref} = "0" -> ${p}On`,
+                // 同一执行链里连写 0、1 时 varChange 看不到变化（实测），中间隔一个短延时
+                `${p} vset ${ref} = "0" -> ${p}Gap`,
+                `${p}Gap delay 10ms -> ${p}On`,
                 `${p}On vset ${ref} = "1" -> ${[`${p}Hold`, after].filter(Boolean).join(', ')}`,
                 `${p}Hold delay ${hold} -> ${p}Off`,
                 `${p}Off vset ${ref} = "0"`,
@@ -1076,7 +1101,22 @@ export function textToNodes(text: string, ctx: RuleTextContext): ParsedRuleText 
         if (seenVars.has(key)) throw new Error(`变量 ${key} 重复声明`);
         seenVars.add(key);
     }
-    return { nodes: finalize(parsed), variables };
+    return { nodes: checkGatewayLimits(finalize(parsed), parsed), variables };
+}
+
+/** 网关会拒绝的取值提前在解析时报错（含 raw 行与 +{差异}） */
+function checkGatewayLimits(nodes: GraphNode[], parsed: ParsedLine[]): GraphNode[] {
+    nodes.forEach((node, index) => {
+        const line = parsed[index].line;
+        const p = node.props || {};
+        if ((node.type === 'statusLast' || node.type === 'eventSequence') && typeof p.timeout === 'number' && p.timeout <= 0) {
+            fail(line, `${node.id}（${node.type}）的时长必须大于 0，网关不接受 0`);
+        }
+        if (node.type === 'alarmClock' && p.type === 'sunset' && !Number.isInteger(p.offset)) {
+            fail(line, `${node.id} 日出日落偏移必须是整数分钟，当前 ${JSON.stringify(p.offset)}`);
+        }
+    });
+    return nodes;
 }
 
 /** 节点的单行文本（用于返回改动明细） */

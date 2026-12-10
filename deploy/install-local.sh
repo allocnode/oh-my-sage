@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-ENTRY="$REPO/dist/mcp/mcp/index.js"
+ENTRY="$REPO/dist/mcp/mcp/cli.js"
 OS="$(uname -s)"
 LABEL="com.oh-my-sage.$NAME"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -79,6 +79,11 @@ if [ "$OS" = Darwin ]; then
 EOF
   chmod 600 "$PLIST"
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  # bootout 是异步的，旧服务尚未完全卸下时 bootstrap 会失败；最多等 10 秒
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
 else
   mkdir -p "$(dirname "$UNIT")"
@@ -122,22 +127,22 @@ HEADERS=""
       \"headers\": { \"Authorization\": \"Bearer $TOKEN\" }"
 cat <<EOF
 
-OpenCode（opencode.json）：
+客户端配置（Streamable HTTP，通用 mcpServers 写法）：
+{
+  "mcpServers": {
+    "oh-my-sage": {
+      "url": "$URL/mcp"$HEADERS
+    }
+  }
+}
+
+示例：OpenCode（opencode.json，使用自己的 mcp 键）：
 {
   "mcp": {
     "oh-my-sage": {
       "type": "remote",
       "url": "$URL/mcp",
       "oauth": false$HEADERS
-    }
-  }
-}
-
-其他支持 Streamable HTTP 的客户端：
-{
-  "mcpServers": {
-    "oh-my-sage": {
-      "url": "$URL/mcp"$HEADERS
     }
   }
 }

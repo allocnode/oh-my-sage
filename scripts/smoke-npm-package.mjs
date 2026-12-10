@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(path.join(process.cwd(), 'x.js'));
-const entry = require.resolve('oh-my-sage-mcp/dist/mcp/mcp/index.js');
+const entry = require.resolve('oh-my-sage-mcp/dist/mcp/mcp/cli.js');
 const fail = (msg) => { console.error('FAIL', msg); process.exit(1); };
 
 // ---------- stdio ----------
@@ -23,9 +23,10 @@ child.stdout.on('data', (d) => {
   }
 });
 const rpc = (id, method, params) => new Promise((resolve, reject) => {
-  pending.set(id, resolve);
+  const timer = setTimeout(() => { pending.delete(id); reject(new Error('timeout ' + method)); }, 15000);
+  timer.unref();
+  pending.set(id, (msg) => { clearTimeout(timer); pending.delete(id); resolve(msg); });
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-  setTimeout(() => reject(new Error('timeout ' + method)), 15000);
 });
 const init = await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '0' } });
 child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');

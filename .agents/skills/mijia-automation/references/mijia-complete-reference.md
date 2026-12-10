@@ -55,7 +55,7 @@
 | inputs | object | 不能为 null |
 | outputs | object | 不能为 null，**必须声明输出端口**（如 `{"output": []}`） |
 
-**⚠️ cfg.simplified 字段已废弃，不要添加。**
+**cfg.simplified 是原生页面的 UI 状态（卡片是否以简化样式显示），不是废弃字段。** 新建节点不必写；改写已有规则时，文本或 JSON 没写它就会自动沿用网关上的原值。
 **⚠️ props 字段必须存在，即使没有属性也要写 `"props": {}`。** ✅ 已验证
 **⚠️ outputs 的值必须是数组 `[]`，不能是 `null`。** ✅ 已验证
 **⚠️ 所有节点必须声明 outputs 端口，即使没有输出连接。** ✅ 已验证
@@ -89,7 +89,9 @@
 2. 引用的端口名是目标节点 inputs 中声明的端口名
 3. 点分隔格式正确：`"目标节点ID.目标端口名"`
 
-**⚠️ 一个输入口只能接一条线**（硬约束）：同一个下游输入端口 `目标节点ID.端口名` 在整条规则里**只能被一个上游 `outputs` 数组指向**。多源汇聚（多个事件源触发同一节点）**必须先经过 `signalOr`（任一事件）**，再由 `signalOr.output` 单独连到目标输入。反例：`A.output` 与 `B.output` 都写 `["cond1.trigger"]` 是错误连线；正例：`A.output → or1.input0`、`B.output → or1.input1`，再由 `or1.output → cond1.trigger`。这条规则与下方"一个 output 可以连多个下游"（扇出）**不冲突**——扇出允许，扇入不允许。
+**⚠️ 一个输入口尽量只接一条线**：网关接受并能运行「多条线接到同一个输入端口」（不少通过 MCP 创建的规则在 `deviceOutput.trigger`、`varSetNumber.input`、`delay.input`、`loop.stop` 等事件输入上这样连，运行正常），但米家 App 的**原生极客版编辑器不允许**第二条线接进同一个输入，这样的规则在 App 里将无法再编辑。多源汇聚时优先先经过 `signalOr`（任一事件）：`A.output → or1.input0`、`B.output → or1.input1`，再由 `or1.output → cond1.trigger`，规则在 App 里仍可编辑。结构校验对多线接入同一输入只给 warning，不阻止写入。这条与"一个 output 可以连多个下游"（扇出）不冲突，扇出完全正常。
+
+**结构校验会拒绝**（error）：连到目标节点 `inputs` 里没有声明的端口（`logicOr`/`logicAnd`/`signalOr` 以已声明的 `inputN` 为准）；连到没有输入端口的节点（deviceInput、alarmClock、timeRange、onLoad、varChange、deviceInputSetVar、nop）。
 
 ### ⚠️ 网关不检查连接完整性（已验证）
 
@@ -369,16 +371,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 ### 操作符（operator）
 
-| 操作符 | 说明 | 适用类型 |
-|--------|------|----------|
-| `=` | 等于 | 所有类型 |
-| `!=` | 不等于 | int, string |
-| `>` | 大于 | int, float |
-| `<` | 小于 | int, float |
-| `>=` | 大于等于 | int |
-| `<=` | 小于等于 | int |
-| `between` | 范围内 | int, float（需要 v1, v2） |
-| `include` | 包含 | int（v1 是整数数组） |
+各数据类型允许的操作符以网关校验为准，见下文「各类型允许的操作符」表：float 只能用 `>`、`<`、`between`；string 和 boolean 只能用 `=`；`include` 的 `v1` 是整数数组。
 
 ---
 
@@ -449,7 +442,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 | float | number |
 | string | string |
 
-**⚠️ `deviceInput` 在状态变化时触发**：条件（如 `= true`）决定**信号值**（真/假），**不是过滤**。灯变开时发"真"，灯变关时发"假"——状态一变就发，值随条件判定。曾被误解为"只在满足条件时才触发"，导致漏掉反向状态变化（如只想要"开灯"事件却把"关灯"也当触发源）。
+**⚠️ `deviceInput` 的比较条件决定下游是否执行**：属性变化后，比较为真才向下游事件卡发信号。四分支双向同步的实机结果依赖这一点；同类卡片 `varChange` 已用临时规则实测（`EXP-20261210-02`）。要同时响应「开」和「关」，写两张卡（`= true` 和 `= false`）。
 
 #### 模式B：事件触发（eiid）
 
@@ -581,6 +574,28 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 **⚠️ outputs 必须有 `"output"` 键**，即使没有后续节点也必须是 `"output": []`。否则网关报错 "No output"。
 
+#### 模式C：用变量设置属性（piid + 变量）
+
+```json
+{
+  "props": {
+    "did": "$DID_LIGHT",
+    "siid": 2,
+    "piid": 2,
+    "scope": "global",
+    "id": "varBrightness",
+    "dtype": "number",
+    "min": 1,
+    "max": 100,
+    "step": 1
+  },
+  "inputs": {"trigger": null},
+  "outputs": {"output": []}
+}
+```
+
+⚠️ 极客版 UI 实测支持将变量直接写入设备属性。数值属性 `dtype` 用 `"number"`，`min/max/step` 必须与目标 MIOT 属性范围一致；布尔属性按原生编辑器写 `"dtype": "boolean"`，不带 `min/max/step`。紧凑文本 `set <设备> 2/2 = $变量` 会按设备能力自动补全这些字段。
+
 **aiid vs piid 区别**：
 - `aiid` = 执行动作（可能涉及多个属性变更，通过 ins 传参）
 - `piid` = 直接设置单个属性值
@@ -674,6 +689,10 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 **filter.day**：整数数组，0=周日, 1=周一, ..., 6=周六
 **filter.inHoliday**：boolean（与 day 互斥，不能同时存在）
+
+⚠️ `filter` 三选一：`{"day":[...]}` 每周几、`{"inHoliday":false}` 法定工作日、`{"inHoliday":true}` 法定节假日。紧凑文本写 `at 07:10:00 days=workday` / `days=holiday`。改写已有定时节点时必须保留原来的 `days=`（或读取时的 `+{...}`），只写 `at HH:MM:SS` 会变成每天；写入返回的 `warnings` 会提示日期过滤被改动。timeRange 同理。
+
+⚠️ alarmClock 是事件源，`inputs: {}`；连 delay 用 `delay1.input`，连 condition 用 `cond1.trigger`。任何连到 alarmClock 的线都会被结构校验拒绝。
 
 **cfg 字段**：
 - `happenType`：`"now"` / `"before"` / `"after"`
@@ -775,7 +794,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 ```
 
 - `props.timeout`：毫秒（网关实际执行用这个值）
-- `cfg.unit`：`"ms"` / `"s"` / `"min"` / `"hour"`（UI 显示用）
+- `cfg.unit`：`"ms"` / `"s"` / `"min"` / `"hour"`（UI 显示用；紧凑文本的 `h` 写入为 `"hour"`）
 - `cfg.value`：数值（UI 显示用）
 
 ⚠️ **delay 关键规则（已验证）**：
@@ -800,7 +819,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 - `props.timeout`：整数，毫秒，必须 > 0
 - 当 `input` 输入的状态持续达到 timeout 毫秒时触发 output
 
-**⚠️ `statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲（瞬时信号），无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 必须来自**持续状态源**，例如 `deviceGet.output`、`varGet.output`、`logicOr.output`、`logicAnd.output`、`timeRange.output`。若需要"多源任一持续 N 秒"，两种正确做法：
+**⚠️ `statusLast.input` 不能接 `signalOr.output`**：`signalOr` 只发事件脉冲（瞬时信号），无法维持到 `timeout`，实测不会触发 `output`。`statusLast.input` 必须来自**状态型输出**：`deviceInput`（属性）、`varChange`、`timeRange`、`logicAnd` / `logicOr` / `logicNot`、`register`、`counter`、`statusLast`。`deviceGet`、`varGet` 的输出是事件，原生编辑器会拒绝「事件输出连接状态输入」。结构校验对事件输出（deviceGet、varGet、delay、deviceOutput、condition、signalOr、loop、onlyNTimes、varSet*、deviceGetSetVar、eventSequence、modeSwitch）接进 `statusLast.input` 给出 warning。若需要"多源任一持续 N 秒"，两种正确做法：
 1. 各源先各自走 `statusLast`，再由 `signalOr` 汇聚事件；
 2. 用 `logicOr` 聚合状态后接 `statusLast.input`。
 
@@ -978,6 +997,8 @@ deviceInput → condition1
 - `inputs.input`：触发输入
 - outputs 有多个分支，每次触发轮流走下一个
 - 第 1 次触发 → output0, 第 2 次 → output1, ..., 走完后循环
+- 空 outputs（如 `"output1": []`）仍占用并推进一个模式轮次，当前网关已实测；规则重启后的游标位置仍需验证。外部 App、语音或实体控制会改变设备状态时，优先使用状态查询链（`deviceGet` 判断当前状态再切换），不依赖内部游标。
+- 紧凑文本里 `->` 后用 `|` 按位置依次对应 `output0 | output1 | …`。
 
 ---
 
@@ -1109,42 +1130,37 @@ deviceInput → condition1
   "type": "nop",
   "cfg": {
     "name": "nop",
-    "version": 1,
+    "version": 0,
     "pos": {"x": 100, "y": 100, "width": 528, "height": 200},
-    "contents": "这是备注内容",
-    "background": "blue"
+    "contents": [{"insert": "这是备注内容\n"}],
+    "background": "#80CAFF"
   },
   "props": {},
   "inputs": {},
-  "outputs": {}
+  "outputs": {"output": []}
 }
 ```
 
-纯 UI 备注节点，不影响流程。
+纯 UI 备注节点，不影响流程。`contents` 是 Quill delta 数组（`[{insert, attributes?}]`），不是纯字符串；用紧凑文本的 `<<< 备注ID ... >>>` 写 Markdown 时由服务端自动转换。
 
 ---
 
 ## 变量类节点
 
-**⚠️ 变量创建方式选择（实测踩坑）**：
+**变量创建方式**：
 
-| 创建方式 | number（数字） | string（字符串） | UI 显示 |
-|----------|---------------|-----------------|---------|
-| `mijia_create_variable`（API 创建变量） | ❌ 报"value 必须与 type 匹配" | ✅ 成功 | ✅ 正常显示 |
-| `mijia_patch_graph`（规则变量声明 `variables`） | ✅ 成功 | ✅ 成功 | ✅ 正常显示 |
+| 创建方式 | 适用 | number / string | UI 显示 |
+|----------|------|-----------------|---------|
+| `mijia_create_variable` | 全局变量，或已知作用域的变量 | ✅ / ✅（`type: "number"` 时 `value` 传数字；数字字符串会自动转成数字） | ✅ 正常显示 |
+| `mijia_patch_graph` 的 `variables` | 某条规则自己的变量 | ✅ / ✅ | ✅ 正常显示 |
 
-**两个结论**：
-1. `mijia_create_variable` 的 `type: "number"` 有 bug——数字类型始终报"value 必须与 type 匹配"，字符串类型正常。**创建数字变量请用 `mijia_patch_graph` 的 `variables` 参数**。
-2. 早期"变量已丢失"问题已解决——现在无论哪种方式创建，UI 都正常显示。之前可能是命名格式、缓存或网关版本差异导致，现已不再复现。
-
-**标准做法**：
+本规则变量的标准做法：
 ```
 mijia_patch_graph (修改规则)
-  → variables: [{id: "Vxxxxxxxxxx", name: "显示名", scope: "rule", type: "number", value: 0}]
+  → variables: [{id: "testNum01", name: "显示名", scope: "rule", type: "number", value: 0}]
 ```
-- ID 格式：`V` + 10 位字母数字（如 `VtestNum01`）
+- 变量 ID 只需匹配 `^[a-zA-Z0-9]+$`，没有固定前缀或长度要求
 - `scope: "rule"` 表示本规则变量
-- 数字和字符串都支持
 
 ### deviceInputSetVar — 设备触发赋值
 
@@ -1260,7 +1276,7 @@ mijia_patch_graph (修改规则)
 | v1 | number/string | 比较值 |
 | v2 | number | 仅 `between` 时需要 |
 
-**⚠️ `varChange` 在值变化时必然触发**：`between`（区间判断）等 operator 只是**卡内计算项**，**无论计算结果如何都输出信号**。曾被误解为"条件过滤"导致逻辑错误——它不做条件过滤，只是带计算的事件源。若要"只在区间内触发"，必须后接 `condition` 或 `logicAnd`/`logicOr` 做真正的过滤。
+**⚠️ `varChange` 只在值变化且比较为真时触发（已实测）**：变量依次变为 0、3、1、9、1 时，`= 1` 触发 2 次，`between 2 5` 触发 1 次（`EXP-20261210-02`）。比较本身就是过滤，不必再接 `condition`。作为状态源接 `condition.condition` 或逻辑卡时，提供的是比较结果的真假。
 
 ---
 

@@ -28,6 +28,8 @@ export interface GraphListEntry {
 
 interface GatewayCache {
     devList?: { at: number; promise: Promise<DeviceListResponse['devList']> };
+    /** 最近一次强制刷新设备表的时间；成功前失败会清除 */
+    forcedAt?: number;
     graphs: Map<string, { version: number; at: number; nodes: GraphNode[] }>;
 }
 
@@ -49,28 +51,32 @@ export async function getDeviceList(gateway: GatewayClient, options: { force?: b
     if (!options.force && cache.devList && now - cache.devList.at < DEVICE_LIST_TTL_MS) return cache.devList.promise;
     const promise = gateway.callApi<DeviceListResponse>('getDevList', {}, 10000).then((response) => response?.devList || {});
     cache.devList = { at: now, promise };
+    if (options.force) cache.forcedAt = now;
     promise.catch(() => {
         if (cache.devList?.promise === promise) cache.devList = undefined;
+        if (options.force && cache.forcedAt === now) cache.forcedAt = undefined;
     });
     return promise;
 }
 
-/** 按 did 或设备名称查设备表；未命中时强制刷新一次再查 */
-export async function getDeviceListFor(gateway: GatewayClient, tokens: string[]): Promise<DeviceListResponse['devList']> {
-    const list = await getDeviceList(gateway);
-    const names = new Set(Object.values(list).map((device) => device.name?.trim()));
-    const missing = tokens.some((token) => !list[token] && !names.has(token.trim()));
-    return missing ? getDeviceList(gateway, { force: true }) : list;
+/**
+ * 按 did 或设备名称查设备表；未命中时强制刷新一次再查。
+ * 有效期内已经强制刷新过就不再刷新：规则引用了已删除的设备时，否则每次调用都会重拉设备表。
+ * list 为调用方已经读到的设备表（可省去一次缓存查找）。
+ */
+export async function getDeviceListFor(gateway: GatewayClient, tokens: string[], list?: DeviceListResponse['devList']): Promise<DeviceListResponse['devList']> {
+    const current = list ?? await getDeviceList(gateway);
+    const names = new Set(Object.values(current).map((device) => device.name?.trim()));
+    const missing = tokens.some((token) => !current[token] && !names.has(token.trim()));
+    if (!missing) return current;
+    const forcedAt = cacheOf(gateway).forcedAt;
+    if (forcedAt !== undefined && Date.now() - forcedAt < DEVICE_LIST_TTL_MS) return getDeviceList(gateway);
+    return getDeviceList(gateway, { force: true });
 }
 
 /** 规则内容变化后（写入、删除）调用 */
 export function invalidateGraph(gateway: GatewayClient, id: string): void {
     cacheOf(gateway).graphs.delete(id);
-}
-
-/** 清空某个网关连接的全部缓存（测试或重新登录时用） */
-export function clearGatewayCache(gateway: GatewayClient): void {
-    caches.delete(gateway);
 }
 
 /** 有界并发 map，结果按输入顺序返回；单项失败返回 null 而不是整体失败 */

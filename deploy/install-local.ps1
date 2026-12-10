@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   注册一个当前用户登录时启动的计划任务，后台无窗口运行（无需管理员权限）：
-    node <安装目录>/dist/mcp/mcp/index.js --http
+    node <安装目录>/dist/mcp/mcp/cli.js --http
   安装目录是 npm 全局安装的 oh-my-sage-mcp 包，或者自己构建的仓库目录。
   进程退出后一分钟内自动重新拉起。网关登录一次后，客户端重启无需重新输入登录码。
   配置（GATEWAY_URL、MCP_AUTH_TOKEN 等）写入 %LOCALAPPDATA%\oh-my-sage\<TaskName>.env，
@@ -54,7 +54,7 @@ if ($Uninstall) {
 
 # ==================== 前置检查 ====================
 $repo = Split-Path -Parent $PSScriptRoot
-$entry = Join-Path $repo 'dist\mcp\mcp\index.js'
+$entry = Join-Path $repo 'dist\mcp\mcp\cli.js'
 if (-not (Test-Path -LiteralPath $entry)) { throw "未找到 $entry。从仓库安装时请先在仓库根目录执行 npm run build:mcp；也可以 npm install -g oh-my-sage-mcp 后运行包里的这个脚本" }
 $node = (Get-Command node -ErrorAction Stop).Source
 $nodeVersion = [version]((& $node -v).TrimStart('v'))
@@ -103,22 +103,22 @@ Write-Host "已启动：$url/mcp（计划任务 $TaskName，登录时自动运�
 $headers = if ($Token) { ",`n      `"headers`": { `"Authorization`": `"Bearer $Token`" }" } else { '' }
 Write-Host @"
 
-OpenCode（opencode.json）：
+客户端配置（Streamable HTTP，通用 mcpServers 写法）：
+{
+  "mcpServers": {
+    "oh-my-sage": {
+      "url": "$url/mcp"$headers
+    }
+  }
+}
+
+示例：OpenCode（opencode.json，使用自己的 mcp 键）：
 {
   "mcp": {
     "oh-my-sage": {
       "type": "remote",
       "url": "$url/mcp",
       "oauth": false$headers
-    }
-  }
-}
-
-其他支持 Streamable HTTP 的客户端：
-{
-  "mcpServers": {
-    "oh-my-sage": {
-      "url": "$url/mcp"$headers
     }
   }
 }

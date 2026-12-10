@@ -5,15 +5,14 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { GatewayManager } from "../../core/gateway/manager.js";
-import { getConfig } from "../config.js";
+import { getConfig, type Config } from "../config.js";
 import { formatJson, textResult } from "../utils.js";
 
 export function registerAuthTools(
   server: McpServer,
-  gatewayManager: GatewayManager
+  gatewayManager: GatewayManager,
+  config: Required<Config> = getConfig()
 ): void {
-  const config = getConfig();
-
   // ==================== mijia_auth ====================
   server.registerTool(
     "mijia_auth",
@@ -75,7 +74,8 @@ Error Handling:
         if (!url) {
           return textResult(formatJson({ success: false, error: "未配置网关地址：请在 gateway_url 参数中提供网关地址，或在 MCP 配置里设置 GATEWAY_URL 环境变量" }), undefined, true);
         }
-        await gatewayManager.connect(passcode, url);
+        // reconnect=false 时在登录队列里再确认一次：排在另一次登录之后时不重复消耗登录码
+        await gatewayManager.connect(passcode, url, { skipIfConnected: !reconnect });
         return textResult(
           formatJson({ success: true, message: "连接成功", gateway_url: url }),
           { success: true, connected: true, gateway_url: url }

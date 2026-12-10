@@ -10,7 +10,6 @@ import { summarizeGraph, graphHash, layoutHash } from "../core/index.js";
 
 // 响应格式枚举
 export const ResponseFormatSchema = z.enum(["markdown", "json"]);
-export type ResponseFormat = z.infer<typeof ResponseFormatSchema>;
 
 // ==================== 输出卫生 ====================
 
@@ -108,53 +107,15 @@ export function errorResult(error: unknown, context: string): CallToolResult {
 }
 
 /**
- * 格式化 Markdown 输出
- */
-export function formatMarkdown(data: unknown, title: string): string {
-  if (typeof data !== "object" || data === null) {
-    return String(data);
-  }
-
-  if (Array.isArray(data)) {
-    if (data.length === 0) return `## ${title}\n\n无数据`;
-    const lines = [`## ${title}`, ""];
-    for (const item of data) {
-      if (typeof item === "object" && item !== null) {
-        lines.push(`- ${JSON.stringify(item)}`);
-      } else {
-        lines.push(`- ${item}`);
-      }
-    }
-    return lines.join("\n");
-  }
-
-  const obj = data as Record<string, unknown>;
-  const lines = [`## ${title}`, ""];
-
-  for (const [key, value] of Object.entries(obj)) {
-    if (typeof value === "object" && value !== null) {
-      lines.push(`### ${key}`);
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        lines.push(`- **${k}**: ${JSON.stringify(v)}`);
-      }
-    } else {
-      lines.push(`- **${key}**: ${JSON.stringify(value)}`);
-    }
-  }
-
-  return lines.join("\n");
-}
-
-/**
  * 处理错误信息
  */
 export function handleError(error: unknown, context: string): string {
   const msg = error instanceof Error ? error.message : String(error);
   if (msg.includes("timeout")) {
-    return `Error: 请求超时。请检查网关连接或网络状态。(${context})`;
+    return `Error: 请求超时。请检查网关连接或网络状态。原始错误: ${msg} (${context})`;
   }
   if (msg.includes("not connected") || msg.includes("未连接")) {
-    return `Error: 网关未连接。请先调用 mijia_auth 进行认证。(${context})`;
+    return `Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: ${msg} (${context})`;
   }
   return `Error: ${msg} (${context})`;
 }
@@ -464,13 +425,14 @@ export function shapeGraphOutput(graph: Graph, options: { detail?: "summary" | "
       name: graph.cfg?.userData?.name || graph.id,
       enable: graph.cfg?.enable ?? false,
       hash: graphHash(nodes),
+      layoutHash: layoutHash(nodes),
       nodeCount: nodes.length,
       nodes: picked,
       ...(missingIds.length > 0 ? { missingIds } : {}),
     };
   }
   if (options.detail === "full") return { hash: graphHash(nodes), layoutHash: layoutHash(nodes), graph };
-  return { ...summarizeGraph({ ...graph, nodes }) };
+  return { ...summarizeGraph({ ...graph, nodes }), layoutHash: layoutHash(nodes) };
 }
 
 /**

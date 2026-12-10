@@ -57,6 +57,37 @@ test('创建规则时拒绝未登记变量且不调用 setGraph', async () => {
     assert.deepEqual(calls, ['getGraphList', 'getVarScopeList', 'getVarList']);
 });
 
+test('创建规则时设备不存在则在任何写入之前拒绝，不建占位规则和变量', async () => {
+    const calls: string[] = [];
+    const gateway = {
+        async callApi(method: string): Promise<unknown> {
+            calls.push(method);
+            if (method === 'getGraphList') return [];
+            if (method === 'getVarScopeList') return { scopes: [] };
+            if (method === 'getDevList') return { devList: {} };
+            throw new Error(`意外的方法 ${method}`);
+        },
+    } as unknown as GatewayClient;
+
+    const result = await createGraph(gateway, {
+        name: 'Device Guard',
+        enable: false,
+        variables: [{ id: 'level', type: 'number', value: 0 }],
+        nodes: [{
+            id: 'on',
+            type: 'deviceOutput',
+            cfg: { name: 'deviceOutput', version: 1, urn: 'urn:test:lamp' },
+            props: { did: 'ghostDevice', siid: 2, piid: 1, value: true },
+            inputs: { trigger: null },
+            outputs: { output: [] },
+        }],
+    });
+
+    assert.equal(result.success, false);
+    assert.match('error' in result ? result.error : '', /能力校验失败.*ghostDevice/);
+    assert.equal(calls.some((method) => method === 'setGraph' || method === 'createVar' || method === 'deleteVar' || method === 'deleteGraph'), false);
+});
+
 test('创建规则使用极客版本规则变量兼容的纯数字 ID', async () => {
     let graph: unknown;
     const gateway = {
@@ -498,6 +529,21 @@ test('删除无本规则变量的规则时不调用 deleteVar', async () => {
     const result = await deleteGraph(gateway, '123');
 
     assert.equal(result.success, true);
+    assert.deepEqual(calls, ['getVarScopeList', 'deleteGraph']);
+});
+
+test('getVarScopeList 返回空值时仍能删除规则', async () => {
+    const calls: string[] = [];
+    const gateway = {
+        async callApi(method: string): Promise<unknown> {
+            calls.push(method);
+            return undefined;
+        },
+    } as unknown as GatewayClient;
+
+    const result = await deleteGraph(gateway, '123');
+
+    assert.equal(result.success, true, JSON.stringify(result));
     assert.deepEqual(calls, ['getVarScopeList', 'deleteGraph']);
 });
 

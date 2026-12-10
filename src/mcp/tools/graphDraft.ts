@@ -29,7 +29,32 @@ const MAX_DRAFTS = 20;
 const MAX_DRAFT_NODES = 500;
 const MAX_APPEND_BYTES = 128 * 1024;
 const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
-const DEFAULT_STORE_PATH = path.join(os.tmpdir(), 'oh-my-sage-graph-drafts.json');
+/** 记住多少个已删除的草稿 ID（防止合并写入时被其他进程的旧数据复活）；按时间与数量双重上限 */
+const MAX_REMOVED_IDS = 500;
+const DRAFT_FILE_NAME = 'graph-drafts.json';
+
+/**
+ * 草稿所在的用户状态目录：OH_MY_SAGE_STATE_DIR > Windows 的 %LOCALAPPDATA%\oh-my-sage >
+ * $XDG_STATE_HOME/oh-my-sage > ~/.local/state/oh-my-sage。
+ * 不再用系统临时目录：那里是多用户共享的，文件可能被别人读到或预先占用。
+ * 旧版本留在临时目录的 oh-my-sage-graph-drafts.json 不导入（草稿 30 分钟就过期，导入共享目录里的文件也不安全）。
+ */
+export function defaultDraftStateDir(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string {
+    if (env.OH_MY_SAGE_STATE_DIR) return path.resolve(env.OH_MY_SAGE_STATE_DIR);
+    if (platform === 'win32') return path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'oh-my-sage');
+    if (env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME)) return path.join(env.XDG_STATE_HOME, 'oh-my-sage');
+    return path.join(os.homedir(), '.local', 'state', 'oh-my-sage');
+}
+
+export function defaultDraftStorePath(): string {
+    return path.join(defaultDraftStateDir(), DRAFT_FILE_NAME);
+}
+
+function isDraft(value: unknown): value is GraphDraft {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const draft = value as Partial<GraphDraft>;
+    return typeof draft.updatedAt === 'number' && Array.isArray(draft.nodes);
+}
 
 function clone<T>(value: T): T {
     return structuredClone(value);
@@ -38,10 +63,11 @@ function clone<T>(value: T): T {
 export class GraphDraftStore {
     private readonly drafts = new Map<string, GraphDraft>();
     private readonly activeCommits = new Map<string, string>();
-    private readonly removed = new Set<string>();
+    /** 已删除的草稿 ID → 删除时间 */
+    private readonly removed = new Map<string, number>();
     private readonly cleanupTimer: NodeJS.Timeout;
 
-    constructor(private readonly storePath = DEFAULT_STORE_PATH) {
+    constructor(private readonly storePath = defaultDraftStorePath()) {
         this.load();
         this.cleanupTimer = setInterval(() => this.prune(), 60_000);
         this.cleanupTimer.unref();
@@ -73,6 +99,7 @@ export class GraphDraftStore {
             existing.set(copy.id, copy);
             appended++;
         }
+        if (candidate.length > MAX_DRAFT_NODES) throw new Error(`草稿最多允许 ${MAX_DRAFT_NODES} 个节点`);
         if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error('规则草稿不能超过 2 MiB');
         draft.nodes = candidate;
         this.touch(draft);
@@ -126,9 +153,14 @@ export class GraphDraftStore {
         };
     }
 
-    completeCommit(id: string, graphId: string, commitToken?: string): GraphDraftSummary {
+    /**
+     * 标记提交完成。提交期间草稿被丢弃或过期时返回 null，不抛错：网关上的规则已经建好，调用方照常返回 graphId。
+     */
+    completeCommit(id: string, graphId: string, commitToken?: string): GraphDraftSummary | null {
         this.releaseCommit(id, commitToken);
-        const draft = this.get(id);
+        this.prune();
+        const draft = this.drafts.get(id);
+        if (!draft) return null;
         draft.status = 'committed';
         draft.graphId = graphId;
         this.touch(draft);
@@ -152,9 +184,15 @@ export class GraphDraftStore {
 
     delete(id: string): boolean {
         const deleted = this.drafts.delete(id);
-        this.removed.add(id);
+        this.markRemoved(id);
         if (deleted) this.persist();
         return deleted;
+    }
+
+    private markRemoved(id: string): void {
+        this.removed.delete(id);
+        this.removed.set(id, Date.now());
+        while (this.removed.size > MAX_REMOVED_IDS) this.removed.delete(this.removed.keys().next().value!);
     }
 
     private requireBuilding(id: string): GraphDraft {
@@ -194,20 +232,28 @@ export class GraphDraftStore {
         for (const [id, draft] of this.drafts) {
             if (draft.updatedAt < cutoff) {
                 this.drafts.delete(id);
-                this.removed.add(id);
+                this.markRemoved(id);
                 changed = true;
             }
+        }
+        // 删除超过 TTL 的记录可以忘掉：文件里同 ID 的草稿最晚在删除时更新过，此时也已过期，合并时会被过滤
+        for (const [id, removedAt] of this.removed) {
+            if (removedAt < cutoff) this.removed.delete(id);
         }
         if (changed) this.persist();
     }
 
     private readStore(): Record<string, GraphDraft> {
+        let parsed: unknown;
         try {
-            return JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as Record<string, GraphDraft>;
+            parsed = JSON.parse(fs.readFileSync(this.storePath, 'utf8'));
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('[GraphDraft] 读取草稿失败', error);
             return {};
         }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        // 跳过格式不对的条目（文件被手改或损坏时不影响其他草稿）
+        return Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter((entry): entry is [string, GraphDraft] => isDraft(entry[1])));
     }
 
     private load(): void {
@@ -219,7 +265,8 @@ export class GraphDraftStore {
 
     private persist(): void {
         const directory = path.dirname(this.storePath);
-        fs.mkdirSync(directory, { recursive: true });
+        // 新建的目录只允许本用户访问（已存在的目录不改权限）；Windows 上 mode 无效，%LOCALAPPDATA% 本身就是用户私有
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
         // ponytail: last-write-wins merge, switch to a file lock if drafts ever need cross-process edits of the same id
         const cutoff = Date.now() - DRAFT_TTL_MS;
         const merged: Record<string, GraphDraft> = {};
@@ -228,8 +275,14 @@ export class GraphDraftStore {
             merged[id] = draft;
         }
         for (const [id, draft] of this.drafts) merged[id] = draft;
-        const temporary = `${this.storePath}.${process.pid}.tmp`;
-        fs.writeFileSync(temporary, JSON.stringify(merged));
-        fs.renameSync(temporary, this.storePath);
+        // 随机文件名 + wx：不跟随、不覆盖别人预先放好的文件或符号链接
+        const temporary = `${this.storePath}.${randomUUID()}.tmp`;
+        fs.writeFileSync(temporary, JSON.stringify(merged), { flag: 'wx', mode: 0o600 });
+        try {
+            fs.renameSync(temporary, this.storePath);
+        } catch (error) {
+            fs.rmSync(temporary, { force: true });
+            throw error;
+        }
     }
 }

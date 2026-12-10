@@ -1,10 +1,10 @@
 'use client';
 
 import React, {useState, useRef, useEffect, useCallback} from 'react';
-import {Input, Button, Space, Typography, Spin, message, Tag, Collapse} from 'antd';
+import {App, Input, Button, Space, Typography, Spin, Tag, Collapse} from 'antd';
 import {SendOutlined, LoadingOutlined, ToolOutlined, RobotOutlined, QuestionCircleOutlined, StopOutlined, RollbackOutlined, ThunderboltOutlined} from '@ant-design/icons';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import Markdown from './Markdown';
+import {takeSseEvents} from './sse';
 
 const {Text} = Typography;
 const {TextArea} = Input;
@@ -12,6 +12,7 @@ const {TextArea} = Input;
 interface AgentOutput {
     type: 'thinking' | 'tool_start' | 'tool_result' | 'complete' | 'waiting_input' | 'error';
     content?: string;
+    toolCallId?: string;
     tool?: string;
     args?: any;
     result?: any;
@@ -21,13 +22,22 @@ interface AgentOutput {
     message?: string;
 }
 
+interface StreamToolCall {
+    toolCallId?: string;
+    tool: string;
+    args?: any;
+    result?: any;
+    success: boolean;
+}
+
 interface ChatMessage {
     id: string;
     role: 'user' | 'assistant';
     content: string;
     seq?: number;
     process?: {
-        toolCalls: Array<{ tool: string; args?: any; result?: any; success: boolean }>;
+        toolCalls: StreamToolCall[];
+        /** 旧版本保存的 thinking，仅用于展示历史消息 */
         thinking: string;
     };
 }
@@ -38,15 +48,18 @@ interface SessionMessage {
     content: string;
     timestamp: string;
     thinking?: string;
-    toolCalls?: Array<{ tool: string; args?: any; result?: any; success: boolean }>;
+    toolCalls?: StreamToolCall[];
 }
 
 interface ChatProps {
-    passcode?: string;
     sessionId?: string;
     initialMessages?: SessionMessage[];
     onSessionCreated?: (sessionId: string, messages: SessionMessage[]) => void;
     onResetSession?: (sessionId: string, seq: number) => Promise<void>;
+    /** 接口返回失败时先交给父组件（令牌失效、网关断开时回到登录页）；返回 true 表示已处理 */
+    onApiFailure?: (status: number, body: any) => boolean;
+    /** 一轮对话结束（含中止、出错），带上本轮的工具调用 */
+    onTurnFinished?: (toolCalls: StreamToolCall[]) => void;
 }
 
 let messageIdCounter = 0;
@@ -55,82 +68,70 @@ function generateMessageId(): string {
     return `msg_${Date.now()}_${++messageIdCounter}`;
 }
 
+/** Session 消息转为界面消息（compressed 摘要不展示） */
+function toChatMessages(initialMessages: SessionMessage[] | undefined): ChatMessage[] {
+    return (initialMessages || [])
+        .filter((m): m is SessionMessage & { role: 'user' | 'assistant' } => m.role !== 'compressed')
+        .map(msg => ({
+            id: generateMessageId(),
+            role: msg.role,
+            content: msg.content || '',
+            seq: msg.seq,
+            process: (msg.toolCalls && msg.toolCalls.length > 0) || msg.thinking ? {
+                toolCalls: (msg.toolCalls || []).map(tc => ({
+                    toolCallId: tc.toolCallId,
+                    tool: tc.tool || '',
+                    args: tc.args,
+                    result: tc.result,
+                    success: tc.success !== false,
+                })),
+                thinking: msg.thinking || '',
+            } : undefined,
+        }));
+}
+
 export default function Chat({
-                                 passcode: propPasscode,
                                  sessionId,
                                  initialMessages,
                                  onSessionCreated,
                                  onResetSession,
+                                 onApiFailure,
+                                 onTurnFinished,
                              }: ChatProps = {}) {
-    const [messages, setMessages] = useState<ChatMessage[]>([]);
+    const {message} = App.useApp();
+    // 切换 Session 时父组件以 key 重建本组件，这里只需按初始消息初始化
+    const [messages, setMessages] = useState<ChatMessage[]>(() => toChatMessages(initialMessages));
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [waitingInput, setWaitingInput] = useState<{ question: string; options: string[] } | null>(null);
     const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(sessionId);
 
-    const [streamThinking, setStreamThinking] = useState('');
-    const [streamToolCalls, setStreamToolCalls] = useState<Array<{ tool: string; args?: any; result?: any; success: boolean }>>([]);
+    const [streamToolCalls, setStreamToolCalls] = useState<StreamToolCall[]>([]);
     const [streamFinalContent, setStreamFinalContent] = useState('');
 
     const messagesContainerRef = useRef<HTMLDivElement>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
-    const passcode = propPasscode || '';
-    const prevSessionIdRef = useRef<string | undefined>(sessionId);
-    const initializedRef = useRef(false);
 
+    // 父组件异步载入或回退（截断）后更新消息
     useEffect(() => {
-        if (sessionId !== prevSessionIdRef.current) {
-            if (abortControllerRef.current) {
-                abortControllerRef.current.abort();
-                abortControllerRef.current = null;
-            }
-            setStreamThinking('');
-            setStreamToolCalls([]);
-            setStreamFinalContent('');
-            setWaitingInput(null);
-            setIsLoading(false);
-            setCurrentSessionId(sessionId);
-            prevSessionIdRef.current = sessionId;
-            initializedRef.current = false;
-        }
-    }, [sessionId]);
+        if (initialMessages) setMessages(toChatMessages(initialMessages));
+    }, [initialMessages]);
 
+    // 卸载（切换 Session）时中止进行中的请求
+    const mountedRef = useRef(true);
     useEffect(() => {
-        if (initializedRef.current) return;
-
-        if (initialMessages && initialMessages.length > 0) {
-            // 过滤掉 compressed 类型消息，不展示给用户
-            const visibleMessages = initialMessages.filter(
-                (m): m is SessionMessage & { role: 'user' | 'assistant' } => m.role !== 'compressed'
-            );
-            const convertedMessages: ChatMessage[] = visibleMessages.map(msg => ({
-                id: generateMessageId(),
-                role: msg.role,
-                content: msg.content || '',
-                seq: msg.seq,
-                process: (msg.toolCalls && msg.toolCalls.length > 0) || msg.thinking ? {
-                    toolCalls: (msg.toolCalls || []).map(tc => ({
-                        tool: tc.tool || '',
-                        args: tc.args,
-                        result: tc.result,
-                        success: tc.success !== false,
-                    })),
-                    thinking: msg.thinking || '',
-                } : undefined,
-            }));
-            setMessages(convertedMessages);
-            initializedRef.current = true;
-        } else if (initialMessages && initialMessages.length === 0 && !isLoading) {
-            setMessages([]);
-            initializedRef.current = true;
-        }
-    }, [initialMessages, isLoading]);
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            abortControllerRef.current?.abort();
+        };
+    }, []);
 
     useEffect(() => {
         if (messagesContainerRef.current) {
             messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
         }
-    }, [messages, streamThinking, streamToolCalls, streamFinalContent, waitingInput]);
+    }, [messages, streamToolCalls, streamFinalContent, waitingInput]);
 
     const sendMessage = useCallback(async (messageText: string) => {
         if (!messageText.trim() || isLoading) return;
@@ -145,30 +146,94 @@ export default function Chat({
         setIsLoading(true);
         setWaitingInput(null);
 
-        let currentThinking = '';
-        const currentToolCalls: Array<{ tool: string; args?: any; result?: any; success: boolean }> = [];
+        let streamedText = '';
+        const currentToolCalls: StreamToolCall[] = [];
         let finalContent = '';
-        setStreamThinking('');
         setStreamToolCalls([]);
         setStreamFinalContent('');
 
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
 
+        const handleOutput = (output: AgentOutput): void => {
+            switch (output.type) {
+                case 'thinking':
+                    // 模型文本增量：流式显示为回复内容
+                    streamedText += output.content || '';
+                    setStreamFinalContent(streamedText);
+                    break;
+                case 'tool_start':
+                    currentToolCalls.push({toolCallId: output.toolCallId, tool: output.tool || '', args: output.args, success: false});
+                    setStreamToolCalls([...currentToolCalls]);
+                    break;
+                case 'tool_result': {
+                    // 按 toolCallId 对应；并行调用的结果可能乱序返回
+                    let index = output.toolCallId ? currentToolCalls.findIndex(tc => tc.toolCallId === output.toolCallId) : -1;
+                    if (index < 0) index = currentToolCalls.findIndex(tc => tc.result === undefined);
+                    if (index >= 0) {
+                        currentToolCalls[index] = {...currentToolCalls[index], success: output.result?.success !== false, result: output.result};
+                        setStreamToolCalls([...currentToolCalls]);
+                    }
+                    break;
+                }
+                case 'complete':
+                    finalContent = output.message || output.content || streamedText;
+                    setStreamFinalContent(finalContent);
+                    break;
+                case 'waiting_input': {
+                    const opts = Array.isArray(output.options) ? output.options : [];
+                    if (opts.length > 0) setWaitingInput({question: output.question || '请选择', options: opts});
+                    break;
+                }
+                case 'error':
+                    message.error(output.error || '发生错误');
+                    break;
+            }
+        };
+
+        const handleEvent = (data: string): void => {
+            if (data === '[DONE]') return;
+            try {
+                handleOutput(JSON.parse(data) as AgentOutput);
+            } catch (parseError) {
+                console.warn('流式数据解析失败:', data, parseError);
+            }
+        };
+
+        let newSessionId: string | undefined;
+        // 服务端已开始处理本轮（之后结束时需要通知父组件刷新）
+        let streamStarted = false;
         try {
             const response = await fetch('/api/chat', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({message: messageText, passcode, sessionId: currentSessionId}),
+                body: JSON.stringify({message: messageText, sessionId: currentSessionId}),
                 signal: abortController.signal,
             });
 
-            if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+            if (!response.ok) {
+                // 服务端以 JSON 返回错误原因
+                const body = await response.json().catch(() => null) as { error?: string; message?: string } | null;
+                if (onApiFailure?.(response.status, body)) {
+                    setInput(messageText);
+                    setMessages(prev => prev.filter(m => m.id !== userMessage.id));
+                    return;
+                }
+                throw new Error(body?.error || body?.message || `HTTP ${response.status}`);
+            }
+
+            // 新对话由服务端创建，ID 在响应头里；先记下，中途停止也不会丢
+            streamStarted = true;
+            if (!currentSessionId) {
+                newSessionId = response.headers.get('X-Session-Id') || undefined;
+                if (newSessionId) setCurrentSessionId(newSessionId);
+            }
 
             const reader = response.body?.getReader();
             if (!reader) throw new Error('无法读取响应流');
 
             const decoder = new TextDecoder();
+            let buffer = '';
 
             while (true) {
                 if (abortController.signal.aborted) {
@@ -178,84 +243,40 @@ export default function Chat({
                 const {done, value} = await reader.read();
                 if (done) break;
 
-                const chunk = decoder.decode(value);
-                const lines = chunk.split('\n');
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6);
-                    if (data === '[DONE]') continue;
-                    try {
-                        const output: AgentOutput = JSON.parse(data);
-                        switch (output.type) {
-                            case 'thinking':
-                                currentThinking += output.content || '';
-                                setStreamThinking(currentThinking);
-                                break;
-                            case 'tool_start':
-                                currentToolCalls.push({tool: output.tool || '', args: output.args, success: false});
-                                setStreamToolCalls([...currentToolCalls]);
-                                break;
-                            case 'tool_result':
-                                const lastIndex = currentToolCalls.length - 1;
-                                if (lastIndex >= 0) {
-                                    currentToolCalls[lastIndex].success = output.result?.success !== false;
-                                    currentToolCalls[lastIndex].result = output.result;
-                                    setStreamToolCalls([...currentToolCalls]);
-                                }
-                                break;
-                            case 'complete':
-                                finalContent = output.message || output.content || '';
-                                setStreamFinalContent(finalContent);
-                                break;
-                            case 'waiting_input':
-                                const opts = Array.isArray(output.options) ? output.options : [];
-                                if (opts.length > 0) setWaitingInput({question: output.question || '请选择', options: opts});
-                                break;
-                            case 'error':
-                                message.error(output.error || '发生错误');
-                                break;
-                        }
-                    } catch (parseError) {
-                        // 忽略解析错误（可能是不完整的 JSON 行）
-                        if (data.length > 2) { // 只记录非空行的错误
-                            console.warn('流式数据解析失败:', data, parseError);
-                        }
-                    }
-                }
+                buffer += decoder.decode(value, {stream: true});
+                const {events, rest} = takeSseEvents(buffer);
+                buffer = rest;
+                events.forEach(handleEvent);
             }
+            // 流结束：冲刷解码器与最后一个没有以空行结尾的事件
+            buffer += decoder.decode();
+            if (!abortController.signal.aborted && buffer.trim()) takeSseEvents(`${buffer}\n\n`).events.forEach(handleEvent);
 
             if (abortController.signal.aborted) return;
+            if (!finalContent) finalContent = streamedText;
 
-            if (!currentSessionId) {
-                const sessionsResponse = await fetch('/api/sessions');
-                const sessionsData = await sessionsResponse.json();
-                if (sessionsData.success && sessionsData.sessions.length > 0) {
-                    const newSessionId = sessionsData.sessions[0].id;
-                    setCurrentSessionId(newSessionId);
-                    const assistantSessionMessage: SessionMessage = {
-                        seq: 1, role: 'assistant', content: finalContent,
-                        timestamp: new Date().toISOString(),
-                        thinking: currentThinking || undefined,
-                        toolCalls: currentToolCalls.length > 0 ? currentToolCalls : undefined,
-                    };
-                    const userSessionMessage: SessionMessage = {
-                        seq: 0, role: 'user', content: messageText, timestamp: new Date().toISOString(),
-                    };
-                    onSessionCreated?.(newSessionId, [userSessionMessage, assistantSessionMessage]);
-                }
+            if (newSessionId) {
+                const assistantSessionMessage: SessionMessage = {
+                    seq: 1, role: 'assistant', content: finalContent,
+                    timestamp: new Date().toISOString(),
+                    toolCalls: currentToolCalls.length > 0 ? currentToolCalls : undefined,
+                };
+                const userSessionMessage: SessionMessage = {
+                    seq: 0, role: 'user', content: messageText, timestamp: new Date().toISOString(),
+                };
+                onSessionCreated?.(newSessionId, [userSessionMessage, assistantSessionMessage]);
+                newSessionId = undefined;
             }
 
             const assistantMessage: ChatMessage = {
                 id: generateMessageId(),
                 role: 'assistant',
                 content: finalContent,
-                process: currentToolCalls.length > 0 || currentThinking ? {
-                    toolCalls: currentToolCalls, thinking: currentThinking,
+                process: currentToolCalls.length > 0 ? {
+                    toolCalls: currentToolCalls, thinking: '',
                 } : undefined,
             };
             setMessages(prev => [...prev, assistantMessage]);
-            setStreamThinking('');
             setStreamToolCalls([]);
             setStreamFinalContent('');
 
@@ -267,8 +288,13 @@ export default function Chat({
         } finally {
             abortControllerRef.current = null;
             setIsLoading(false);
+            // 中途停止的新对话：服务端已保存，通知父组件把它加进列表（组件已卸载说明用户切走了，不再切回来）
+            if (newSessionId && mountedRef.current) {
+                onSessionCreated?.(newSessionId, [{seq: 0, role: 'user', content: messageText, timestamp: new Date().toISOString()}]);
+            }
+            if (streamStarted) onTurnFinished?.(currentToolCalls);
         }
-    }, [isLoading, passcode, currentSessionId, onSessionCreated]);
+    }, [isLoading, currentSessionId, onSessionCreated, onApiFailure, onTurnFinished, message]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -278,6 +304,8 @@ export default function Chat({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        // 输入法组字中按 Enter 是确认候选词，不能发送
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (input.trim() && !isLoading) handleSubmit(e as any);
@@ -290,7 +318,6 @@ export default function Chat({
             abortControllerRef.current = null;
         }
         setIsLoading(false);
-        setStreamThinking('');
         setStreamToolCalls([]);
         setStreamFinalContent('');
         setWaitingInput(null);
@@ -300,20 +327,14 @@ export default function Chat({
         if (!currentSessionId || !onResetSession) return;
         handleStop();
         try {
-            // targetSeq - 1：删除选中的那条消息及其后续所有消息
+            // targetSeq - 1：删除选中的那条消息及其后续所有消息；截断后的消息由父组件经 initialMessages 传回
             await onResetSession(currentSessionId, targetSeq - 1);
             setInput(messageContent);
-            initializedRef.current = false;
         } catch (error) {
         }
     }, [currentSessionId, onResetSession]);
 
-    const renderMarkdown = (content: string) => {
-        if (!content) return null;
-        return (
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
-        );
-    };
+    const renderMarkdown = (content: string) => <Markdown content={content}/>;
 
     // ─── 助手消息 ───
     const renderAssistantMessage = (msg: ChatMessage) => {
@@ -414,7 +435,7 @@ export default function Chat({
     const renderStreaming = () => {
         if (!isLoading) return null;
         const toolCalls = streamToolCalls || [];
-        const hasContent = streamThinking || toolCalls.length > 0 || streamFinalContent;
+        const hasContent = toolCalls.length > 0 || streamFinalContent;
         if (!hasContent) {
             return (
                 <div className="msg-enter" style={{marginBottom: 20, display: 'flex', gap: 10, alignItems: 'flex-start'}}>
@@ -450,7 +471,7 @@ export default function Chat({
                 </div>
 
                 <div style={{flex: 1, maxWidth: '82%'}}>
-                    {(streamThinking || toolCalls.length > 0) && (
+                    {toolCalls.length > 0 && (
                         <Collapse
                             size="small"
                             defaultActiveKey={['1']}
@@ -468,18 +489,6 @@ export default function Chat({
                                 ),
                                 children: (
                                     <div style={{fontSize: 12}}>
-                                        {streamThinking && (
-                                            <div style={{marginBottom: 8}}>
-                                                <div style={{color: 'var(--text-muted)', marginBottom: 4, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1}}>思考</div>
-                                                <div style={{
-                                                    padding: 10, borderRadius: 'var(--radius-sm)',
-                                                    background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.15)',
-                                                    whiteSpace: 'pre-wrap', color: '#fbbf24',
-                                                }}>
-                                                    {streamThinking}
-                                                </div>
-                                            </div>
-                                        )}
                                         {toolCalls.map((tc, i) => (
                                             <div key={i} style={{
                                                 marginBottom: 6, padding: 10, borderRadius: 'var(--radius-sm)',

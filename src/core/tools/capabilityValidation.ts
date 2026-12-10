@@ -45,9 +45,11 @@ function validScalar(value: unknown, dtype: string): boolean {
     return !/^u?int\d*$/.test(dtype) || Number.isInteger(value);
 }
 
-// 浮点步进取模带容差判断：JS 浮点精度下 (85 - 0) % 0.1 === 0.0999...，严格取模会把合法值误判为越界
+// 浮点步进取模带容差判断：JS 浮点精度下 (85 - 0) % 0.1 === 0.0999...，严格取模会把合法值误判为越界。
+// step 不是正数（0、负数、缺失）时取模没有意义，只检查上下限
 function inRange(value: number, range: { min: number; max: number; step: number }): boolean {
     if (value < range.min || value > range.max) return false;
+    if (!(range.step > 0)) return true;
     const mod = (value - range.min) % range.step;
     return mod < 1e-6 || range.step - mod < 1e-6;
 }
@@ -127,22 +129,24 @@ function variableReferences(nodes: GraphNode[]): VariableReference[] {
     };
 
     for (const node of nodes) {
-        const declaredType = node.props.varType === 'string' || node.props.dtype === 'string' ? 'string' : 'number';
+        const props = node.props as Record<string, unknown> | undefined;
+        if (!props || typeof props !== 'object') continue;
+        const declaredType = props.varType === 'string' || props.dtype === 'string' ? 'string' : 'number';
         const resultType = node.type === 'varSetString' ? 'string' : ['varSetNumber', 'deviceInputSetVar', 'deviceGetSetVar', 'varChange', 'varGet'].includes(node.type) ? declaredType : undefined;
-        if (resultType) add(node, node.props, resultType);
-        if (node.type === 'deviceOutput' && typeof node.props.aiid !== 'number') {
-            const dtype = node.props.dtype;
-            add(node, node.props, dtype === 'string' ? 'string' : dtype === 'number' ? 'number' : undefined);
+        if (resultType) add(node, props, resultType);
+        if (node.type === 'deviceOutput' && typeof props.aiid !== 'number') {
+            const dtype = props.dtype;
+            add(node, props, dtype === 'string' ? 'string' : dtype === 'number' ? 'number' : undefined);
         }
-        if (node.type === 'deviceOutput' && Array.isArray(node.props.ins)) for (const input of node.props.ins) {
+        if (node.type === 'deviceOutput' && Array.isArray(props.ins)) for (const input of props.ins) {
             const dtype = input && typeof input === 'object' ? (input as Record<string, unknown>).dtype : undefined;
             add(node, input, dtype === 'string' ? 'string' : dtype === 'number' ? 'number' : undefined);
         }
-        if (node.type === 'deviceInputSetVar' && Array.isArray(node.props.arguments)) for (const argument of node.props.arguments) {
+        if (node.type === 'deviceInputSetVar' && Array.isArray(props.arguments)) for (const argument of props.arguments) {
             const dtype = argument && typeof argument === 'object' ? (argument as Record<string, unknown>).dtype : undefined;
             add(node, argument, dtype === 'string' ? 'string' : 'number');
         }
-        if (Array.isArray(node.props.elements)) for (const element of node.props.elements) {
+        if (Array.isArray(props.elements)) for (const element of props.elements) {
             if (element && typeof element === 'object' && (element as Record<string, unknown>).type === 'var') add(node, element, node.type === 'varSetNumber' ? 'number' : undefined);
         }
     }
@@ -157,12 +161,18 @@ export function graphReferencesVariable(nodes: GraphNode[], id: string, scope: s
 export interface VariableValidationOptions {
     /** 本规则变量声明（创建前尚未写入网关）；scope 为 "rule" 的引用只在这里解析 */
     ruleVariables?: Array<{ id: string; type: 'number' | 'string' }>;
+    /**
+     * 本次调用将要创建的变量（任意作用域，含 var 声明、variables 参数和宏生成的变量），预览时视为已存在。
+     * 网关上已有同名变量时以网关为准；作用域读取失败而引用的变量在这里声明过时不报错（新规则作用域在创建第一个变量前不存在）
+     */
+    declaredVariables?: Array<{ scope: string; id: string; type: 'number' | 'string' }>;
 }
 
 export async function validateGraphVariablesWithGateway(gateway: GatewayClient, nodes: GraphNode[], options?: VariableValidationOptions): Promise<ValidationError[]> {
     const errors: ValidationError[] = [];
     const variablesByScope = new Map<string, Map<string, Variable>>();
     const ruleVariables = options?.ruleVariables ? new Map(options.ruleVariables.map((variable) => [variable.id, variable])) : undefined;
+    const declared = new Map((options?.declaredVariables || []).map((variable) => [`${variable.scope}/${variable.id}`, variable]));
     const references = variableReferences(nodes);
     // 用到的作用域同时读取，而不是逐个排队
     const scopes = [...new Set(references.map((reference) => reference.scope).filter((scope) => scope !== 'rule'))];
@@ -190,28 +200,37 @@ export async function validateGraphVariablesWithGateway(gateway: GatewayClient, 
             else if (reference.expectedType && declared.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 rule/${reference.id} 类型为 ${declared.type}，需要 ${reference.expectedType}`));
             continue;
         }
+        const pending = declared.get(`${reference.scope}/${reference.id}`);
         if (failedScopes.has(reference.scope)) {
+            if (pending) {
+                if (reference.expectedType && pending.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 ${reference.scope}/${reference.id} 类型为 ${pending.type}，需要 ${reference.expectedType}`));
+                continue;
+            }
             errors.push(error(reference.node, 'variable_scope_unavailable', `无法读取变量作用域 ${reference.scope}: ${String(failedScopes.get(reference.scope))}`));
             failedScopes.delete(reference.scope);
             variablesByScope.set(reference.scope, new Map());
         }
-        const variable = variablesByScope.get(reference.scope)!.get(reference.id);
+        const variable = variablesByScope.get(reference.scope)!.get(reference.id) ?? pending;
         if (!variable) errors.push(error(reference.node, 'unknown_variable', `变量 ${reference.scope}/${reference.id} 不存在`));
         else if (reference.expectedType && variable.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 ${reference.scope}/${reference.id} 类型为 ${String(variable.type)}，需要 ${reference.expectedType}`));
     }
     return errors;
 }
 
-export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<string, DeviceCapabilities>): CapabilityValidationReport {
+export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<string, DeviceCapabilities>, options: { reportedDids?: Set<string> } = {}): CapabilityValidationReport {
     const errors: ValidationError[] = [];
     const warnings: ValidationError[] = [];
     for (const node of nodes) {
+        // 缺少 props 的节点无法检查，直接判为无效（不能抛错）
+        if (!node.props || typeof node.props !== 'object') { errors.push(error(node, 'missing_props', 'props 缺失（必须为 {}）')); continue; }
         if (!['deviceInput', 'deviceGet', 'deviceOutput', 'deviceInputSetVar', 'deviceGetSetVar'].includes(node.type)) continue;
         const props = node.props;
         const did = props.did;
+        // 缺少 URN 或 Spec 读取失败的设备已在整图层面报过一次，不再逐节点重复报「找不到设备」
+        if (typeof did === 'string' && options.reportedDids?.has(did)) continue;
         if (typeof did !== 'string' || !devices.has(did)) { errors.push(error(node, 'unknown_device', `找不到设备 ${String(did)}`)); continue; }
         const device = devices.get(did)!;
-        if (node.cfg.urn !== device.urn) { errors.push(error(node, 'urn_mismatch', `节点 URN 与设备 ${did} 的 URN 不一致`)); continue; }
+        if (node.cfg?.urn !== device.urn) { errors.push(error(node, 'urn_mismatch', `节点 URN 与设备 ${did} 的 URN 不一致`)); continue; }
         const siid = props.siid;
         if (typeof siid !== 'number') { errors.push(error(node, 'missing_siid', '缺少 siid')); continue; }
         if ((node.type === 'deviceInput' || node.type === 'deviceInputSetVar') && typeof props.eiid === 'number') {
@@ -265,15 +284,22 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
     return { valid: errors.length === 0, errors, warnings, inspectedDids: [...devices.keys()], inspectedUrns: [...new Set([...devices.values()].map((device) => device.urn))] };
 }
 
-export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClient, graph: Graph, options?: VariableValidationOptions): Promise<CapabilityValidationReport> {
-    const dids = [...new Set(graph.nodes.map((node) => node.props.did).filter((did): did is string => typeof did === 'string'))];
+/** 能力校验选项 */
+export interface CapabilityValidationOptions extends VariableValidationOptions {
+    /** 只校验设备能力，不读取变量表（新建规则时变量作用域尚未创建） */
+    skipVariables?: boolean;
+}
+
+export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClient, graph: Graph, options?: CapabilityValidationOptions): Promise<CapabilityValidationReport> {
+    const dids = [...new Set(graph.nodes.map((node) => node.props?.did).filter((did): did is string => typeof did === 'string'))];
     // 变量校验只依赖网关变量表，与设备能力拉取互不依赖，同时开始
-    const variableErrors = validateGraphVariablesWithGateway(gateway, graph.nodes, options);
+    const variableErrors = options?.skipVariables ? Promise.resolve([] as ValidationError[]) : validateGraphVariablesWithGateway(gateway, graph.nodes, options);
     variableErrors.catch(() => undefined);
     const response: Pick<DeviceListResponse, 'devList'> = { devList: dids.length > 0 ? await getDeviceListFor(gateway, dids) : {} };
     const specs = new Map<string, DeviceCapabilities>();
     const specErrors = new Map<string, unknown>();
     const errors: ValidationError[] = [];
+    const reportedDids = new Set<string>();
     // 不同 URN 并行拉取（fetchMiotSpec 自带缓存与超时）
     const urns = [...new Set(dids.map((did) => response.devList?.[did]?.urn).filter((urn): urn is string => Boolean(urn)))];
     await Promise.all(urns.map(async (urn) => {
@@ -286,9 +312,14 @@ export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClien
     }));
     for (const did of dids) {
         const device = response.devList?.[did];
-        if (!device?.urn) { errors.push({ nodeId: '(graph)', type: 'unknown_device', level: 'error', message: `设备 ${did} 缺少本地 URN` }); continue; }
+        if (!device?.urn) {
+            errors.push({ nodeId: '(graph)', type: 'unknown_device', level: 'error', message: `设备 ${did} 缺少本地 URN` });
+            reportedDids.add(did);
+            continue;
+        }
         if (specErrors.has(device.urn)) {
             errors.push({ nodeId: '(graph)', type: 'spec_unavailable', level: 'error', message: `无法读取 ${device.urn} 的 MIOT Spec: ${String(specErrors.get(device.urn))}` });
+            reportedDids.add(did);
         }
     }
     const devices = new Map<string, DeviceCapabilities>();
@@ -296,7 +327,7 @@ export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClien
         const device = response.devList?.[did];
         if (device?.urn && specs.has(device.urn)) devices.set(did, specs.get(device.urn)!);
     }
-    const report = validateGraphCapabilities(graph.nodes, devices);
+    const report = validateGraphCapabilities(graph.nodes, devices, { reportedDids });
     report.errors.push(...await variableErrors);
     report.errors.unshift(...errors);
     report.valid = report.errors.length === 0;

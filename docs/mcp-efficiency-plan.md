@@ -38,7 +38,7 @@
 
 | 内容 | 位置 |
 |---|---|
-| 紧凑文本格式（编码、解码、无损兜底、设备名称解析、`@tts`/`@pulse` 宏、`var` 声明） | `src/core/tools/ruleText.ts`，说明见 `docs/rule-text-format.md` |
+| 紧凑文本格式（编码、解码、无损兜底、设备名称解析、`@tts`/`@pulse` 宏、`var` 声明） | `src/core/tools/ruleText.ts`，说明见 `.agents/skills/mijia-automation/references/rule-text-format.md` |
 | 备注 Markdown 互转与段落操作（追加、替换、变更记录、自动调整高度） | `src/core/tools/ruleNote.ts` |
 | `mijia_get_graph` 新增 `format:"text"`、`focus`/`depth`、`ifNoneMatch` | `src/mcp/tools/graph.ts` |
 | `mijia_patch_graph` 新增 `add`（重名拒绝）、`replace`（不存在拒绝）、`note`、`variables`、`dryRun`，返回改动明细文本 | `src/core/tools/graphText.ts` |
@@ -64,8 +64,6 @@
 
 ## 5. 不做的事
 
-- 为读取加缓存降低延迟：读取本来只要约 100 ms。
-- 增加并发：调用已经很快，大量并发反而会在部分客户端刷出警告。
 - 在 MCP 里接入传感器历史：网关只记录规则执行，不保存设备上报历史，这类分析应在外部完成。
 
 ## 6. 衡量方式

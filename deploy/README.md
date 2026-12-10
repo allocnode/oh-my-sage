@@ -18,7 +18,7 @@ oh-my-sage 的 MCP Server 有三种部署方式，工具和功能完全相同，
 
 由客户端按需拉起进程，无需部署脚本。客户端配置见下文 [客户端配置](#客户端配置)，一条命令添加的方法见 [主 README](../README.md#安装两条命令)。
 
-`npx -y oh-my-sage-mcp` 不带版本号时，每次启动都会向 npm 查询最新版，有新版本就自动换上，不需要手动升级。想固定版本，写成 `oh-my-sage-mcp@<版本号>`，可用版本见 [npm](https://www.npmjs.com/package/oh-my-sage-mcp?activeTab=versions)。
+`npx -y oh-my-sage-mcp` 不带版本号时用哪个版本由 npx 决定，可能沿用本机已缓存或已全局安装的版本，不保证是最新版。要升级，把参数写成 `oh-my-sage-mcp@latest` 后重启客户端；想固定版本，写成 `oh-my-sage-mcp@<版本号>`，可用版本见 [npm](https://www.npmjs.com/package/oh-my-sage-mcp?activeTab=versions)。
 
 ---
 
@@ -89,7 +89,7 @@ curl -s http://<服务器 IP>:3790/healthz   # {"ok":true,...} 即启动成功
 
 | 变量 | 说明 |
 |------|------|
-| `GATEWAY_URL` | 米家网关局域网地址 |
+| `GATEWAY_URL` | 米家网关局域网地址，写成 `http://<网关 IP>`；只写 IP（可带端口）时自动补 `http://`，其他格式错误时服务直接退出并提示 |
 | `MCP_AUTH_TOKEN` | 客户端携带的 Bearer token，`openssl rand -hex 32` 生成；**未设置会拒绝启动** |
 | `MCP_ALLOWED_HOSTS` | 客户端访问服务器时用的主机名或 IP，逗号分隔，不带端口；缺失会导致 Host 校验返回 403 |
 | `MCP_PORT` | 宿主机映射端口，默认 `3790` |
@@ -190,6 +190,8 @@ oh-my-sage-mcp --http            # 或 MCP_TRANSPORT=http oh-my-sage-mcp
 | `MCP_SESSION_TTL_MINUTES` | `30` | 空闲会话回收时间；没有进行中请求且超过该时长才会回收 |
 
 监听 `0.0.0.0` 但未设置 `MCP_ALLOWED_HOSTS` 时，只接受 Host 为回环地址的请求，启动日志会给出提示。
+
+规则草稿（`mijia_graph_draft_*`）保存在当前用户的状态目录 `graph-drafts.json` 里，stdio 与 HTTP 模式相同：Windows 为 `%LOCALAPPDATA%\oh-my-sage`，其他系统为 `$XDG_STATE_HOME/oh-my-sage`，未设置时为 `~/.local/state/oh-my-sage`；设置 `OH_MY_SAGE_STATE_DIR` 可改到别处。目录只允许本用户访问。旧版本放在系统临时目录的 `oh-my-sage-graph-drafts.json` 不再读取（草稿 30 分钟就过期），可以删掉。
 
 ---
 

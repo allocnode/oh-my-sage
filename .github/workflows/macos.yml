@@ -2,7 +2,7 @@ name: macOS package check
 
 # macOS 托管机器容量紧张，任务常在排队 15 分钟后被取消，所以不放进 PR / main 的日常 CI。
 # 这里每天定时跑一次 npm 包冒烟测试，也可以在发版前手动触发（Actions → macOS package check → Run workflow）。
-# 步骤与 ci.yml 的 package 任务一致。
+# 与 ci.yml 共用 package-smoke.yml：包在 ubuntu 上构建一次，只有安装和启动在 macOS 上跑。
 
 on:
   schedule:
@@ -19,33 +19,7 @@ permissions:
 
 jobs:
   package:
-    name: npm package · macos-latest · node ${{ matrix.node }}
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20, 22, 24]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run build:npm
-      - name: Pack
-        shell: bash
-        run: |
-          cd dist/npm
-          npm pack --pack-destination "$RUNNER_TEMP"
-      - name: Install the tarball into an empty project and run it
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          mkdir "$RUNNER_TEMP/consumer"
-          cp scripts/smoke-npm-package.mjs "$RUNNER_TEMP/consumer/"
-          cd "$RUNNER_TEMP/consumer"
-          npm init -y >/dev/null
-          npm install "$RUNNER_TEMP/oh-my-sage-mcp-${version}.tgz" --no-audit --no-fund
-          test "$(npx oh-my-sage-mcp --version)" = "$version"
-          node smoke-npm-package.mjs "$version"
+    uses: ./.github/workflows/package-smoke.yml
+    with:
+      os: '["macos-latest"]'
+      node: "[20, 22, 24]"

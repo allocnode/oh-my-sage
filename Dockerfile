@@ -44,4 +44,4 @@ EXPOSE 3790
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:'+(process.env.MCP_HTTP_PORT||3790)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 
-CMD ["node", "dist/mcp/mcp/index.js", "--http"]
+CMD ["node", "dist/mcp/mcp/cli.js", "--http"]

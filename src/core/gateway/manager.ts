@@ -43,10 +43,20 @@ export interface GatewayVerifyResult {
 export type GatewayClientLike = Pick<GatewayClient, 'connect' | 'authenticate' | 'close' | 'isConnected' | 'callApi'>;
 
 export interface GatewayManagerOptions {
-    /** 创建网关客户端；默认 new GatewayClient()，测试时可替换 */
+    /** 创建网关客户端；默认 new GatewayClient({ connectTimeout })，测试时可替换 */
     createClient?: () => GatewayClientLike;
+    /** WebSocket 握手超时（毫秒），只用于默认的 createClient */
+    connectTimeout?: number;
     /** 登录成功后是否后台预热设备表与 MIOT Spec，默认 true */
     warmUp?: boolean;
+}
+
+export interface GatewayConnectOptions {
+    /**
+     * 已连接时不重新登录，直接返回（在登录队列里轮到本次时再判断）。
+     * 用于 mijia_auth 的 reconnect=false：避免排在另一次登录之后时重复消耗登录码。
+     */
+    skipIfConnected?: boolean;
 }
 
 export interface GatewayManager {
@@ -56,7 +66,8 @@ export interface GatewayManager {
      * 登录网关。已有连接时，新连接认证成功后才替换旧连接；失败时旧连接保持可用。
      * 多次调用按顺序执行。
      */
-    connect(passcode: string, gatewayUrl?: string): Promise<void>;
+    connect(passcode: string, gatewayUrl?: string, options?: GatewayConnectOptions): Promise<void>;
+    /** 断开连接；与登录排在同一队列里，不会被之前排队的登录覆盖 */
     disconnect(): Promise<void>;
     ensureConnected(): void;
     /** 向网关发一次轻量只读请求，确认连接确实可用（不读缓存、不重新登录） */
@@ -64,11 +75,18 @@ export interface GatewayManager {
 }
 
 export function createGatewayManager(options: GatewayManagerOptions = {}): GatewayManager {
-    const createClient = options.createClient ?? (() => new GatewayClient());
+    const createClient = options.createClient ?? (() => new GatewayClient({ connectTimeout: options.connectTimeout }));
     const shouldWarmUp = options.warmUp ?? true;
     let gateway: GatewayClientLike | null = null;
-    // 登录队列：保证 connect() 串行执行
+    // 登录队列：保证 connect() 与 disconnect() 串行执行
     let queue: Promise<unknown> = Promise.resolve();
+
+    const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+        const run = queue.then(task);
+        // 队列只关心顺序，不传播上一次的失败
+        queue = run.catch(() => undefined);
+        return run;
+    };
 
     const closeQuietly = async (client: GatewayClientLike | null): Promise<void> => {
         if (!client) return;
@@ -113,17 +131,19 @@ export function createGatewayManager(options: GatewayManagerOptions = {}): Gatew
             return gateway !== null && gateway.isConnected();
         },
 
-        connect(passcode: string, gatewayUrl?: string): Promise<void> {
-            const run = queue.then(() => doConnect(passcode, gatewayUrl));
-            // 队列只关心顺序，不传播上一次的失败
-            queue = run.catch(() => undefined);
-            return run;
+        connect(passcode: string, gatewayUrl?: string, connectOptions: GatewayConnectOptions = {}): Promise<void> {
+            return enqueue(async () => {
+                if (connectOptions.skipIfConnected && gateway !== null && gateway.isConnected()) return;
+                await doConnect(passcode, gatewayUrl);
+            });
         },
 
-        async disconnect(): Promise<void> {
-            const current = gateway;
-            gateway = null;
-            await closeQuietly(current);
+        disconnect(): Promise<void> {
+            return enqueue(async () => {
+                const current = gateway;
+                gateway = null;
+                await closeQuietly(current);
+            });
         },
 
         ensureConnected(): void {

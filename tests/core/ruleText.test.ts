@@ -4,8 +4,9 @@ import type { GatewayClient } from '../../src/core/gateway/client';
 import type { GraphNode } from '../../src/core/types/graph';
 import { nodesToText, textToNodes, sameNode, type RuleTextContext } from '../../src/core/tools/ruleText';
 import { applyNoteOperations, markdownToNoteContents, noteToMarkdown } from '../../src/core/tools/ruleNote';
-import { focusIds, parseGatewayLog, patchGraphV2, putGraphText, queryRules } from '../../src/core/tools/graphText';
+import { checkGraphLayout, focusIds, parseGatewayLog, patchGraphV2, putGraphText, queryRules } from '../../src/core/tools/graphText';
 import { graphHash } from '../../src/core/tools/graphEdit';
+import { layoutHash } from '../../src/core/tools/graphHash';
 import { clearMiotSpecCache } from '../../src/core/tools/device';
 
 const LAMP_URN = 'urn:test:lamp';
@@ -92,6 +93,32 @@ test('文本解析报告行号与常见错误', () => {
     assert.throws(() => textToNodes('o signalOr\na delay 5s -> o', ctx), /需要写明端口/);
 });
 
+test('h 写成 cfg.unit=hour，读回仍是 h；旧规则的 unit=h 无损往返', () => {
+    const ctx = context();
+    const [node] = textToNodes('w delay 2h', ctx).nodes;
+    assert.deepEqual(node.cfg, { name: 'delay', version: 1, unit: 'hour', value: 2 });
+    assert.equal(node.props.timeout, 7200000);
+    assert.equal(nodesToText([node], ctx), 'w delay 2h');
+    const legacy = n('old', 'delay', { cfg: { name: 'delay', version: 1, unit: 'h', value: 1 }, props: { timeout: 3600000 }, inputs: { input: null } });
+    const text = nodesToText([legacy], ctx);
+    assert.ok(sameNode(textToNodes(text, ctx).nodes[0], legacy), text);
+});
+
+test('布尔属性 = $变量 写 dtype=boolean 且不带范围，数值属性不变', () => {
+    const { nodes } = textToNodes('a set lamp1 2/1 = $R.on\nb set lamp1 2/2 = $R.bri', context());
+    assert.deepEqual(nodes[0].props, { did: 'lamp1', siid: 2, piid: 1, id: 'on', scope: 'R100', dtype: 'boolean' });
+    assert.deepEqual(nodes[1].props, { did: 'lamp1', siid: 2, piid: 2, id: 'bri', scope: 'R100', dtype: 'number', min: 1, max: 100, step: 1 });
+});
+
+test('解析时拒绝网关不接受的取值：非整数日落偏移、零时长持续、零超时事件先后', () => {
+    const ctx = context();
+    assert.throws(() => textToNodes('s sunset -1.5 @31.2,121.4', ctx), /第 1 行：.*整数分钟/);
+    assert.doesNotThrow(() => textToNodes('s sunrise +30 @31.2,121.4', ctx));
+    assert.throws(() => textToNodes('a delay 1s\nl last 0s', ctx), /第 2 行：.*大于 0/);
+    assert.throws(() => textToNodes('e eventSequence +{"props":{"timeout":0}}', ctx), /大于 0/);
+    assert.doesNotThrow(() => textToNodes('e eventSequence +{"props":{"timeout":5000}}', ctx));
+});
+
 test('@tts 宏展开为读音量、设音量、播报和恢复，并声明变量', () => {
     const { nodes, variables } = textToNodes('next delay 1s\n@tts hi 客厅音箱 volume=50 text=$R.say -> next', context());
     assert.deepEqual(nodes.map((node) => node.id), ['next', 'hi', 'hiSet', 'hiWait', 'hiSay', 'hiRest', 'hiBack']);
@@ -105,8 +132,9 @@ test('@tts 宏展开为读音量、设音量、播报和恢复，并声明变量
 
 test('@pulse 宏先置 0 再置 1 并在保持后回 0', () => {
     const { nodes } = textToNodes('@pulse arr $homeArrival hold=3min', context());
-    assert.deepEqual(nodes.map((node) => [node.id, node.type]), [['arr', 'varSetNumber'], ['arrOn', 'varSetNumber'], ['arrHold', 'delay'], ['arrOff', 'varSetNumber']]);
-    assert.equal(nodes[2].props.timeout, 180000);
+    assert.deepEqual(nodes.map((node) => [node.id, node.type]), [['arr', 'varSetNumber'], ['arrGap', 'delay'], ['arrOn', 'varSetNumber'], ['arrHold', 'delay'], ['arrOff', 'varSetNumber']]);
+    assert.equal(nodes[1].props.timeout, 10);
+    assert.equal(nodes[3].props.timeout, 180000);
 });
 
 test('备注 Markdown 往返，并支持按段追加、替换和变更记录', () => {
@@ -263,6 +291,49 @@ test('patchGraphV2 dryRun 只返回改动不写入', async () => {
     });
 });
 
+test('patchGraphV2 名称与启用状态随节点改动一次写入，只改名称也只写一次', async () => {
+    await withSpec(async () => {
+        const { gateway, calls, current } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { add: 'wait delay 1s', name: '新名字', enable: false });
+        assert.equal(result.success, true, JSON.stringify(result));
+        const writes = calls.filter((call) => call.method === 'setGraph');
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].params.cfg.userData.name, '新名字');
+        assert.equal(writes[0].params.cfg.enable, false);
+        assert.equal(result.success && result.data!.hash, graphHash(current()));
+        assert.match(result.success ? result.data!.message : '', /名称改为「新名字」，已停用/);
+    });
+    await withSpec(async () => {
+        const { gateway, calls, current } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { name: '只改名' });
+        assert.equal(result.success, true, JSON.stringify(result));
+        const writes = calls.filter((call) => call.method === 'setGraph');
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].params.cfg.userData.name, '只改名');
+        assert.equal(writes[0].params.cfg.enable, true);
+        assert.equal(result.success && result.data!.hash, graphHash(current()));
+        assert.deepEqual(result.success && result.data!.changed, []);
+    });
+    await withSpec(async () => {
+        const { gateway, calls } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { name: 'R', enable: true });
+        assert.equal(result.success && result.data!.message, '无变化');
+        assert.equal(calls.some((call) => call.method === 'setGraph'), false);
+    });
+});
+
+test('patchGraphV2 新出现的结构警告随结果返回且照常写入', async () => {
+    await withSpec(async () => {
+        const { gateway, calls } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { add: 'again delay 1s -> on' });
+        assert.equal(result.success, true, JSON.stringify(result));
+        const warnings = result.success ? result.data!.warnings || [] : [];
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], /^\[on\] 输入端口 "on\.trigger" 接了 2 条线/);
+        assert.equal(calls.filter((call) => call.method === 'setGraph').length, 1);
+    });
+});
+
 test('putGraphText 按文本差异写入，拒绝过期 hash', async () => {
     await withSpec(async () => {
         const { gateway } = fakeGateway(base());
@@ -362,4 +433,88 @@ test('cfg.simplified 两种取值都能经紧凑文本无损往返', () => {
         const back = textToNodes(nodesToText(nodes, ctx), ctx).nodes;
         assert.ok(sameNode(back[0], nodes[0]), JSON.stringify(back[0]));
     }
+});
+
+test('checkGraphLayout 的 layoutHash 对应已保存坐标，预览结果另给 previewLayoutHash', async () => {
+    const { gateway, calls } = fakeGateway(base());
+    const savedHash = layoutHash(base());
+    const plain = await checkGraphLayout(gateway, '100');
+    assert.equal(plain.success, true, JSON.stringify(plain));
+    assert.equal(plain.success && plain.data!.layoutHash, savedHash);
+    assert.equal(plain.success && plain.data!.previewLayoutHash, undefined);
+    const preview = await checkGraphLayout(gateway, '100', { positions: { on: { x: 900, y: 900 } } });
+    assert.equal(preview.success, true, JSON.stringify(preview));
+    const data = preview.success ? preview.data! : undefined;
+    assert.equal(data!.layoutHash, savedHash);
+    assert.ok(data!.previewLayoutHash && data!.previewLayoutHash !== savedHash);
+    assert.deepEqual(data!.moved, ['on']);
+    assert.equal(calls.some((call) => call.method === 'setGraph'), false);
+});
+test('modeSwitch 的 | 分段按位置对应 output0、output1，且不生成 output 端口', () => {
+    const ctx = context();
+    const { nodes } = textToNodes('m modeSwitch -> a | b\na delay 1s\nb delay 2s', ctx);
+    assert.deepEqual(nodes[0].outputs, { output0: ['a.input'], output1: ['b.input'] });
+    assert.equal('output' in nodes[0].outputs, false);
+});
+
+test('modeSwitch 经紧凑文本无损往返，含空分支和末尾空端口', () => {
+    const ctx = context();
+    const cases: Array<Record<string, string[]>> = [
+        { output0: ['a.input'], output1: ['b.input'] },
+        { output0: ['a.input'], output1: [], output2: ['b.input'] },
+        { output0: ['a.input'], output1: [] },
+        {},
+    ];
+    for (const outputs of cases) {
+        const nodes = [
+            n('m', 'modeSwitch', { inputs: { input: null }, outputs }),
+            n('a', 'delay', { cfg: { name: 'delay', version: 1, unit: 's', value: 1 }, props: { timeout: 1000 }, inputs: { input: null }, outputs: { output: [] } }),
+            n('b', 'delay', { cfg: { name: 'delay', version: 1, unit: 's', value: 2 }, props: { timeout: 2000 }, inputs: { input: null }, outputs: { output: [] } }),
+        ];
+        const text = nodesToText(nodes, ctx);
+        assert.doesNotMatch(text, / raw \{/, text);
+        const back = textToNodes(text, ctx).nodes;
+        nodes.forEach((node, index) => assert.ok(sameNode(back[index], node), `${text}\n${JSON.stringify(back[index])}`));
+        if (outputs.output0 && Object.keys(outputs).length === 2 && outputs.output1.length > 0) assert.match(text, /^m modeSwitch -> a \| b$/m);
+    }
+});
+test('备注 replace 的 with 原样插入，不解析 $& 等替换模式', () => {
+    assert.equal(applyNoteOperations('**用途**\n- 价格 10', [{ replace: '10', with: '$& 元 $1' }]), '**用途**\n- 价格 $& 元 $1');
+});
+
+test('备注 replace 拒绝空字符串', () => {
+    assert.throws(() => applyNoteOperations('ab', [{ replace: '', with: 'x' }]), /不能是空字符串/);
+});
+
+test('noteToMarkdown 无法原样转回时返回 null（正文含 \\r）', () => {
+    assert.equal(noteToMarkdown([{ insert: 'a\rb\n' }]), null);
+    assert.equal(noteToMarkdown([{ insert: 'a\n' }]), 'a');
+});
+
+test('备注 Delta 分段与规范形式不同时不用备注块，正文修改不会被差异覆盖', () => {
+    const ctx = context();
+    const nodes = [n('note1', 'nop', { cfg: { name: 'nop', version: 0, background: '#80CAFF', contents: [{ insert: 'ab' }, { insert: 'c\n' }] } })];
+    const text = nodesToText(nodes, ctx);
+    assert.doesNotMatch(text, /<<</);
+    assert.match(text, /^note1 /);
+    const back = textToNodes(text, ctx).nodes;
+    assert.ok(sameNode(back[0], nodes[0]), JSON.stringify(back[0]));
+});
+
+test('时间与日期过滤超出范围时报错', () => {
+    const ctx = context();
+    assert.throws(() => textToNodes('a at 24:00:00', ctx), /时间超出范围/);
+    assert.throws(() => textToNodes('a at 07:60:00', ctx), /时间超出范围/);
+    assert.throws(() => textToNodes('a range 09:00:00-18:00:60', ctx), /时间超出范围/);
+    assert.throws(() => textToNodes('a at 07:00:00 days=1,7', ctx), /days 只能是 0-6/);
+    assert.throws(() => textToNodes('a at 07:00:00 days=-1', ctx), /days 只能是 0-6/);
+    assert.deepEqual(textToNodes('a at 23:59:59 days=0,6', ctx).nodes[0].props, { type: 'periodicAlarm', hour: 23, minute: 59, second: 59, filter: { day: [0, 6] } });
+});
+
+test('越界的已有定时节点退回 raw 行，仍可无损往返', () => {
+    const ctx = context();
+    const nodes = [n('am', 'alarmClock', { cfg: { name: 'alarmClock', version: 1, happenType: 'now', tempOffset: 0 }, props: { type: 'periodicAlarm', hour: 24, minute: 0, second: 0, filter: { day: [0, 1, 2, 3, 4, 5, 6] } } })];
+    const text = nodesToText(nodes, ctx);
+    assert.match(text, /^am raw /);
+    assert.ok(sameNode(textToNodes(text, ctx).nodes[0], nodes[0]));
 });

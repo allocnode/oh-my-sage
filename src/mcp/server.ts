@@ -50,10 +50,11 @@ function readPackageVersion(): string {
  */
 export function createServer(
   userConfig?: Config,
-  gatewayManager: GatewayManager = createGatewayManager(),
+  gatewayManager?: GatewayManager,
   drafts?: GraphDraftStore
 ): McpServer {
-  getConfig(userConfig);
+  const config = getConfig(userConfig);
+  const manager = gatewayManager ?? createGatewayManager({ connectTimeout: config.connectTimeout });
 
   const server = new McpServer({
     name: SERVER_NAME,
@@ -61,11 +62,11 @@ export function createServer(
   });
 
   // 注册所有工具
-  registerAuthTools(server, gatewayManager);
-  registerDeviceTools(server, gatewayManager);
-  registerGraphTools(server, gatewayManager, drafts);
-  registerVariableTools(server, gatewayManager);
-  registerMiscTools(server, gatewayManager);
+  registerAuthTools(server, manager, config);
+  registerDeviceTools(server, manager);
+  registerGraphTools(server, manager, drafts);
+  registerVariableTools(server, manager);
+  registerMiscTools(server, manager);
 
   return server;
 }

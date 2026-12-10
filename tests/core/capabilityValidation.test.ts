@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { GatewayClient } from '../../src/core/gateway/client';
+import type { Graph, GraphNode } from '../../src/core/types/graph';
+import { validateGraphCapabilities, validateGraphCapabilitiesWithGateway } from '../../src/core/tools/capabilityValidation';
+import { clearMiotSpecCache } from '../../src/core/tools/device';
+
+test('枚举字段比较必须用 include', () => {
+    const device = {
+        urn: 'urn:test:motion',
+        properties: [{ siid: 2, piid: 2, desc: 'No Motion Duration', dtype: 'uint16', access: ['read', 'notify'], unit: 'minutes', list: [{ value: 2, description: '2 Minutes' }, { value: 5, description: '5 Minutes' }] }],
+        events: [],
+        actions: [],
+    };
+    const base = { id: 'n1', type: 'deviceGet', cfg: { urn: 'urn:test:motion' }, inputs: { input: null }, outputs: { output: [], output2: [] } };
+    const invalid = validateGraphCapabilities([{ ...base, props: { did: 'sensor', siid: 2, piid: 2, dtype: 'int', operator: '>=', v1: 50 } }], new Map([['sensor', device]]));
+    assert.equal(invalid.valid, false);
+    assert.match(invalid.errors[0].message, /枚举字段/);
+    const valid = validateGraphCapabilities([{ ...base, props: { did: 'sensor', siid: 2, piid: 2, dtype: 'int', operator: 'include', v1: [2] } }], new Map([['sensor', device]]));
+    assert.equal(valid.valid, true);
+});
+
+test('动作输入按参数类型校验常量与变量', () => {
+    const speaker = {
+        urn: 'urn:test:speaker',
+        properties: [],
+        events: [],
+        actions: [{ siid: 7, aiid: 3, desc: 'Play Text', in: [{ siid: 7, piid: 1, desc: 'Text Content', dtype: 'string', access: [] }] }],
+    };
+    const playText = { id: 'tts', type: 'deviceOutput', cfg: { urn: 'urn:test:speaker' }, props: { did: 'speaker', siid: 7, aiid: 3, ins: [{ piid: 1, value: 'Close the fridge door.' }] }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([playText], new Map([['speaker', speaker]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...playText, props: { ...playText.props, aiid: 99 } }], new Map([['speaker', speaker]])).valid, false);
+    assert.equal(validateGraphCapabilities([{ ...playText, props: { ...playText.props, ins: [{ piid: 1, value: 123 }] } }], new Map([['speaker', speaker]])).valid, false);
+    assert.equal(validateGraphCapabilities([{ ...playText, props: { ...playText.props, ins: [{ piid: 1, id: 'messageVar', scope: 'R1', dtype: 'string' }] } }], new Map([['speaker', speaker]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...playText, props: { ...playText.props, ins: [{ piid: 1, id: 'messageVar', scope: 'R1', dtype: 'number' }] } }], new Map([['speaker', speaker]])).valid, false);
+});
+
+// 动作输入包含枚举或范围参数时，单个标量值有效（不得要求 operator=include）
+test('动作的枚举与范围参数接受单个标量值', () => {
+    const lamp = {
+        urn: 'urn:test:lamp',
+        properties: [],
+        events: [],
+        actions: [{ siid: 3, aiid: 15, desc: 'Apply Scene', in: [{ siid: 3, piid: 9, desc: 'Scene', dtype: 'uint8', access: [], list: [{ value: 5, description: 'Reading' }, { value: 6, description: 'Working' }] }] }, { siid: 3, aiid: 2, desc: 'Delay Off', in: [{ siid: 3, piid: 2, desc: 'Minutes', dtype: 'uint8', access: [], range: { min: 1, max: 60, step: 1 } }] }],
+    };
+    const lampMap = new Map([['lamp', lamp]]);
+    const scene = { id: 's', type: 'deviceOutput', cfg: { urn: 'urn:test:lamp' }, props: { did: 'lamp', siid: 3, aiid: 15, ins: [{ piid: 9, value: 5 }] }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([scene], lampMap).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...scene, props: { ...scene.props, ins: [{ piid: 9, value: 99 }] } }], lampMap).valid, false);
+    const delay = { id: 'd', type: 'deviceOutput', cfg: { urn: 'urn:test:lamp' }, props: { did: 'lamp', siid: 3, aiid: 2, ins: [{ piid: 2, value: 10 }] }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([delay], lampMap).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...delay, props: { ...delay.props, ins: [{ piid: 2, value: 999 }] } }], lampMap).valid, false);
+});
+
+test('动态写属性校验变量范围与作用域', () => {
+    const volumeDevice = {
+        urn: 'urn:test:speaker',
+        properties: [{ siid: 2, piid: 1, desc: 'Volume', dtype: 'uint8', access: ['read', 'write'], range: { min: 5, max: 100, step: 1 } }],
+        events: [],
+        actions: [],
+    };
+    const dynamicVolume = { id: 'volume', type: 'deviceOutput', cfg: { urn: 'urn:test:speaker' }, props: { did: 'speaker', siid: 2, piid: 1, id: 'volumeVar', scope: 'R1', dtype: 'number', min: 5, max: 100, step: 1 }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([dynamicVolume], new Map([['speaker', volumeDevice]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...dynamicVolume, props: { ...dynamicVolume.props, max: 200 } }], new Map([['speaker', volumeDevice]])).valid, false);
+    assert.equal(validateGraphCapabilities([{ ...dynamicVolume, props: { ...dynamicVolume.props, scope: undefined } }], new Map([['speaker', volumeDevice]])).valid, false);
+});
+
+test('写属性常量按布尔与枚举类型校验', () => {
+    const boolDevice = { urn: 'urn:test:switch', properties: [{ siid: 2, piid: 1, desc: 'Power', dtype: 'bool', access: ['write'] }], events: [], actions: [] };
+    const boolOutput = { id: 'power', type: 'deviceOutput', cfg: { urn: 'urn:test:switch' }, props: { did: 'switch', siid: 2, piid: 1, value: true }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([boolOutput], new Map([['switch', boolDevice]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...boolOutput, props: { ...boolOutput.props, value: 'true' } }], new Map([['switch', boolDevice]])).valid, false);
+
+    const enumDevice = { urn: 'urn:test:fan', properties: [{ siid: 2, piid: 2, desc: 'Mode', dtype: 'uint8', access: ['write'], list: [{ value: 1, description: 'Auto' }, { value: 2, description: 'Silent' }] }], events: [], actions: [] };
+    const enumOutput = { id: 'mode', type: 'deviceOutput', cfg: { urn: 'urn:test:fan' }, props: { did: 'fan', siid: 2, piid: 2, value: 1 }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([enumOutput], new Map([['fan', enumDevice]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...enumOutput, props: { ...enumOutput.props, value: 9 } }], new Map([['fan', enumDevice]])).valid, false);
+});
+
+test('事件存变量校验参数 piid、类型与重复', () => {
+    const lock = {
+        urn: 'urn:test:lock',
+        properties: [],
+        events: [{ siid: 4, eiid: 1, desc: 'Unlocked', arguments: [{ siid: 4, piid: 1, desc: 'Method', dtype: 'uint8', access: [] }] }],
+        actions: [],
+    };
+    const eventSetVar = { id: 'eventVar', type: 'deviceInputSetVar', cfg: { urn: 'urn:test:lock' }, props: { did: 'lock', siid: 4, eiid: 1, arguments: [{ piid: 1, dtype: 'number', scope: 'R1', id: 'method' }] }, inputs: {}, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([eventSetVar], new Map([['lock', lock]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...eventSetVar, props: { ...eventSetVar.props, arguments: [{ piid: 2, dtype: 'number', scope: 'R1', id: 'method' }] } }], new Map([['lock', lock]])).valid, false);
+    assert.equal(validateGraphCapabilities([{ ...eventSetVar, props: { ...eventSetVar.props, arguments: [{ piid: 1, dtype: 'string', scope: 'R1', id: 'method' }] } }], new Map([['lock', lock]])).valid, false);
+    assert.equal(validateGraphCapabilities([{ ...eventSetVar, props: { ...eventSetVar.props, arguments: [{ piid: 1, dtype: 'number', scope: 'R1', id: 'method' }, { piid: 1, dtype: 'number', scope: 'R1', id: 'method2' }] } }], new Map([['lock', lock]])).valid, false);
+});
+
+test('缺少 URN 或 Spec 读取失败的设备只在整图层面报一次，不再逐节点报找不到设备', async () => {
+    clearMiotSpecCache();
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('down', { status: 503 })) as typeof fetch;
+    try {
+        const gateway = {
+            async callApi(method: string): Promise<unknown> {
+                if (method === 'getDevList') return { devList: { lamp: { name: '灯', urn: 'urn:test:broken', online: true } } };
+                throw new Error(`意外的方法 ${method}`);
+            },
+        } as unknown as GatewayClient;
+        const node = (id: string, did: string): GraphNode => ({ id, type: 'deviceOutput', cfg: { name: 'deviceOutput', version: 1, urn: 'urn:test:broken' }, props: { did, siid: 2, piid: 1, value: true }, inputs: { trigger: null }, outputs: { output: [] } });
+        const report = await validateGraphCapabilitiesWithGateway(gateway, { id: '1', nodes: [node('a', 'lamp'), node('b', 'lamp'), node('c', 'ghost')], cfg: {} } as unknown as Graph);
+        assert.equal(report.valid, false);
+        assert.deepEqual(report.errors.map((item) => item.type).sort(), ['spec_unavailable', 'unknown_device']);
+        assert.equal(report.errors.some((item) => /找不到设备/.test(item.message)), false);
+    } finally {
+        globalThis.fetch = original;
+        clearMiotSpecCache();
+    }
+});
+test('节点缺少 props 时判为无效且不抛错', async () => {
+    const gateway = {
+        async callApi(method: string): Promise<unknown> {
+            if (method === 'getDevList') return { devList: {} };
+            return {};
+        },
+    } as unknown as GatewayClient;
+    const graph = { id: 'g', cfg: {}, nodes: [{ id: 'bad', type: 'deviceOutput', cfg: {}, inputs: {}, outputs: {} }] } as unknown as Graph;
+    const report = await validateGraphCapabilitiesWithGateway(gateway, graph);
+    assert.equal(report.valid, false);
+    assert.equal(report.errors[0].type, 'missing_props');
+    const local = validateGraphCapabilities([{ id: 'v', type: 'varSetNumber', cfg: {}, inputs: {}, outputs: {} } as unknown as GraphNode], new Map());
+    assert.equal(local.valid, false);
+    assert.equal(local.errors[0].type, 'missing_props');
+});
+
+test('范围 step 不是正数时只检查上下限', () => {
+    const device = {
+        urn: 'urn:test:fan',
+        properties: [{ siid: 2, piid: 3, desc: 'Speed', dtype: 'uint8', access: ['read', 'write'], range: { min: 1, max: 10, step: 0 } }],
+        events: [],
+        actions: [],
+    };
+    const node = { id: 'set', type: 'deviceOutput', cfg: { urn: 'urn:test:fan' }, props: { did: 'fan', siid: 2, piid: 3, value: 7 }, inputs: { trigger: null }, outputs: { output: [] } };
+    assert.equal(validateGraphCapabilities([node], new Map([['fan', device]])).valid, true);
+    assert.equal(validateGraphCapabilities([{ ...node, props: { ...node.props, value: 11 } }], new Map([['fan', device]])).valid, false);
+});

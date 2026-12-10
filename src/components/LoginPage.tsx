@@ -1,19 +1,48 @@
 'use client';
 
 import React, {useState, useCallback, useRef} from 'react';
-import {Input, Button, message, Typography} from 'antd';
-import {LockOutlined, ThunderboltFilled} from '@ant-design/icons';
+import {App, Input, Button, Typography} from 'antd';
+import {KeyOutlined, LockOutlined, ThunderboltFilled} from '@ant-design/icons';
 
 const {Text} = Typography;
 
 interface LoginPageProps {
+    /** 服务端设置了 WEB_AUTH_TOKEN 且当前浏览器还没有通过：先输入访问令牌 */
+    needToken?: boolean;
+    /** 需要父组件重新检查状态：令牌验证通过后（网关已连接时直接进入），或令牌失效时 */
+    onRecheck?: () => void;
     onLoginSuccess: (passcode: string) => void;
 }
 
-export default function LoginPage({onLoginSuccess}: LoginPageProps) {
+export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}: LoginPageProps) {
+    const {message} = App.useApp();
     const [passcode, setPasscode] = useState('');
+    const [token, setToken] = useState('');
     const [loading, setLoading] = useState(false);
     const isLoggingRef = useRef(false);
+
+    const submitToken = useCallback(async () => {
+        if (!token.trim() || loading) return;
+        setLoading(true);
+        try {
+            const response = await fetch('/api/web-auth', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({token: token.trim()}),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (response.ok && result.success) {
+                setToken('');
+                onRecheck?.();
+            } else {
+                message.error(result.error || '访问令牌错误');
+            }
+        } catch (error) {
+            message.error('验证失败: ' + String(error));
+        } finally {
+            setLoading(false);
+        }
+    }, [token, loading, message, onRecheck]);
 
     const doLogin = useCallback(async (code: string) => {
         if (code.length !== 6 || isLoggingRef.current) return;
@@ -30,7 +59,8 @@ export default function LoginPage({onLoginSuccess}: LoginPageProps) {
                 message.success('连接成功');
                 onLoginSuccess(code);
             } else {
-                message.error(result.message || '连接失败');
+                if (response.status === 401 && result.authRequired) onRecheck?.();
+                message.error(result.message || result.error || '连接失败');
                 isLoggingRef.current = false;
             }
         } catch (error) {
@@ -39,7 +69,7 @@ export default function LoginPage({onLoginSuccess}: LoginPageProps) {
         } finally {
             setLoading(false);
         }
-    }, [onLoginSuccess]);
+    }, [onLoginSuccess, onRecheck, message]);
 
     const handlePasscodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value.replace(/\D/g, '');
@@ -77,7 +107,7 @@ export default function LoginPage({onLoginSuccess}: LoginPageProps) {
             <div
                 className="glass-panel"
                 style={{
-                    width: 380, padding: '40px 36px',
+                    width: 'min(380px, calc(100vw - 32px))', padding: '40px 36px',
                     borderRadius: 'var(--radius-xl)',
                     textAlign: 'center',
                     position: 'relative', zIndex: 1,
@@ -106,39 +136,74 @@ export default function LoginPage({onLoginSuccess}: LoginPageProps) {
                     米家自动化极客版 AI Agent
                 </Text>
 
-                <div style={{marginBottom: 20}}>
-                    <Input
-                        prefix={<LockOutlined style={{color: 'var(--text-muted)'}}/>}
-                        placeholder="输入 6 位米家登录码"
-                        maxLength={6}
-                        size="large"
-                        value={passcode}
-                        onChange={handlePasscodeChange}
-                        disabled={loading}
-                        style={{
-                            textAlign: 'center', letterSpacing: 6, fontSize: 18, fontWeight: 600,
-                            borderRadius: 'var(--radius-md)',
-                        }}
-                    />
-                    <Text style={{color: 'var(--text-muted)', fontSize: 11, marginTop: 8, display: 'block'}}>
-                        输入 6 位后自动连接
-                    </Text>
-                </div>
+                {needToken ? (
+                    <>
+                        <div style={{marginBottom: 20}}>
+                            <Input.Password
+                                prefix={<KeyOutlined style={{color: 'var(--text-muted)'}}/>}
+                                placeholder="输入访问令牌"
+                                size="large"
+                                value={token}
+                                onChange={(e) => setToken(e.target.value)}
+                                onPressEnter={submitToken}
+                                disabled={loading}
+                                autoFocus
+                                style={{borderRadius: 'var(--radius-md)'}}
+                            />
+                            <Text style={{color: 'var(--text-muted)', fontSize: 11, marginTop: 8, display: 'block'}}>
+                                服务端设置了 WEB_AUTH_TOKEN，验证后本浏览器会记住
+                            </Text>
+                        </div>
+                        <Button
+                            type="primary"
+                            size="large"
+                            block
+                            onClick={submitToken}
+                            loading={loading}
+                            disabled={!token.trim()}
+                            style={{borderRadius: 'var(--radius-md)', height: 44, fontSize: 15, fontWeight: 600}}
+                        >
+                            验证令牌
+                        </Button>
+                    </>
+                ) : (
+                    <>
+                        <div style={{marginBottom: 20}}>
+                            <Input
+                                prefix={<LockOutlined style={{color: 'var(--text-muted)'}}/>}
+                                placeholder="输入 6 位米家登录码"
+                                maxLength={6}
+                                size="large"
+                                value={passcode}
+                                onChange={handlePasscodeChange}
+                                disabled={loading}
+                                inputMode="numeric"
+                                style={{
+                                    textAlign: 'center', letterSpacing: 6, fontSize: 18, fontWeight: 600,
+                                    borderRadius: 'var(--radius-md)',
+                                }}
+                            />
+                            <Text style={{color: 'var(--text-muted)', fontSize: 11, marginTop: 8, display: 'block'}}>
+                                输入 6 位后自动连接
+                            </Text>
+                        </div>
 
-                <Button
-                    type="primary"
-                    size="large"
-                    block
-                    onClick={() => doLogin(passcode)}
-                    loading={loading}
-                    disabled={passcode.length !== 6}
-                    style={{
-                        borderRadius: 'var(--radius-md)',
-                        height: 44, fontSize: 15, fontWeight: 600,
-                    }}
-                >
-                    {loading ? '正在连接网关...' : '连接网关'}
-                </Button>
+                        <Button
+                            type="primary"
+                            size="large"
+                            block
+                            onClick={() => doLogin(passcode)}
+                            loading={loading}
+                            disabled={passcode.length !== 6}
+                            style={{
+                                borderRadius: 'var(--radius-md)',
+                                height: 44, fontSize: 15, fontWeight: 600,
+                            }}
+                        >
+                            {loading ? '正在连接网关...' : '连接网关'}
+                        </Button>
+                    </>
+                )}
             </div>
         </div>
     );

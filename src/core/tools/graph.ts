@@ -8,8 +8,8 @@ import type { Graph, GraphNode, GraphSummary, CreateGraphInput, UpdateGraphInput
 import type { ToolResponse } from '../types';
 import { validateGraph } from './base';
 import { arrangeNodes, type LayoutMode, type LayoutReport } from './layout';
-import { validateGraphCapabilitiesWithGateway } from './capabilityValidation';
-import { getDeviceList, invalidateGraph, scanGraphs } from './gatewayCache';
+import { validateGraphCapabilitiesWithGateway, validateGraphVariablesWithGateway } from './capabilityValidation';
+import { getDeviceList, getDeviceListFor, invalidateGraph, scanGraphs } from './gatewayCache';
 
 function nextGraphId(): string {
     return String(randomInt(1_000_000_000_000, 10_000_000_000_000));
@@ -109,7 +109,7 @@ export async function getGraph(gateway: GatewayClient, id: string): Promise<Tool
     }
 }
 
-export async function createGraph(gateway: GatewayClient, input: CreateGraphInput): Promise<ToolResponse<{ graphId: string }>> {
+export async function createGraph(gateway: GatewayClient, input: CreateGraphInput): Promise<ToolResponse<{ graphId: string; warnings?: string[] }>> {
     let graphId = input.graphId || nextGraphId();
     let variableScope = `R${graphId}`;
     const variables = input.variables || [];
@@ -163,6 +163,12 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
                 error: `规则校验失败（${errorList.length} 个错误）：${errorList.map((item) => `[${item.nodeId}] ${item.message}`).join('；')}`,
             };
         }
+        // 警告不阻止创建，随结果返回
+        const warnings = errors.filter((e) => e.level === 'warn').map((item) => `[${item.nodeId}] ${item.message}`);
+
+        // 设备能力与变量无关，先于任何写入校验：设备不对时不创建占位规则和变量
+        const deviceReport = await validateGraphCapabilitiesWithGateway(gateway, graph, { skipVariables: true });
+        if (!deviceReport.valid) return { success: false, error: `创建规则失败: 规则能力校验失败: ${deviceReport.errors.map((item) => item.message).join('；')}` };
 
         let resumedShell = false;
         if (input.graphId && existingIds.has(graphId)) {
@@ -214,14 +220,15 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
             const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
             if (failed) throw failed.reason;
         }
-        const capabilityReport = await validateGraphCapabilitiesWithGateway(gateway, graph);
-        if (!capabilityReport.valid) throw new Error(`规则能力校验失败: ${capabilityReport.errors.map((item) => item.message).join('；')}`);
+        // 变量校验放在作用域与变量创建之后
+        const variableErrors = await validateGraphVariablesWithGateway(gateway, graph.nodes);
+        if (variableErrors.length > 0) throw new Error(`规则能力校验失败: ${variableErrors.map((item) => item.message).join('；')}`);
 
         if (!resumedExisting) shellCreatedHere = true;
         await gateway.callApi('setGraph', graph, 10000);
         invalidateGraph(gateway, graphId);
 
-        return { success: true, data: { graphId }, message: `规则 "${input.name}" 创建成功` };
+        return { success: true, data: { graphId, ...(warnings.length ? { warnings } : {}) }, message: `规则 "${input.name}" 创建成功` };
     } catch (error) {
         const cleanupErrors: string[] = [];
         if (shellCreatedHere) {
@@ -357,7 +364,7 @@ export async function deleteGraph(gateway: GatewayClient, id: string): Promise<T
     try {
         const scope = `R${id}`;
         const scopeResult = await gateway.callApi<{ scopes?: string[] } | string[]>('getVarScopeList', {}, 10000);
-        const scopes = Array.isArray(scopeResult) ? scopeResult : scopeResult.scopes || [];
+        const scopes = Array.isArray(scopeResult) ? scopeResult : scopeResult?.scopes || [];
         const hasRuleVariables = scopes.includes(scope);
         await deleteGraphConfirmed(gateway, id);
         invalidateGraph(gateway, id);
@@ -434,8 +441,8 @@ export async function findDeviceUsage(
     }
 
     try {
-        // 设备表与规则扫描互不依赖，同时进行；规则按更新时间缓存，只重读有变化的
-        const [devList, scanned] = await Promise.all([getDeviceList(gateway), scanGraphs(gateway)]);
+        // 设备表与规则扫描互不依赖，同时进行；规则按更新时间缓存，只重读有变化的。指定的 did 不在缓存中时刷新设备表
+        const [devList, scanned] = await Promise.all([explicitDids.length > 0 ? getDeviceListFor(gateway, explicitDids) : getDeviceList(gateway), scanGraphs(gateway)]);
 
         const targets = new Map<string, { name: string; found: boolean }>();
         for (const did of explicitDids) {

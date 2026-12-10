@@ -206,7 +206,7 @@ export function registerGraphTools(
       title: "获取规则详情",
       description: `获取指定自动化规则，并返回 hash（修改时传给 baseHash 防止覆盖他人修改）。
 
-  - format="text"（推荐）：紧凑文本，一行一个节点，备注为 Markdown；体积约为 JSON 摘要的一半，可直接用于 mijia_patch_graph 的 add/replace 和 mijia_put_graph_text。语法见 mijia-automation Skill 的「规则文本格式」。
+  - format="text"（推荐）：紧凑文本，一行一个节点，备注为 Markdown；体积约为 JSON 摘要的一半，可直接用于 mijia_patch_graph 的 add/replace 和 mijia_put_graph_text。语法见 mijia-automation Skill 的 references/rule-text-format.md。
   - focus + depth：只返回这些节点及其上下游 depth 步内的节点（文本格式），读大规则时首选
   - ifNoneMatch：传入已知 hash，未变化时只返回 {unchanged:true, hash}
   - detail="summary"（默认，兼容旧用法）：紧凑 JSON 摘要
@@ -232,18 +232,21 @@ export function registerGraphTools(
     async ({ id, format = "json", focus, depth = 1, ifNoneMatch, detail = "summary", node_ids }) => {
       try {
         gatewayManager.ensureConnected();
+        let preloaded: Graph | undefined;
         if (ifNoneMatch) {
           const loaded = await loadGraph(id);
           if (!loaded.graph) return errorResult(new Error(loaded.error), "get_graph");
           const hash = graphHash(loaded.graph.nodes);
           if (hash === ifNoneMatch) return jsonResult({ id, unchanged: true, hash });
+          // 已读过的规则直接复用，不再重复读取
+          preloaded = loaded.graph;
         }
         if (format === "text" || (focus && focus.length > 0)) {
-          const result = await getGraphText(gatewayManager.gateway!, id, { focus, depth });
+          const result = await getGraphText(gatewayManager.gateway!, id, { focus, depth, graph: preloaded });
           if (!result.success) return errorResult(new Error(result.error), "get_graph");
           return jsonResult({ ...result.data! }, { hint: "请改用 focus 只看相关节点" });
         }
-        const loaded = await loadGraph(id);
+        const loaded = preloaded ? { graph: preloaded } : await loadGraph(id);
         if (!loaded.graph) return errorResult(new Error(loaded.error), "get_graph");
 
         const output = shapeGraphOutput(loaded.graph, { detail, nodeIds: node_ids });
@@ -259,7 +262,7 @@ export function registerGraphTools(
     "mijia_patch_graph",
     {
       title: "增量修改自动化规则",
-      description: `修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验、写入和回读。
+      description: `修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验和写入（写入后不再回读，verifyLayout=true 时回读确认坐标）。
 
   - baseHash: mijia_get_graph 返回的 hash，规则已被他人修改时拒绝写入
   - add: 新增节点（紧凑文本，可多行，可含 var 声明和 @tts/@pulse 宏）；节点 ID 已存在时拒绝，避免误覆盖
@@ -273,12 +276,12 @@ export function registerGraphTools(
   - baseLayoutHash: 读取时的 layoutHash；卡片在此期间被别人挪动过时拒绝写入（与 baseHash 互相独立）
   - layout: 默认只给没有坐标的新卡片找空位（靠近上下游、不与任何卡片重叠），已有卡片不动；{mode:"full", pinned?:[...]} 全图重排
   - verifyLayout: 写入后回读确认坐标已保存（多一次网关往返，默认不做）
-  - dryRun: 只预览改动，不写入
+  - dryRun: 只预览不写入；与正式写入做同样的结构、设备能力和变量校验（本次声明的变量视为已存在），校验不通过时同样返回错误
 连线默认端口：写目标节点 ID 即可（delay/varGet 等自动用 input，deviceOutput/condition 用 trigger）；condition.condition、logicOr 的 inputN 等需写明端口。
 
 本次摆放或移动的卡片与任何卡片重叠时拒绝写入。保存会整条重写规则，网关可能重新加载规则，进行中的延时不保证延续。
 
-返回：{graphId, hash, layoutHash, added, changed, removed, moved, placed, noteChanged, createdVariables, diff（改动节点的文本）, warnings?（如定时/时间段的日期过滤被改掉）, layout（重叠/可能重叠/穿卡连线/交叉估计）, message}。写入前已完成两项校验，无需再单独调用校验工具。`,
+返回：{graphId, hash, layoutHash, added, changed, removed, moved, placed, noteChanged, createdVariables, diff（改动节点的文本）, warnings?（如定时/时间段的日期过滤被改掉、本次新出现的结构警告如一个输入接多条线；警告不阻止写入）, layout（重叠/可能重叠/穿卡连线/交叉估计）, message}。写入前已完成两项校验，无需再单独调用校验工具。`,
       inputSchema: z.object({
         id: z.string().describe("规则ID"),
         baseHash: z.string().optional().describe("mijia_get_graph 返回的 hash，用于拒绝过期修改"),
@@ -307,7 +310,7 @@ export function registerGraphTools(
         baseLayoutHash: z.string().optional().describe("读取时的 layoutHash，用于拒绝覆盖他人挪动的位置"),
         layout: LayoutOptionsSchema.optional().describe("布局方式，默认只摆放新卡片"),
         verifyLayout: z.boolean().optional().describe("写入后回读确认坐标已保存（多一次网关往返，默认不做）"),
-        dryRun: z.boolean().optional().describe("只预览，不写入"),
+        dryRun: z.boolean().optional().describe("只预览不写入；校验与正式写入相同"),
         name: z.string().min(1).optional().describe("新规则名称"),
         enable: z.boolean().optional().describe("是否启用"),
       }),
@@ -324,23 +327,15 @@ export function registerGraphTools(
         for (const variable of variables || []) {
           if (typeof variable.value !== variable.type) return textResult(`Error: 变量 ${variable.id} 的初始值类型必须是 ${variable.type} (patch_graph)`, undefined, true);
         }
-        const hasNodeChange = Boolean(add || replace || merge?.length || removeIds?.length || note?.length || variables?.length || upsert?.length || (positions && Object.keys(positions).length) || layout?.mode === "full");
-        if (hasNodeChange) {
-          const result = await patchGraphV2(gatewayManager.gateway!, id, {
-            baseHash, baseLayoutHash, add, replace, merge, removeIds, note, noteId, upsert, positions, layout, verifyLayout, dryRun,
-            variables: variables as Array<{ id: string; scope: string; type: "number" | "string"; value: number | string; name?: string }> | undefined,
-          });
-          if (!result.success) return errorResult(new Error(result.error), "patch_graph");
-          if (!dryRun && (name !== undefined || enable !== undefined)) {
-            const meta = await updateGraph(gatewayManager.gateway!, id, { name, enable });
-            if (!meta.success) return errorResult(new Error(meta.error), "patch_graph");
-          }
-          return jsonResult({ ...result.data! }, { hint: "改动过多，请分批提交" });
-        }
-        if (name === undefined && enable === undefined) return jsonResult({ graphId: id, message: "无变化" });
-        const meta = await updateGraph(gatewayManager.gateway!, id, { name, enable });
-        if (!meta.success) return errorResult(new Error(meta.error), "patch_graph");
-        return jsonResult({ graphId: id, message: meta.message ?? "已更新" });
+        const hasChange = Boolean(add || replace || merge?.length || removeIds?.length || note?.length || variables?.length || upsert?.length || (positions && Object.keys(positions).length) || layout?.mode === "full" || name !== undefined || enable !== undefined);
+        if (!hasChange) return jsonResult({ graphId: id, message: "无变化" });
+        // 名称与启用状态随节点改动一起写入，只调用一次 setGraph
+        const result = await patchGraphV2(gatewayManager.gateway!, id, {
+          baseHash, baseLayoutHash, add, replace, merge, removeIds, note, noteId, upsert, positions, layout, verifyLayout, dryRun, name, enable,
+          variables: variables as Array<{ id: string; scope: string; type: "number" | "string"; value: number | string; name?: string }> | undefined,
+        });
+        if (!result.success) return errorResult(new Error(result.error), "patch_graph");
+        return jsonResult({ ...result.data! }, { hint: "改动过多，请分批提交" });
       } catch (error) {
         return errorResult(error, "patch_graph");
       }
@@ -354,21 +349,22 @@ export function registerGraphTools(
       title: "用紧凑文本替换规则",
       description: `用一份完整的紧凑文本（mijia_get_graph format=text 的格式）替换规则内容，是「规则文件」工作流的服务端：本地 .rule 文件改完后由 scripts/rules.mjs push 调用。
 
-服务端解析文本、按差异计算新增/修改/删除、创建 var 声明的变量、执行结构与能力校验、保留卡片坐标并给新卡片找空位后写入，返回改动明细、布局检查和写入后的规范文本。必须传 baseHash，网关上的规则在此期间被改过时拒绝写入。dryRun=true 只预览。`,
+服务端解析文本、按差异计算新增/修改/删除、创建 var 声明的变量、执行结构与能力校验、保留卡片坐标并给新卡片找空位后写入，返回改动明细、布局检查和写入后的规范文本。必须传 baseHash，网关上的规则在此期间被改过时拒绝写入。dryRun=true 只预览不写网关（不建变量），但结构、设备能力与变量校验和正式写入相同，本次 var 声明的变量视为已存在。`,
       inputSchema: z.object({
         id: z.string().describe("规则ID"),
         baseHash: z.string().describe("拉取文本时的 hash"),
         baseLayoutHash: z.string().optional().describe("拉取文本时的 layoutHash"),
         text: z.string().describe("完整紧凑文本"),
         layout: LayoutOptionsSchema.optional().describe("布局方式，默认只摆放新卡片"),
-        dryRun: z.boolean().optional().describe("只预览，不写入"),
+        dryRun: z.boolean().optional().describe("只预览不写入；校验与正式写入相同"),
+        verifyLayout: z.boolean().optional().describe("写入后回读确认坐标已保存（多一次网关往返，默认不做）"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async ({ id, baseHash, baseLayoutHash, text, layout, dryRun }) => {
+    async ({ id, baseHash, baseLayoutHash, text, layout, dryRun, verifyLayout }) => {
       try {
         gatewayManager.ensureConnected();
-        const result = await putGraphText(gatewayManager.gateway!, id, { text, baseHash, baseLayoutHash, layout, dryRun });
+        const result = await putGraphText(gatewayManager.gateway!, id, { text, baseHash, baseLayoutHash, layout, dryRun, verifyLayout });
         if (!result.success) return errorResult(new Error(result.error), "put_graph_text");
         return jsonResult({ ...result.data! });
       } catch (error) {
@@ -466,7 +462,7 @@ export function registerGraphTools(
 
 参数：
   - name (string): 规则名称
-  - text (string, 推荐): 紧凑文本（见 mijia-automation Skill 的「规则文本格式」），支持 var 声明与 @tts/@pulse 宏，与 nodes 二选一
+  - text (string, 推荐): 紧凑文本（见 mijia-automation Skill 的 references/rule-text-format.md），支持 var 声明与 @tts/@pulse 宏，与 nodes 二选一
   - nodes (array): 节点列表，包含触发器、条件、动作等（必须符合 mijia-automation Skill 中的模板规范）
   - variables (array, optional): 同时创建的本规则变量；节点中使用 scope="rule"，系统会替换为真实作用域
   - enable (boolean, optional): 是否立即启用，默认 true
@@ -509,7 +505,7 @@ export function registerGraphTools(
         const result = await createGraph(gatewayManager.gateway!, { name, nodes: createNodes!, variables: createVariables, enable });
         if (!result.success) return errorResult(new Error(result.error), "create_graph");
 
-        return jsonResult({ graphId: result.data?.graphId, message: result.message });
+        return jsonResult({ graphId: result.data?.graphId, message: result.message, ...(result.data?.warnings ? { warnings: result.data.warnings } : {}) });
       } catch (error) {
         return errorResult(error, "create_graph");
       }
@@ -520,7 +516,7 @@ export function registerGraphTools(
     "mijia_graph_draft_begin",
     {
       title: "开始复杂规则草稿",
-      description: "为复杂规则创建内存草稿。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。草稿 30 分钟后自动过期。",
+      description: "为复杂规则创建草稿。草稿保存在 MCP 所在机器当前用户的状态目录里（Windows 为 %LOCALAPPDATA%\\oh-my-sage，其他系统为 $XDG_STATE_HOME/oh-my-sage 或 ~/.local/state/oh-my-sage，可用 OH_MY_SAGE_STATE_DIR 指定），MCP 进程重启后仍可继续；30 分钟未改动自动过期。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。",
       inputSchema: z.object({
         name: z.string().min(1).describe("规则名称"),
         variables: z.array(GraphVariableSchema).optional().describe("本规则变量定义；节点引用时 scope 使用 rule"),
@@ -620,8 +616,18 @@ export function registerGraphTools(
         if (!result.success) {
           return textResult(restoreDraftError(draftId, commitToken, new Error(result.error)), undefined, true);
         }
-        const summary = drafts.completeCommit(draftId, result.data!.graphId, commitToken);
-        return jsonResult({ graphId: summary.graphId, nodeCount: summary.nodeCount, message: result.message });
+        // 规则已经建好：此后更新草稿状态失败（草稿在提交期间被丢弃或过期、草稿文件写不进去）只作提示，不能把成功报成失败
+        const graphId = result.data!.graphId;
+        const warnings = result.data?.warnings ? { warnings: result.data.warnings } : {};
+        let summary: ReturnType<GraphDraftStore["completeCommit"]> = null;
+        let note: string | undefined;
+        try {
+          summary = drafts.completeCommit(draftId, graphId, commitToken);
+          if (!summary) note = "草稿在提交期间已被丢弃或过期，规则已创建；重试提交将找不到该草稿，请以本次返回的 graphId 为准";
+        } catch (error) {
+          note = `规则已创建，但草稿状态未能更新: ${error instanceof Error ? error.message : String(error)}；请以本次返回的 graphId 为准，不要重复提交`;
+        }
+        return jsonResult({ graphId, nodeCount: summary?.nodeCount ?? commit.input!.nodes.length, message: result.message, ...warnings, ...(note ? { note } : {}) });
       } catch (error) {
         return textResult(restoreDraftError(draftId, commitToken, error), undefined, true);
       }
@@ -838,7 +844,8 @@ export function registerGraphTools(
   - crossings: 估计的连线交叉数；backEdges: 向左回连的连线数（回路，正常）
   - regions: 互不相连的分区及其范围
   - placed / moved: 预览时会被摆放或移动的卡片
-  - layoutHash: 卡片位置哈希，挪卡片时传给 mijia_patch_graph 的 baseLayoutHash
+  - layoutHash: 已保存卡片位置的哈希（预览不影响），挪卡片时传给 mijia_patch_graph 的 baseLayoutHash
+  - previewLayoutHash: 预览后的位置哈希，仅在预览改变了位置时返回
 连线按水平贝塞尔曲线近似，穿卡和交叉为估计值，不代表原生网页实际显示；这些指标只用于判断是否便于维护，不是规则逻辑错误。`,
       inputSchema: z.object({
         id: z.string().describe("规则ID"),

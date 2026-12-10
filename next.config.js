@@ -1,14 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // 服务器端外部包
-  serverExternalPackages: ['ws', 'elliptic', 'bn.js'],
-  
-  // 实验性功能
   experimental: {
-    // 启用服务器操作
-    serverActions: {
-      bodySizeLimit: '2mb',
-    },
+    // 服务器端外部包（Next 14 的写法；Next 15 起改为顶层 serverExternalPackages）
+    serverComponentsExternalPackages: ['ws', 'elliptic', 'bn.js'],
   },
   
   // Webpack 配置

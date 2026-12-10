@@ -155,3 +155,25 @@ test('disconnect 关闭当前连接', async () => {
     assert.equal(manager.isConnected(), false);
     assert.equal(FakeClient.created[0].closed, true);
 });
+
+test('disconnect 排在进行中的登录之后：登录完成后再断开，最终未连接', async () => {
+    const manager = managerWithFakes([30]);
+    const connecting = manager.connect('111111', 'http://gw-a');
+    const disconnecting = manager.disconnect();
+    await connecting;
+    await disconnecting;
+    assert.equal(manager.isConnected(), false);
+    assert.equal(manager.gateway, null);
+    assert.equal(FakeClient.created[0].closed, true);
+});
+
+test('skipIfConnected：排队轮到时已连接则不再登录，不消耗登录码', async () => {
+    const manager = managerWithFakes([30, 0]);
+    const first = manager.connect('111111', 'http://gw-a');
+    const second = manager.connect('222222', 'http://gw-b', { skipIfConnected: true });
+    await Promise.all([first, second]);
+    assert.equal(FakeClient.created.length, 1);
+    assert.equal((manager.gateway as unknown as FakeClient).url, 'http://gw-a');
+    await manager.connect('333333', 'http://gw-c', { skipIfConnected: false });
+    assert.equal((manager.gateway as unknown as FakeClient).url, 'http://gw-c');
+});

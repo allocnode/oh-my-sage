@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {clearSkillsCache, listResources, readSkillFile} from '../../src/server/skills/loader';
+import {clearSkillsCache, frontmatterField, listResources, loadSkills, readSkillFile} from '../../src/server/skills/loader';
 
 test('Skill 资源列表递归发现嵌套参考文件', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-skill-'));
@@ -85,5 +85,52 @@ test('Skill 文件读取拒绝符号链接越界', {skip: process.platform === '
         clearSkillsCache();
         fs.rmSync(root, {recursive: true, force: true});
         fs.rmSync(outside, {recursive: true, force: true});
+    }
+});
+
+test('frontmatter 支持引号与 YAML 块标量', () => {
+    const frontmatter = [
+        'name: "quoted-name"',
+        "title: 'it''s'",
+        'description: >-',
+        '  第一行',
+        '  第二行',
+        '',
+        '  第二段',
+        'literal: |',
+        '  a',
+        '    b',
+        'plain: value',
+    ].join('\n');
+    assert.equal(frontmatterField(frontmatter, 'name'), 'quoted-name');
+    assert.equal(frontmatterField(frontmatter, 'title'), "it's");
+    assert.equal(frontmatterField(frontmatter, 'description'), '第一行 第二行\n第二段');
+    assert.equal(frontmatterField(frontmatter, 'literal'), 'a\n  b');
+    assert.equal(frontmatterField(frontmatter, 'plain'), 'value');
+    assert.equal(frontmatterField(frontmatter, 'missing'), null);
+});
+
+test('只加载项目目录下的 Skills，不读用户主目录', () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-project-'));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-home-'));
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    const write = (root: string, name: string) => {
+        fs.mkdirSync(path.join(root, '.agents', 'skills', name), { recursive: true });
+        fs.writeFileSync(path.join(root, '.agents', 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: >\n  ${name} 的说明\n---\nbody`);
+    };
+    try {
+        write(project, 'project-skill');
+        write(home, 'home-skill');
+        process.env.HOME = home;
+        process.env.USERPROFILE = home;
+        const skills = loadSkills(project);
+        assert.deepEqual(skills.map((skill) => [skill.name, skill.description]), [['project-skill', 'project-skill 的说明']]);
+    } finally {
+        process.env.HOME = saved.HOME;
+        process.env.USERPROFILE = saved.USERPROFILE;
+        if (saved.HOME === undefined) delete process.env.HOME;
+        if (saved.USERPROFILE === undefined) delete process.env.USERPROFILE;
+        fs.rmSync(project, { recursive: true, force: true });
+        fs.rmSync(home, { recursive: true, force: true });
     }
 });

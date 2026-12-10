@@ -5,6 +5,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import {getAppHome} from '../home';
 
 /**
  * Session 元数据
@@ -29,6 +30,8 @@ export interface SessionMessage {
     timestamp: string;
     thinking?: string;
     toolCalls?: ToolCall[];
+    /** 仅 compressed：摘要覆盖 seq 小于此值的消息，seq >= 此值的非摘要消息仍原样进入上下文 */
+    keepFromSeq?: number;
 }
 
 /**
@@ -49,15 +52,69 @@ interface SessionIndex {
     sessions: SessionMeta[];
 }
 
+/** Session ID 格式，与 generateId 生成的一致：session_<时间戳>_<小写字母数字> */
+const SESSION_ID_PATTERN = /^session_\d+_[a-z0-9]+$/;
+
+export function isValidSessionId(id: unknown): id is string {
+    return typeof id === 'string' && SESSION_ID_PATTERN.test(id);
+}
+
+/** Session ID 格式不合法（可能是路径穿越尝试） */
+export class InvalidSessionIdError extends Error {
+    constructor(id: string) {
+        super(`无效的 Session ID: ${id}`);
+        this.name = 'InvalidSessionIdError';
+    }
+}
+
+export const SESSION_TITLE_MAX_LENGTH = 100;
+
+/**
+ * 校验 PATCH /api/sessions/[id] 的请求体：title 为去掉首尾空白后 1-100 字的字符串，isActive 为布尔值；
+ * 其他字段忽略
+ */
+export function parseSessionMetaUpdate(body: unknown): { updates: Partial<Pick<SessionMeta, 'title' | 'isActive'>> } | { error: string } {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return {error: '请求体必须是 JSON 对象'};
+    const {title, isActive} = body as Record<string, unknown>;
+    const updates: Partial<Pick<SessionMeta, 'title' | 'isActive'>> = {};
+    if (title !== undefined) {
+        if (typeof title !== 'string') return {error: 'title 必须是字符串'};
+        const trimmed = title.trim();
+        if (!trimmed || trimmed.length > SESSION_TITLE_MAX_LENGTH) return {error: `title 去掉首尾空白后应为 1-${SESSION_TITLE_MAX_LENGTH} 个字符`};
+        updates.title = trimmed;
+    }
+    if (isActive !== undefined) {
+        if (typeof isActive !== 'boolean') return {error: 'isActive 必须是布尔值'};
+        updates.isActive = isActive;
+    }
+    return {updates};
+}
+
 /**
  * Session Store 类
  */
 export class SessionStore {
     private baseDir: string;
+    /** 每个 Session 的写入队列：追加、截断、插入摘要按调用顺序串行，避免并发读改写得到重复的 seq */
+    private writeQueues = new Map<string, Promise<unknown>>();
 
     constructor(baseDir: string = '.sessionstore') {
-        this.baseDir = path.resolve(process.cwd(), baseDir);
+        // 相对路径以数据目录为根（默认 cwd，可用 OH_MY_SAGE_HOME 覆盖）
+        this.baseDir = path.resolve(getAppHome(), baseDir);
         this.ensureDir();
+    }
+
+    /** 在该 Session 的写入队列里执行；前一个任务失败不影响后一个 */
+    private withSessionLock<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+        const previous = this.writeQueues.get(sessionId) ?? Promise.resolve();
+        const run = previous.then(task);
+        const tail = run.catch(() => undefined);
+        this.writeQueues.set(sessionId, tail);
+        // 队列空闲后移除，避免 Map 无限增长
+        void tail.then(() => {
+            if (this.writeQueues.get(sessionId) === tail) this.writeQueues.delete(sessionId);
+        });
+        return run;
     }
 
     /**
@@ -77,32 +134,81 @@ export class SessionStore {
     }
 
     /**
-     * 获取 Session 文件路径
+     * 获取 Session 文件路径（ID 不合法时抛错，防止路径穿越）
      */
     private getSessionPath(sessionId: string): string {
+        if (!isValidSessionId(sessionId)) throw new InvalidSessionIdError(sessionId);
         return path.join(this.baseDir, `${sessionId}.jsonl`);
     }
 
     /**
      * 读取索引
+     * 索引缺失或损坏时按 *.jsonl 重建并写回，不返回空列表（否则已有会话从界面上消失）
      */
     private readIndex(): SessionIndex {
         const indexPath = this.getIndexPath();
-        if (!fs.existsSync(indexPath)) {
-            return {sessions: []};
+        if (fs.existsSync(indexPath)) {
+            try {
+                const parsed = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as SessionIndex;
+                if (parsed && Array.isArray(parsed.sessions)) return parsed;
+                console.warn('[Session] 索引格式不正确，按会话文件重建');
+            } catch (error) {
+                console.warn('[Session] 索引无法解析，按会话文件重建:', error);
+            }
         }
-        try {
-            return JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-        } catch {
-            return {sessions: []};
-        }
+        const rebuilt = this.rebuildIndex();
+        if (rebuilt.sessions.length > 0 || fs.existsSync(indexPath)) this.writeIndex(rebuilt);
+        return rebuilt;
     }
 
     /**
-     * 写入索引
+     * 按目录中的 session_*.jsonl 重建索引
+     * 标题取第一条用户消息，摘要取最后一条用户消息，时间取消息时间戳（缺失时用文件时间）
+     */
+    private rebuildIndex(): SessionIndex {
+        let files: string[];
+        try {
+            files = fs.readdirSync(this.baseDir).filter(name => name.endsWith('.jsonl'));
+        } catch {
+            return {sessions: []};
+        }
+        const sessions: SessionMeta[] = [];
+        for (const file of files) {
+            const id = file.slice(0, -'.jsonl'.length);
+            if (!isValidSessionId(id)) continue;
+            const filePath = path.join(this.baseDir, file);
+            const stat = fs.statSync(filePath);
+            const messages = this.parseMessages(fs.readFileSync(filePath, 'utf8'));
+            const users = messages.filter(m => m.role === 'user');
+            const createdAt = messages[0]?.timestamp || stat.birthtime.toISOString();
+            const updatedAt = messages[messages.length - 1]?.timestamp || stat.mtime.toISOString();
+            sessions.push({
+                id,
+                title: users[0] ? this.generateTitle(users[0].content) : '新对话',
+                summary: users[users.length - 1]?.content.substring(0, 100) || '',
+                createdAt,
+                updatedAt,
+                messageCount: messages.length,
+                isActive: true,
+            });
+        }
+        sessions.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        return {sessions};
+    }
+
+    /**
+     * 写入索引：先写临时文件再改名，进程中途退出也不会留下写了一半的 index.json
      */
     private writeIndex(index: SessionIndex): void {
-        fs.writeFileSync(this.getIndexPath(), JSON.stringify(index, null, 2));
+        const indexPath = this.getIndexPath();
+        const tmpPath = `${indexPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+        try {
+            fs.writeFileSync(tmpPath, JSON.stringify(index, null, 2));
+            fs.renameSync(tmpPath, indexPath);
+        } catch (error) {
+            fs.rmSync(tmpPath, {force: true});
+            throw error;
+        }
     }
 
     /**
@@ -129,11 +235,13 @@ export class SessionStore {
             isActive: true,
         };
 
+        // 先读索引再建文件：索引缺失时会按会话文件重建，避免把新会话收录两次
+        const index = this.readIndex();
+
         // 创建空的 Session 文件
         fs.writeFileSync(this.getSessionPath(id), '');
 
         // 更新索引
-        const index = this.readIndex();
         index.sessions.unshift(meta);
         this.writeIndex(index);
 
@@ -167,7 +275,11 @@ export class SessionStore {
             return [];
         }
 
-        const content = fs.readFileSync(sessionPath, 'utf8');
+        return this.parseMessages(fs.readFileSync(sessionPath, 'utf8'));
+    }
+
+    /** 解析 JSONL 内容；坏行跳过 */
+    private parseMessages(content: string): SessionMessage[] {
         if (!content.trim()) {
             return [];
         }
@@ -182,11 +294,18 @@ export class SessionStore {
     }
 
     /**
-     * 追加消息
+     * 追加消息（按 Session 串行）
      */
     async appendMessage(sessionId: string, message: Omit<SessionMessage, 'seq'>): Promise<SessionMessage> {
+        // 先校验 ID，非法 ID 不进入队列
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, () => this.appendUnlocked(sessionId, message));
+    }
+
+    private async appendUnlocked(sessionId: string, message: Omit<SessionMessage, 'seq'>): Promise<SessionMessage> {
         const messages = await this.getMessages(sessionId);
-        const seq = messages.length;
+        // seq 取最后一条的 seq + 1：截断或坏行被跳过后，数组长度不再等于下一个序号
+        const seq = messages.length > 0 ? messages[messages.length - 1].seq + 1 : 0;
 
         const fullMessage: SessionMessage = {
             ...message,
@@ -201,7 +320,7 @@ export class SessionStore {
         const index = this.readIndex();
         const sessionIndex = index.sessions.findIndex(s => s.id === sessionId);
         if (sessionIndex >= 0) {
-            index.sessions[sessionIndex].messageCount = seq + 1;
+            index.sessions[sessionIndex].messageCount = messages.length + 1;
             index.sessions[sessionIndex].updatedAt = new Date().toISOString();
 
             // 更新摘要（最后一条用户消息）
@@ -245,24 +364,30 @@ export class SessionStore {
 
     /**
      * 插入压缩摘要消息
-     * 将当前 Session 从最后一条 compressed 消息之后的内容压缩为一条 compressed 消息
-     * 原始消息保留在文件中，compressed 消息追加在末尾
-     * reloadMessages 读取时会找到最后一条 compressed 并截断其前面的历史
+     * 原始消息保留在文件中，compressed 消息追加在末尾。
+     * keepFromSeq 是压缩截止点：reloadMessages 以「摘要 + seq >= keepFromSeq 的非摘要消息」作为上下文
      */
-    async insertCompressedSummary(sessionId: string, summary: string): Promise<SessionMessage> {
-        return this.appendMessage(sessionId, {
+    async insertCompressedSummary(sessionId: string, summary: string, keepFromSeq?: number): Promise<SessionMessage> {
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, () => this.appendUnlocked(sessionId, {
             role: 'compressed',
             content: summary,
             timestamp: new Date().toISOString(),
-        });
+            ...(keepFromSeq !== undefined ? { keepFromSeq } : {}),
+        }));
     }
 
     /**
-     * 截断 Session 消息
+     * 截断 Session 消息（按 Session 串行）
      * 保留 seq <= keepSeq 的消息，删除之后的所有消息
      * 用于"重做"功能：回到指定用户消息位置
      */
     async truncateSession(sessionId: string, keepSeq: number): Promise<void> {
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, () => this.truncateUnlocked(sessionId, keepSeq));
+    }
+
+    private async truncateUnlocked(sessionId: string, keepSeq: number): Promise<void> {
         const allMessages = await this.getMessages(sessionId);
         const keptMessages = allMessages.filter(m => m.seq <= keepSeq);
 
@@ -317,24 +442,6 @@ export class SessionStore {
         const index = this.readIndex();
         index.sessions = index.sessions.filter(s => s.id !== sessionId);
         this.writeIndex(index);
-    }
-
-    /**
-     * 清空所有 Session
-     */
-    async clearAll(): Promise<void> {
-        const index = this.readIndex();
-
-        // 删除所有 Session 文件
-        for (const session of index.sessions) {
-            const sessionPath = this.getSessionPath(session.id);
-            if (fs.existsSync(sessionPath)) {
-                fs.unlinkSync(sessionPath);
-            }
-        }
-
-        // 清空索引
-        this.writeIndex({sessions: []});
     }
 }
 
