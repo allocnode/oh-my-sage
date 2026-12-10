@@ -1,28 +1,43 @@
 import {NextRequest, NextResponse} from 'next/server';
 import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
+import {getDeviceList} from '@/core/tools/gatewayCache';
+import {GATEWAY_NOT_CONNECTED} from '@/server/apiErrors';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+/** 设备表中网页用到、但核心类型未声明的字段 */
+interface DeviceListEntry {
+    name: string;
+    model: string;
+    modelName: string;
+    online: boolean;
+    roomId?: string;
+    roomName?: string;
+    icon?: string;
+}
 
 export async function GET(request: NextRequest) {
     try {
         const {searchParams} = new URL(request.url);
         const roomFilter = searchParams.get('room');
         const onlineOnly = searchParams.get('online') === 'true';
+        // 手动刷新时跳过 30 秒缓存
+        const force = searchParams.get('refresh') === 'true';
 
         if (!isGatewayConnected()) {
             return NextResponse.json({
                 success: false,
                 error: '未连接到网关',
+                code: GATEWAY_NOT_CONNECTED,
                 message: '请先登录连接网关',
                 devices: [],
                 rooms: [],
             }, {status: 400});
         }
 
-        const gateway = getGateway()!;
-        const result = await gateway.callApi<{ devList?: Record<string, { name: string; model: string; modelName: string; online: boolean; roomId: string; roomName: string; icon?: string }> }>('getDevList', {}, 10000);
-        const devList = result.devList || {};
+        // 与 Agent 工具共用设备表缓存，避免面板和对话各拉一遍
+        const devList = await getDeviceList(getGateway()!, {force}) as unknown as Record<string, DeviceListEntry>;
 
         let deviceList = Object.entries(devList).map(([did, device]) => ({
             did,

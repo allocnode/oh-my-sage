@@ -5,6 +5,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import {getAppHome} from '../home';
 
 /**
  * Session 元数据
@@ -98,7 +99,8 @@ export class SessionStore {
     private writeQueues = new Map<string, Promise<unknown>>();
 
     constructor(baseDir: string = '.sessionstore') {
-        this.baseDir = path.resolve(process.cwd(), baseDir);
+        // 相对路径以数据目录为根（默认 cwd，可用 OH_MY_SAGE_HOME 覆盖）
+        this.baseDir = path.resolve(getAppHome(), baseDir);
         this.ensureDir();
     }
 
@@ -141,24 +143,72 @@ export class SessionStore {
 
     /**
      * 读取索引
+     * 索引缺失或损坏时按 *.jsonl 重建并写回，不返回空列表（否则已有会话从界面上消失）
      */
     private readIndex(): SessionIndex {
         const indexPath = this.getIndexPath();
-        if (!fs.existsSync(indexPath)) {
-            return {sessions: []};
+        if (fs.existsSync(indexPath)) {
+            try {
+                const parsed = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as SessionIndex;
+                if (parsed && Array.isArray(parsed.sessions)) return parsed;
+                console.warn('[Session] 索引格式不正确，按会话文件重建');
+            } catch (error) {
+                console.warn('[Session] 索引无法解析，按会话文件重建:', error);
+            }
         }
-        try {
-            return JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-        } catch {
-            return {sessions: []};
-        }
+        const rebuilt = this.rebuildIndex();
+        if (rebuilt.sessions.length > 0 || fs.existsSync(indexPath)) this.writeIndex(rebuilt);
+        return rebuilt;
     }
 
     /**
-     * 写入索引
+     * 按目录中的 session_*.jsonl 重建索引
+     * 标题取第一条用户消息，摘要取最后一条用户消息，时间取消息时间戳（缺失时用文件时间）
+     */
+    private rebuildIndex(): SessionIndex {
+        let files: string[];
+        try {
+            files = fs.readdirSync(this.baseDir).filter(name => name.endsWith('.jsonl'));
+        } catch {
+            return {sessions: []};
+        }
+        const sessions: SessionMeta[] = [];
+        for (const file of files) {
+            const id = file.slice(0, -'.jsonl'.length);
+            if (!isValidSessionId(id)) continue;
+            const filePath = path.join(this.baseDir, file);
+            const stat = fs.statSync(filePath);
+            const messages = this.parseMessages(fs.readFileSync(filePath, 'utf8'));
+            const users = messages.filter(m => m.role === 'user');
+            const createdAt = messages[0]?.timestamp || stat.birthtime.toISOString();
+            const updatedAt = messages[messages.length - 1]?.timestamp || stat.mtime.toISOString();
+            sessions.push({
+                id,
+                title: users[0] ? this.generateTitle(users[0].content) : '新对话',
+                summary: users[users.length - 1]?.content.substring(0, 100) || '',
+                createdAt,
+                updatedAt,
+                messageCount: messages.length,
+                isActive: true,
+            });
+        }
+        sessions.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        return {sessions};
+    }
+
+    /**
+     * 写入索引：先写临时文件再改名，进程中途退出也不会留下写了一半的 index.json
      */
     private writeIndex(index: SessionIndex): void {
-        fs.writeFileSync(this.getIndexPath(), JSON.stringify(index, null, 2));
+        const indexPath = this.getIndexPath();
+        const tmpPath = `${indexPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+        try {
+            fs.writeFileSync(tmpPath, JSON.stringify(index, null, 2));
+            fs.renameSync(tmpPath, indexPath);
+        } catch (error) {
+            fs.rmSync(tmpPath, {force: true});
+            throw error;
+        }
     }
 
     /**
@@ -185,11 +235,13 @@ export class SessionStore {
             isActive: true,
         };
 
+        // 先读索引再建文件：索引缺失时会按会话文件重建，避免把新会话收录两次
+        const index = this.readIndex();
+
         // 创建空的 Session 文件
         fs.writeFileSync(this.getSessionPath(id), '');
 
         // 更新索引
-        const index = this.readIndex();
         index.sessions.unshift(meta);
         this.writeIndex(index);
 
@@ -223,7 +275,11 @@ export class SessionStore {
             return [];
         }
 
-        const content = fs.readFileSync(sessionPath, 'utf8');
+        return this.parseMessages(fs.readFileSync(sessionPath, 'utf8'));
+    }
+
+    /** 解析 JSONL 内容；坏行跳过 */
+    private parseMessages(content: string): SessionMessage[] {
         if (!content.trim()) {
             return [];
         }

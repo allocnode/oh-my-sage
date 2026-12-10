@@ -8,8 +8,14 @@ import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
 import {Agent} from '@/server/agent/agent';
 import {getModelConfigFromEnv} from '@/server/ai/model';
 import {getSessionStore, InvalidSessionIdError, isValidSessionId} from '@/server/session/store';
+import {GATEWAY_NOT_CONNECTED} from '@/server/apiErrors';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function jsonResponse(body: unknown, status: number): Response {
+    return new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+}
 
 /**
  * POST /api/chat
@@ -20,56 +26,79 @@ export async function POST(request: NextRequest) {
         const {message, sessionId} = body;
 
         if (!message) {
-            return new Response(
-                JSON.stringify({error: '缺少消息内容'}),
-                {status: 400, headers: {'Content-Type': 'application/json'}}
-            );
+            return jsonResponse({error: '缺少消息内容'}, 400);
         }
 
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return new Response(
-                JSON.stringify({error: '请先登录连接网关'}),
-                {status: 400, headers: {'Content-Type': 'application/json'}}
-            );
+            return jsonResponse({error: '请先登录连接网关', code: GATEWAY_NOT_CONNECTED}, 400);
+        }
+
+        const store = getSessionStore();
+        let boundSessionId: string;
+        if (sessionId) {
+            if (!isValidSessionId(sessionId)) {
+                return jsonResponse({error: '无效的 Session ID'}, 400);
+            }
+            // 不存在的 Session 不再隐式创建（否则会留下索引里没有的孤立文件）
+            if (!await store.getSessionMeta(sessionId)) {
+                return jsonResponse({error: 'Session 不存在'}, 404);
+            }
+            boundSessionId = sessionId;
+        } else {
+            // 如果没有 sessionId，创建一个新的
+            boundSessionId = (await store.createSession()).id;
         }
 
         // 使用已建立的连接
         const gateway = getGateway()!;
         const config = getModelConfigFromEnv();
         const agent = new Agent(gateway, config);
+        // 历史由 agent.run 开始时读取一次
+        agent.setSession(boundSessionId);
 
-        // 如果有 sessionId，绑定到该 Session；历史由 agent.run 开始时读取一次
-        if (sessionId) {
-            if (!isValidSessionId(sessionId)) {
-                return new Response(
-                    JSON.stringify({error: '无效的 Session ID'}),
-                    {status: 400, headers: {'Content-Type': 'application/json'}}
-                );
-            }
-            agent.setSession(sessionId);
-        } else {
-            // 如果没有 sessionId，创建一个新的
-            const store = getSessionStore();
-            const newSession = await store.createSession();
-            agent.setSession(newSession.id);
-        }
+        // 客户端断开（request.signal）或流被取消（cancel）时中止模型请求；
+        // agent.run 的 finally 负责保存已产生的文本和工具调用
+        const abortController = new AbortController();
+        const abort = (): void => abortController.abort();
+        if (request.signal.aborted) abort();
+        else request.signal.addEventListener('abort', abort, {once: true});
 
         const encoder = new TextEncoder();
+        let closed = false;
         const stream = new ReadableStream({
             async start(controller) {
-                try {
-                    for await (const output of agent.run(message)) {
-                        const data = JSON.stringify(output);
-                        controller.enqueue(encoder.encode(`data: ${data}\n\n`));
+                const send = (text: string): void => {
+                    if (closed) return;
+                    try {
+                        controller.enqueue(encoder.encode(text));
+                    } catch {
+                        closed = true;
                     }
-                    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-                    controller.close();
+                };
+                try {
+                    for await (const output of agent.run(message, {abortSignal: abortController.signal})) {
+                        send(`data: ${JSON.stringify(output)}\n\n`);
+                    }
+                    send('data: [DONE]\n\n');
                 } catch (error) {
-                    const errorOutput = {type: 'error', error: String(error)};
-                    controller.enqueue(encoder.encode(`data: ${JSON.stringify(errorOutput)}\n\n`));
-                    controller.close();
+                    send(`data: ${JSON.stringify({type: 'error', error: String(error)})}\n\n`);
+                } finally {
+                    request.signal.removeEventListener('abort', abort);
+                    if (!closed) {
+                        closed = true;
+                        try {
+                            controller.close();
+                        } catch {
+                            // 流已被取消
+                        }
+                    }
                 }
+            },
+            cancel() {
+                // 不在这里结束生成器：start 中的循环会在中止后自然跑完，由 finally 落库
+                closed = true;
+                abort();
             },
         });
 
@@ -78,33 +107,24 @@ export async function POST(request: NextRequest) {
                 'Content-Type': 'text/event-stream',
                 'Cache-Control': 'no-cache',
                 'Connection': 'keep-alive',
+                // Session ID 也放在响应头里，前端新建对话时不必再猜是哪一个
+                'X-Session-Id': boundSessionId,
             },
         });
 
     } catch (error) {
         if (error instanceof InvalidSessionIdError) {
-            return new Response(
-                JSON.stringify({error: error.message}),
-                {status: 400, headers: {'Content-Type': 'application/json'}}
-            );
+            return jsonResponse({error: error.message}, 400);
         }
         console.error('Chat API error:', error);
-        return new Response(
-            JSON.stringify({error: String(error)}),
-            {status: 500, headers: {'Content-Type': 'application/json'}}
-        );
+        return jsonResponse({error: String(error)}, 500);
     }
 }
 
 /**
  * GET /api/chat
+ * 状态查询：页面加载时据此判断是否需要输入登录码
  */
 export async function GET() {
-    return new Response(
-        JSON.stringify({
-            status: 'ok',
-            connected: isGatewayConnected(),
-        }),
-        {headers: {'Content-Type': 'application/json'}}
-    );
+    return jsonResponse({status: 'ok', connected: isGatewayConnected()}, 200);
 }

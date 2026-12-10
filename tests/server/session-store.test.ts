@@ -61,3 +61,60 @@ test('PATCH 请求体校验：title 去空白且不超过 100 字，isActive 必
     }
     assert.deepEqual(parseSessionMetaUpdate({ title: 'x'.repeat(100) }), { updates: { title: 'x'.repeat(100) } });
 });
+
+test('索引损坏时按 jsonl 重建并写回，已有会话不会消失', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    try {
+        const store = new SessionStore(dir);
+        const first = await store.createSession();
+        const second = await store.createSession();
+        const message = (role: 'user' | 'assistant', content: string, timestamp: string) => ({ role, content, timestamp });
+        await store.appendMessage(first.id, message('user', '帮我看看客厅灯', '2026-01-01T00:00:00.000Z'));
+        await store.appendMessage(first.id, message('assistant', '好的', '2026-01-01T00:00:01.000Z'));
+        await store.appendMessage(second.id, message('user', '第二个会话', '2026-01-02T00:00:00.000Z'));
+
+        fs.writeFileSync(path.join(dir, 'index.json'), '{"sessions": [');
+        const sessions = await store.listSessions();
+        assert.deepEqual(sessions.map((item) => [item.id, item.title, item.messageCount]), [
+            [second.id, '第二个会话', 1],
+            [first.id, '看看客厅灯', 2],
+        ]);
+        assert.equal(sessions[1].updatedAt, '2026-01-01T00:00:01.000Z');
+        // 重建结果已写回，且是合法 JSON
+        const written = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+        assert.equal(written.sessions.length, 2);
+        assert.equal((await store.getSessionMeta(first.id))?.summary, '帮我看看客厅灯');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('索引缺失时新建会话不会被重复收录；写入不留下临时文件', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    try {
+        const store = new SessionStore(dir);
+        const existing = await store.createSession();
+        fs.rmSync(path.join(dir, 'index.json'));
+        const created = await store.createSession();
+        const ids = (await store.listSessions()).map((item) => item.id).sort();
+        assert.deepEqual(ids, [existing.id, created.id].sort());
+        assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('OH_MY_SAGE_HOME 覆盖相对路径的根目录', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-home-'));
+    const previous = process.env.OH_MY_SAGE_HOME;
+    try {
+        process.env.OH_MY_SAGE_HOME = dir;
+        const store = new SessionStore('.sessionstore');
+        const meta = await store.createSession();
+        assert.equal(fs.existsSync(path.join(dir, '.sessionstore', `${meta.id}.jsonl`)), true);
+    } finally {
+        if (previous === undefined) delete process.env.OH_MY_SAGE_HOME;
+        else process.env.OH_MY_SAGE_HOME = previous;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

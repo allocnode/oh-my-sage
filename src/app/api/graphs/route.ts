@@ -6,8 +6,21 @@
 import {NextRequest, NextResponse} from 'next/server';
 import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
 import {deleteGraph, getGraphs, toggleGraph} from '@/core';
+import {GATEWAY_NOT_CONNECTED, toggleResultStatus} from '@/server/apiErrors';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+/** 网关未连接时的统一响应，前端据 code 回到登录页 */
+function notConnected(extra: Record<string, unknown> = {}): NextResponse {
+    return NextResponse.json({
+        success: false,
+        error: '未连接到网关',
+        code: GATEWAY_NOT_CONNECTED,
+        message: '请先登录连接网关',
+        ...extra,
+    }, {status: 400});
+}
 
 /**
  * GET 请求处理
@@ -17,12 +30,7 @@ export async function GET() {
     try {
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return NextResponse.json({
-                success: false,
-                error: '未连接到网关',
-                message: '请先登录连接网关',
-                graphs: [],
-            }, {status: 400});
+            return notConnected({graphs: []});
         }
 
         const gateway = getGateway()!;
@@ -64,13 +72,16 @@ export async function PATCH(request: NextRequest) {
     try {
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return NextResponse.json({
-                success: false,
-                error: '未连接到网关',
-            }, {status: 400});
+            return notConnected();
         }
 
-        const body = await request.json();
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json({
+                success: false,
+                error: '请求体不是有效的 JSON 对象',
+            }, {status: 400});
+        }
         const {id, enable} = body;
 
         if (!id) {
@@ -88,7 +99,7 @@ export async function PATCH(request: NextRequest) {
         }
 
         const result = await toggleGraph(getGateway()!, id, enable);
-        return NextResponse.json(result, {status: result.success ? 200 : 404});
+        return NextResponse.json(result, {status: toggleResultStatus(result)});
     } catch (error) {
         console.error('修改规则状态错误:', error);
 
@@ -108,10 +119,7 @@ export async function DELETE(request: NextRequest) {
     try {
         // 检查网关连接
         if (!isGatewayConnected()) {
-            return NextResponse.json({
-                success: false,
-                error: '未连接到网关',
-            }, {status: 400});
+            return notConnected();
         }
 
         const {searchParams} = new URL(request.url);

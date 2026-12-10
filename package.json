@@ -3,10 +3,12 @@
   "version": "0.1.7",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
+    "dev:lan": "next dev -H 0.0.0.0",
     "build": "next build",
     "build:mcp": "node -e \"require('fs').rmSync('dist/mcp',{recursive:true,force:true})\" && tsc -p tsconfig.mcp.json && node -e \"if(process.platform!=='win32')require('fs').chmodSync('dist/mcp/mcp/cli.js',0o755)\"",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
+    "start:lan": "next start -H 0.0.0.0",
     "lint": "next lint",
     "test:unit": "tsx --test \"tests/**/*.test.ts\"",
     "build:npm": "npm run build:mcp && node scripts/build-npm-package.mjs"
@@ -19,6 +21,7 @@
     "@ai-sdk/ui-utils": "0.0.50",
     "@ant-design/cssinjs": "1.24.0",
     "@ant-design/icons": "^5.4.0",
+    "@ant-design/nextjs-registry": "^1.3.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ai": "^3.4.0",
     "antd": "^5.21.0",
