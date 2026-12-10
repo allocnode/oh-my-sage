@@ -260,8 +260,17 @@ class ECJPAKE {
     }
 }
 
+/** WebSocket 握手（TCP 连接 + HTTP Upgrade）超时，网关不可达时不至于无限等待 */
+export const DEFAULT_CONNECT_TIMEOUT_MS = 10000;
+
+export interface GatewayClientOptions {
+    /** WebSocket 握手超时（毫秒），默认 DEFAULT_CONNECT_TIMEOUT_MS */
+    connectTimeout?: number;
+}
+
 export class GatewayClient {
     private ws: WebSocket | null = null;
+    private readonly connectTimeout: number;
     private sessionIdCounter = 0;
     private pendingRequests = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }>();
     private handshakeFrames: Buffer[] = [];
@@ -275,6 +284,15 @@ export class GatewayClient {
     private frameErrorCount = 0;
     private frameErrorLastPrint = 0;
     private static readonly FRAME_ERROR_SUMMARY_INTERVAL_MS = 60000;
+
+    constructor(options: GatewayClientOptions = {}) {
+        this.connectTimeout = options.connectTimeout ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    }
+
+    /** 本客户端使用的 WebSocket 握手超时（毫秒） */
+    getConnectTimeout(): number {
+        return this.connectTimeout;
+    }
 
     private static parseUrl(url: string): string {
         const match = url.match(/^(https?):\/\/([^/:]+)(?::(\d+))?((?:\/.*)?)/);
@@ -293,7 +311,7 @@ export class GatewayClient {
         this.handshakeError = null;
 
         return new Promise((resolve, reject) => {
-            const ws = new WebSocket(url);
+            const ws = new WebSocket(url, { handshakeTimeout: this.connectTimeout });
             this.ws = ws;
             const fail = (error: Error) => {
                 if (this.ws !== ws) return;

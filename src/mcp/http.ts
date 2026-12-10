@@ -14,7 +14,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createGatewayManager } from "../core/index.js";
 import type { GatewayManager } from "../core/gateway/manager.js";
-import type { Config } from "./config.js";
+import { getConfig, type Config } from "./config.js";
 import { GraphDraftStore } from "./tools/graphDraft.js";
 import { createServer } from "./server.js";
 
@@ -201,7 +201,7 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
   }
 
   const ownsManager = !options.gatewayManager;
-  const gatewayManager = options.gatewayManager ?? createGatewayManager();
+  const gatewayManager = options.gatewayManager ?? createGatewayManager({ connectTimeout: getConfig(options.userConfig).connectTimeout });
   const drafts = options.drafts ?? new GraphDraftStore();
   const sessions = new Map<string, SessionEntry>();
 

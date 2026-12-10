@@ -3,20 +3,20 @@
  */
 
 import { z } from "zod";
+import { DEFAULT_CONNECT_TIMEOUT_MS } from "../core/gateway/client.js";
 
 // 默认配置
 // 注意：不为 GATEWAY_URL 设置硬编码默认地址。每个家庭的网关地址都不同，
 // 静默回退到某个固定 IP 会导致连接错误的设备并超时。缺省时应提示用户提供地址。
 export const DEFAULT_CONFIG = {
-  CONNECT_TIMEOUT: 10000,
-  API_TIMEOUT: 5000,
+  /** WebSocket 握手超时（毫秒），传给网关客户端 */
+  CONNECT_TIMEOUT: DEFAULT_CONNECT_TIMEOUT_MS,
 } as const;
 
 // 配置 Schema
 export const ConfigSchema = z.object({
   gatewayUrl: z.string().url().optional(),
   connectTimeout: z.number().positive().optional(),
-  apiTimeout: z.number().positive().optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -31,6 +31,5 @@ export function getConfig(userConfig?: Config): Required<Config> {
   return {
     gatewayUrl: config.gatewayUrl || process.env.GATEWAY_URL || "",
     connectTimeout: config.connectTimeout || DEFAULT_CONFIG.CONNECT_TIMEOUT,
-    apiTimeout: config.apiTimeout || DEFAULT_CONFIG.API_TIMEOUT,
   };
 }

@@ -15,3 +15,10 @@ test('getConfig 的网关地址：参数优先，其次环境变量，缺省为�
         if (saved === undefined) delete process.env.GATEWAY_URL; else process.env.GATEWAY_URL = saved;
     }
 });
+
+test('getConfig 的握手超时默认 10 秒，可由参数覆盖；不再有未使用的 apiTimeout', () => {
+    const config = getConfig();
+    assert.equal(config.connectTimeout, 10000);
+    assert.equal(getConfig({ connectTimeout: 2500 }).connectTimeout, 2500);
+    assert.deepEqual(Object.keys(config).sort(), ['connectTimeout', 'gatewayUrl']);
+});

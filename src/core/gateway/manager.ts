@@ -43,8 +43,10 @@ export interface GatewayVerifyResult {
 export type GatewayClientLike = Pick<GatewayClient, 'connect' | 'authenticate' | 'close' | 'isConnected' | 'callApi'>;
 
 export interface GatewayManagerOptions {
-    /** 创建网关客户端；默认 new GatewayClient()，测试时可替换 */
+    /** 创建网关客户端；默认 new GatewayClient({ connectTimeout })，测试时可替换 */
     createClient?: () => GatewayClientLike;
+    /** WebSocket 握手超时（毫秒），只用于默认的 createClient */
+    connectTimeout?: number;
     /** 登录成功后是否后台预热设备表与 MIOT Spec，默认 true */
     warmUp?: boolean;
 }
@@ -73,7 +75,7 @@ export interface GatewayManager {
 }
 
 export function createGatewayManager(options: GatewayManagerOptions = {}): GatewayManager {
-    const createClient = options.createClient ?? (() => new GatewayClient());
+    const createClient = options.createClient ?? (() => new GatewayClient({ connectTimeout: options.connectTimeout }));
     const shouldWarmUp = options.warmUp ?? true;
     let gateway: GatewayClientLike | null = null;
     // 登录队列：保证 connect() 与 disconnect() 串行执行
