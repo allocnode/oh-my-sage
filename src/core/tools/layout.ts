@@ -509,7 +509,8 @@ export function arrangeNodes(nodes: GraphNode[], options: LayoutOptions = {}): L
         }
     }
 
-    const result = nodes.map((node) => placedIds.includes(node.id) ? withPos(node, boxes.get(node.id)!) : node);
+    const placedSet = new Set(placedIds);
+    const result = nodes.map((node) => placedSet.has(node.id) ? withPos(node, boxes.get(node.id)!) : node);
     return { nodes: result, placedIds, report: layoutReport(result) };
 }
 

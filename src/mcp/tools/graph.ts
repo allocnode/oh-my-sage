@@ -232,18 +232,21 @@ export function registerGraphTools(
     async ({ id, format = "json", focus, depth = 1, ifNoneMatch, detail = "summary", node_ids }) => {
       try {
         gatewayManager.ensureConnected();
+        let preloaded: Graph | undefined;
         if (ifNoneMatch) {
           const loaded = await loadGraph(id);
           if (!loaded.graph) return errorResult(new Error(loaded.error), "get_graph");
           const hash = graphHash(loaded.graph.nodes);
           if (hash === ifNoneMatch) return jsonResult({ id, unchanged: true, hash });
+          // 已读过的规则直接复用，不再重复读取
+          preloaded = loaded.graph;
         }
         if (format === "text" || (focus && focus.length > 0)) {
-          const result = await getGraphText(gatewayManager.gateway!, id, { focus, depth });
+          const result = await getGraphText(gatewayManager.gateway!, id, { focus, depth, graph: preloaded });
           if (!result.success) return errorResult(new Error(result.error), "get_graph");
           return jsonResult({ ...result.data! }, { hint: "请改用 focus 只看相关节点" });
         }
-        const loaded = await loadGraph(id);
+        const loaded = preloaded ? { graph: preloaded } : await loadGraph(id);
         if (!loaded.graph) return errorResult(new Error(loaded.error), "get_graph");
 
         const output = shapeGraphOutput(loaded.graph, { detail, nodeIds: node_ids });

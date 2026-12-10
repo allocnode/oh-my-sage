@@ -110,9 +110,12 @@ export function focusIds(nodes: GraphNode[], focus: string[], depth: number): Se
 export async function getGraphText(
     gateway: GatewayClient,
     id: string,
-    options: { focus?: string[]; depth?: number } = {}
+    options: { focus?: string[]; depth?: number; graph?: Graph } = {}
 ): Promise<ToolResponse<GraphTextResult & { missingIds?: string[] }>> {
-    const loaded = await loadGraphAndDevices(gateway, id);
+    // 调用方已读过规则时直接复用，只补读设备表
+    const loaded = options.graph
+        ? { graph: { ...options.graph, nodes: options.graph.nodes || [] }, devList: await getDeviceList(gateway).catch(() => undefined), error: undefined }
+        : await loadGraphAndDevices(gateway, id);
     if (!loaded.graph) return { success: false, error: loaded.error! };
     const graph = loaded.graph;
     const nodes = graph.nodes;
@@ -703,11 +706,13 @@ export async function queryRules(gateway: GatewayClient, query: RuleQuery): Prom
 
         const fetched = scanned.map((item) => item.nodes);
         const hits: RuleQueryHit[] = [];
+        // 设备表映射对所有规则相同，只建一次
+        const devices: RuleTextContext['devices'] = new Map(Object.entries(devList).map(([key, device]) => [key, { name: device.name, urn: device.urn }]));
         for (const [index, summary] of summaries.entries()) {
             const nodes = fetched[index];
             if (!nodes) continue;
             const scope = `R${summary.id}`;
-            const ctx: RuleTextContext = { scope, devices: new Map(Object.entries(devList).map(([key, device]) => [key, { name: device.name, urn: device.urn }])), specs: new Map() };
+            const ctx: RuleTextContext = { scope, devices, specs: new Map() };
             const matched = nodes.filter((node) => {
                 if (query.nodeType && node.type !== query.nodeType) return false;
                 if (did && node.props?.did !== did) return false;
