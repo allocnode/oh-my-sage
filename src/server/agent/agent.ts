@@ -8,21 +8,46 @@ import {createModel, ModelConfig, getModelConfigFromEnv} from '../ai/model';
 import {createCoreTools} from '../ai/tools-adapter';
 import {SYSTEM_PROMPT} from '../ai/prompts';
 import {GatewayClient} from '@/core';
-import {getSessionStore, ToolCall} from '../session/store';
+import {getSessionStore, SessionMessage, ToolCall} from '../session/store';
 import {formatSkillCatalogForPrompt} from '../skills/loader';
 
 
 /**
  * Agent 输出类型
+ * thinking：模型输出的文本增量，供前端流式显示；最终回复以 complete.message 为准
  */
 export type AgentOutput =
-    | { type: 'text'; content: string }
     | { type: 'thinking'; content: string }
-    | { type: 'tool_start'; tool: string; args: any }
-    | { type: 'tool_result'; tool: string; result: any }
+    | { type: 'tool_start'; toolCallId: string; tool: string; args: any }
+    | { type: 'tool_result'; toolCallId: string; tool: string; result: any }
     | { type: 'waiting_input'; question?: string; options?: string[] }
     | { type: 'complete'; message?: string }
     | { type: 'error'; error: string };
+
+/**
+ * 选出进入对话上下文的 Session 消息
+ *
+ * 以最后一条 compressed 为准：
+ * - 带 keepFromSeq（新格式）：摘要 + 所有 seq >= keepFromSeq 的非摘要消息，
+ *   压缩时保留的最近几轮和当时正在处理的用户问题都在其中；
+ * - 不带 keepFromSeq（旧格式）：摘要 + 其后的消息。
+ */
+export function selectContextMessages(all: SessionMessage[]): { summary?: string; messages: SessionMessage[] } {
+    let compressedIndex = -1;
+    for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i].role === 'compressed') {
+            compressedIndex = i;
+            break;
+        }
+    }
+    if (compressedIndex < 0) return {messages: all};
+    const compressed = all[compressedIndex];
+    const keepFromSeq = compressed.keepFromSeq;
+    if (typeof keepFromSeq !== 'number') {
+        return {summary: compressed.content, messages: all.slice(compressedIndex + 1).filter(m => m.role !== 'compressed')};
+    }
+    return {summary: compressed.content, messages: all.filter(m => m.role !== 'compressed' && m.seq >= keepFromSeq)};
+}
 
 /**
  * Agent 类
@@ -71,40 +96,27 @@ export class Agent {
      * 从 sessionStore 重新加载消息到 messages
      * 确保 this.messages 与 sessionStore 一致
      *
-     * 如果 Session 中存在 compressed 类型的消息，取最后一条 compressed 作为起点，
-     * 丢弃其之前的所有历史，以压缩摘要作为对话上下文的起点
+     * 存在 compressed 消息时，以压缩摘要作为对话上下文的起点，
+     * 再接上摘要未覆盖的消息（见 selectContextMessages）
      */
     private async reloadMessages(): Promise<void> {
         if (!this.sessionId) return;
 
-        const allSessionMessages = await this.sessionStore.getMessages(this.sessionId);
-
-        // 找到最后一条 compressed 消息的索引
-        let compressedIndex = -1;
-        for (let i = allSessionMessages.length - 1; i >= 0; i--) {
-            if (allSessionMessages[i].role === 'compressed') {
-                compressedIndex = i;
-                break;
-            }
-        }
-
-        // 如果有 compressed 消息，截断其前面的历史
-        let sessionMessages = allSessionMessages;
-        if (compressedIndex >= 0) {
-            sessionMessages = allSessionMessages.slice(compressedIndex);
-        }
+        const {summary, messages: sessionMessages} = selectContextMessages(await this.sessionStore.getMessages(this.sessionId));
 
         // 转换为 CoreMessage 格式
         this.messages = [];
 
+        if (summary !== undefined) {
+            // 压缩摘要：作为 user 消息注入，为后续对话提供上下文
+            this.messages.push({
+                role: 'user',
+                content: `[以下是对之前对话的摘要]\n${summary}\n[摘要结束，请基于以上上下文继续对话]`,
+            });
+        }
+
         for (const msg of sessionMessages) {
-            if (msg.role === 'compressed') {
-                // 压缩摘要：作为 user 消息注入，为后续对话提供上下文
-                this.messages.push({
-                    role: 'user',
-                    content: `[以下是对之前对话的摘要]\n${msg.content}\n[摘要结束，请基于以上上下文继续对话]`,
-                });
-            } else if (msg.role === 'user') {
+            if (msg.role === 'user') {
                 // 用户消息
                 this.messages.push({
                     role: 'user',
@@ -196,30 +208,16 @@ export class Agent {
 
     /**
      * 压缩对话历史
-     * 1. 找到最后一条 compressed 消息（如有），取其后的所有消息
-     2. 保留最近 N 轮消息不动，压缩前面的部分
-     3. 调用 LLM 生成摘要
-     4. 将摘要写入 Session 作为新的 compressed 消息
-     5. 重新加载 messages
+     * 1. 取当前上下文（上一次摘要 + 摘要未覆盖的消息）
+     * 2. 保留最近 N 轮消息不动，压缩前面的部分（连同上一次摘要）
+     * 3. 调用 LLM 生成摘要
+     * 4. 将摘要连同截止点 keepFromSeq 写入 Session 作为新的 compressed 消息
+     * 5. 重新加载 messages（摘要 + 截止点之后的消息，含当前用户问题）
      */
     private async compressHistory(): Promise<void> {
         if (!this.sessionId) return;
 
-        const allMessages = await this.getAllSessionMessages();
-
-        // 找到最后一条 compressed 消息的索引
-        let lastCompressedIndex = -1;
-        for (let i = allMessages.length - 1; i >= 0; i--) {
-            if (allMessages[i].role === 'compressed') {
-                lastCompressedIndex = i;
-                break;
-            }
-        }
-
-        // 取最后一条 compressed 之后的所有消息
-        const currentMessages = lastCompressedIndex >= 0
-            ? allMessages.slice(lastCompressedIndex + 1)
-            : allMessages;
+        const {summary: previousSummary, messages: currentMessages} = selectContextMessages(await this.getAllSessionMessages());
 
         // 需要至少有足够多的消息才值得压缩
         const userMsgCount = currentMessages.filter(m => m.role === 'user').length;
@@ -244,14 +242,28 @@ export class Agent {
         const toCompress = currentMessages.filter(m => m.seq < cutoffSeq);
         if (toCompress.length === 0) return;
 
-        // 构造压缩请求的对话内容
-        const historyText = toCompress.map(m => {
-            if (m.role === 'user') return `用户: ${m.content}`;
-            if (m.role === 'assistant') return `助手: ${m.content || '(执行了工具调用)'}`;
-            return null;
-        }).filter(Boolean).join('\n');
+        // 构造压缩请求的对话内容：上一次摘要放在最前面，否则它覆盖的信息会在这次压缩中丢失
+        const historyText = [
+            previousSummary ? `之前的对话摘要: ${previousSummary}` : null,
+            ...toCompress.map(m => {
+                if (m.role === 'user') return `用户: ${m.content}`;
+                if (m.role === 'assistant') return `助手: ${m.content || '(执行了工具调用)'}`;
+                return null;
+            }),
+        ].filter(Boolean).join('\n');
 
-        // 调用 LLM 生成摘要（独立调用，不使用 tools）
+        const summary = await this.summarize(historyText);
+        if (!summary) return;
+
+        // 将压缩摘要写入 Session
+        await this.sessionStore.insertCompressedSummary(this.sessionId, summary, cutoffSeq);
+
+        // 重新加载 messages（摘要 + 截止点之后的消息）
+        await this.reloadMessages();
+    }
+
+    /** 调用 LLM 生成摘要（独立调用，不使用 tools） */
+    private async summarize(historyText: string): Promise<string> {
         const model = createModel(this.modelConfig);
         const summaryResult = await generateText({
             model,
@@ -263,15 +275,7 @@ export class Agent {
             ],
             temperature: 0.3,
         });
-
-        const summary = summaryResult.text.trim();
-        if (!summary) return;
-
-        // 将压缩摘要写入 Session
-        await this.sessionStore.insertCompressedSummary(this.sessionId, summary);
-
-        // 重新加载 messages（会自动截断 compressed 之前的历史）
-        await this.reloadMessages();
+        return summaryResult.text.trim();
     }
 
     /**
@@ -292,11 +296,10 @@ export class Agent {
     }
 
     /**
-     * 保存助手消息到 Session
+     * 保存助手消息到 Session（模型没有单独的推理输出，thinking 不再保存）
      */
     private async saveAssistantMessage(
         content: string,
-        thinking: string,
         toolCalls: ToolCall[]
     ): Promise<void> {
         if (!this.sessionId) return;
@@ -306,7 +309,6 @@ export class Agent {
                 role: 'assistant',
                 content,
                 timestamp: new Date().toISOString(),
-                thinking: thinking || undefined,
                 toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
             });
         } catch (error) {
@@ -350,12 +352,13 @@ export class Agent {
                 messages: this.messages,
                 tools: this.tools,
                 maxSteps: 15,  // 防止无限循环
-                temperature: this.modelConfig.temperature || 0.7,
+                temperature: this.modelConfig.temperature ?? 0.7,
             });
 
             // 处理流式输出
+            // fullText 是最终回复：各步的文本之间用空行分隔
             let fullText = '';
-            let thinkingText = '';
+            let stepHasText = false;
             const toolCalls: ToolCall[] = [];
             let needsUserInput = false;
             let waitingQuestion: string | undefined;
@@ -367,12 +370,15 @@ export class Agent {
 
             for await (const chunk of result.fullStream) {
                 switch (chunk.type) {
-                    case 'text-delta':
-                        // 文本输出（思考过程）
-                        fullText += chunk.textDelta;
-                        thinkingText += chunk.textDelta;
-                        yield {type: 'thinking', content: chunk.textDelta};
+                    case 'text-delta': {
+                        // 文本输出：新一步的第一段文本前补空行，流式内容与最终回复保持一致
+                        const delta = !stepHasText && fullText ? `\n\n${chunk.textDelta}` : chunk.textDelta;
+                        if (!chunk.textDelta) break;
+                        stepHasText = true;
+                        fullText += delta;
+                        yield {type: 'thinking', content: delta};
                         break;
+                    }
 
                     case 'tool-call':
                         // 工具调用开始：按 toolCallId 记录，支持并行调用
@@ -382,6 +388,7 @@ export class Agent {
                         });
                         yield {
                             type: 'tool_start',
+                            toolCallId: chunk.toolCallId,
                             tool: chunk.toolName,
                             args: chunk.args,
                         };
@@ -403,6 +410,7 @@ export class Agent {
 
                         yield {
                             type: 'tool_result',
+                            toolCallId: chunk.toolCallId,
                             tool: chunk.toolName,
                             result: chunk.result,
                         };
@@ -417,10 +425,11 @@ export class Agent {
 
                     case 'step-finish':
                         // 一步完成
+                        stepHasText = false;
                         if (needsUserInput) {
                             // 需要用户输入，暂停循环
                             // 保存到 sessionStore（复用现有架构）
-                            await this.saveAssistantMessage(fullText, thinkingText, toolCalls);
+                            await this.saveAssistantMessage(fullText, toolCalls);
                             // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
                             await this.reloadMessages();
 
@@ -436,7 +445,7 @@ export class Agent {
                     case 'finish':
                         // 整体完成
                         // 保存到 sessionStore（复用现有架构）
-                        await this.saveAssistantMessage(fullText, thinkingText, toolCalls);
+                        await this.saveAssistantMessage(fullText, toolCalls);
                         // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
                         await this.reloadMessages();
 
@@ -451,7 +460,7 @@ export class Agent {
 
             // 如果循环结束但没有收到 finish 事件
             // 保存到 sessionStore
-            await this.saveAssistantMessage(fullText, thinkingText, toolCalls);
+            await this.saveAssistantMessage(fullText, toolCalls);
             // 从 sessionStore 重新加载
             await this.reloadMessages();
 
@@ -464,50 +473,9 @@ export class Agent {
     }
 
     /**
-     * 简化版 run 方法
-     * 返回完整响应（非流式）
-     */
-    async chat(userInput: string): Promise<string> {
-        let response = '';
-
-        for await (const output of this.run(userInput)) {
-            if (output.type === 'thinking') {
-                response += output.content;
-            } else if (output.type === 'complete') {
-                response = output.message || response;
-            } else if (output.type === 'error') {
-                throw new Error(output.error);
-            }
-        }
-
-        return response;
-    }
-
-    /**
      * 获取对话历史
      */
     getHistory(): CoreMessage[] {
         return [...this.messages];
-    }
-
-    /**
-     * 清空对话
-     */
-    clear(): void {
-        this.messages = [];
-    }
-
-    /**
-     * 设置模型配置
-     */
-    setModelConfig(config: ModelConfig): void {
-        this.modelConfig = config;
-    }
-
-    /**
-     * 获取当前模型配置
-     */
-    getModelConfig(): ModelConfig {
-        return this.modelConfig;
     }
 }
