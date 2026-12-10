@@ -16,7 +16,7 @@ import { applyGraphPatch, type GraphPatch } from './graphEdit';
 import { graphHash, layoutHash, positionChangedIds, positionKey } from './graphHash';
 import { arrangeNodes, type LayoutOptions, type LayoutReport } from './layout';
 import { applyNoteOperations, markdownToNoteContents, noteHeight, noteToMarkdown, type NoteOperation } from './ruleNote';
-import { collectDeviceTokens, describeDayFilter, nodeLines, nodesToText, sameNode, textToNodes, type RuleTextContext, type RuleTextVariable } from './ruleText';
+import { collectDeviceTokens, describeDayFilter, nodeLines, nodesToText, sameNode, textToNodes, tokenize, type RuleTextContext, type RuleTextVariable } from './ruleText';
 import { getDeviceList, getDeviceListFor, invalidateGraph, scanGraphs } from './gatewayCache';
 
 /** 同时读取规则与设备表（设备表走短时缓存） */
@@ -311,8 +311,12 @@ function carryPositions(before: GraphNode[], after: GraphNode[]): GraphNode[] {
     });
 }
 
-/** 创建尚不存在的变量；已存在且类型一致时跳过，类型不一致时报错 */
-async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariable[]): Promise<{ created: RuleTextVariable[]; error?: string }> {
+/**
+ * 创建尚不存在的变量；已存在且类型一致时跳过，类型不一致时报错。
+ * 读不到变量表的作用域不能当作空表：否则会对已有变量 createVar 失败，回滚时再把原有变量删掉。
+ * 只有本规则作用域（ownScope）允许读取失败，它在创建第一个变量前可能还不存在。
+ */
+async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariable[], ownScope: string): Promise<{ created: RuleTextVariable[]; error?: string }> {
     const created: RuleTextVariable[] = [];
     // 各作用域的变量表同时读取
     const scopes = [...new Set(variables.map((variable) => variable.scope))];
@@ -322,13 +326,16 @@ async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariab
             const entries = Array.isArray(response)
                 ? response.flatMap((item) => typeof item.id === 'string' ? [[item.id, item] as const] : [])
                 : Object.entries(response || {});
-            return [scope, new Map(entries)] as const;
-        } catch {
-            // 作用域还不存在：创建第一个变量时网关会自动建立
-            return [scope, new Map<string, Variable>()] as const;
+            return { scope, vars: new Map<string, Variable>(entries) };
+        } catch (error) {
+            // 本规则作用域还不存在：创建第一个变量时网关会自动建立
+            if (scope === ownScope) return { scope, vars: new Map<string, Variable>() };
+            return { scope, error: `读取变量作用域 ${scope} 失败，未创建任何变量: ${error instanceof Error ? error.message : error}` };
         }
     }));
-    const byScope = new Map<string, Map<string, Variable>>(lists);
+    const failed = lists.find((item) => item.error);
+    if (failed) return { created, error: failed.error };
+    const byScope = new Map(lists.map((item) => [item.scope, item.vars!]));
     const toCreate: RuleTextVariable[] = [];
     for (const variable of variables) {
         const existing = byScope.get(variable.scope)!.get(variable.id);
@@ -338,11 +345,12 @@ async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariab
         }
         toCreate.push(variable);
     }
-    // 变量之间互不依赖，同时创建。全部记入待回滚：请求失败时网关可能已经创建成功
-    created.push(...toCreate);
+    // 变量之间互不依赖，同时创建。成功的和超时的记入待回滚（超时时网关可能已经创建成功）；
+    // 明确失败的不回滚，例如变量其实已存在时不能把它删掉
     const results = await Promise.allSettled(toCreate.map((variable) => gateway.callApi('createVar', { scope: variable.scope, id: variable.id, type: variable.type, value: variable.value, userData: { name: variable.name?.trim() || variable.id } }, 10000)));
     let error: string | undefined;
     results.forEach((result, index) => {
+        if (result.status === 'fulfilled' || /timeout/i.test(String(result.reason))) created.push(toCreate[index]);
         if (result.status === 'rejected' && !error) error = `创建变量 ${toCreate[index].scope}/${toCreate[index].id} 失败: ${result.reason}`;
     });
     return error ? { created, error } : { created };
@@ -446,7 +454,7 @@ async function commitNodes(
         return { success: true, data: { ...base, hash: graphHash(nodes), layoutHash: layoutHash(nodes), nodeCount: nodes.length, createdVariables: [], layout, message: '预览，未写入' }, message: '预览，未写入' };
     }
 
-    const ensured = await ensureVariables(gateway, variables);
+    const ensured = await ensureVariables(gateway, variables, options.ctx.scope);
     if (ensured.error) {
         const failures = await rollbackVariables(gateway, ensured.created);
         return { success: false, error: `${ensured.error}${failures.length ? `；回滚失败: ${failures.join('，')}` : ''}` };
@@ -564,6 +572,18 @@ function applyPositions(nodes: GraphNode[], positions: PatchV2Input['positions']
     };
 }
 
+/** 合并重复的变量声明（同一作用域/ID 只建一次）；类型冲突时报错 */
+function dedupeVariables(variables: RuleTextVariable[]): { variables: RuleTextVariable[]; error?: string } {
+    const byKey = new Map<string, RuleTextVariable>();
+    for (const variable of variables) {
+        const key = `${variable.scope}/${variable.id}`;
+        const previous = byKey.get(key);
+        if (!previous) byKey.set(key, variable);
+        else if (previous.type !== variable.type) return { variables, error: `变量 ${key} 声明了两次且类型不一致（${previous.type} / ${variable.type}）` };
+    }
+    return { variables: [...byKey.values()] };
+}
+
 /**
  * 增强版增量修改：在原 upsert/merge/removeIds 之外，支持文本新增与替换、备注操作、变量声明和卡片位置修改，
  * 一次完成校验、建变量、布局和写入。
@@ -616,17 +636,38 @@ export async function patchGraphV2(gateway: GatewayClient, id: string, input: Pa
         if (positioned.error) return { success: false, error: positioned.error };
         nodes = positioned.nodes;
 
-        return await commitNodes(gateway, existing, nodes, variables, { dryRun: input.dryRun, ctx, layout: input.layout, verifyLayout: input.verifyLayout });
+        const unique = dedupeVariables(variables);
+        if (unique.error) return { success: false, error: unique.error };
+
+        return await commitNodes(gateway, existing, nodes, unique.variables, { dryRun: input.dryRun, ctx, layout: input.layout, verifyLayout: input.verifyLayout });
     } catch (error) {
         return { success: false, error: `修改规则失败: ${error instanceof Error ? error.message : error}` };
     }
+}
+
+/** 去掉每行第一个 -> 记号之后的连线部分（按词法切分，引号里的 -> 不算）；备注块内的行原样保留 */
+function stripTargets(text: string): string {
+    let inNote = false;
+    return text.split(/\r?\n/).map((line) => {
+        const trimmed = line.trim();
+        if (inNote) {
+            if (trimmed === '>>>') inNote = false;
+            return line;
+        }
+        if (trimmed.startsWith('<<<')) {
+            inNote = true;
+            return line;
+        }
+        const arrow = tokenize(line).find((token) => token.text === '->');
+        return arrow ? line.slice(0, arrow.start) : line;
+    }).join('\n');
 }
 
 /** 解析一批节点文本；连线可以指向已有节点（用已有节点类型解析默认端口） */
 function parseBatchAdd(text: string, existingNodes: GraphNode[], ctx: RuleTextContext, variables: RuleTextVariable[]): GraphNode[] {
     // 为已有节点生成占位行，只用于提供类型信息，解析后丢弃
     const batchIds = new Set<string>();
-    const draft = textToNodes(text.replace(/\s->\s.*$/gm, '').replace(/\s->$/gm, ''), ctx);
+    const draft = textToNodes(stripTargets(text), ctx);
     for (const node of draft.nodes) batchIds.add(node.id);
     const placeholders = existingNodes
         .filter((node) => !batchIds.has(node.id))
