@@ -327,23 +327,15 @@ export function registerGraphTools(
         for (const variable of variables || []) {
           if (typeof variable.value !== variable.type) return textResult(`Error: 变量 ${variable.id} 的初始值类型必须是 ${variable.type} (patch_graph)`, undefined, true);
         }
-        const hasNodeChange = Boolean(add || replace || merge?.length || removeIds?.length || note?.length || variables?.length || upsert?.length || (positions && Object.keys(positions).length) || layout?.mode === "full");
-        if (hasNodeChange) {
-          const result = await patchGraphV2(gatewayManager.gateway!, id, {
-            baseHash, baseLayoutHash, add, replace, merge, removeIds, note, noteId, upsert, positions, layout, verifyLayout, dryRun,
-            variables: variables as Array<{ id: string; scope: string; type: "number" | "string"; value: number | string; name?: string }> | undefined,
-          });
-          if (!result.success) return errorResult(new Error(result.error), "patch_graph");
-          if (!dryRun && (name !== undefined || enable !== undefined)) {
-            const meta = await updateGraph(gatewayManager.gateway!, id, { name, enable });
-            if (!meta.success) return errorResult(new Error(meta.error), "patch_graph");
-          }
-          return jsonResult({ ...result.data! }, { hint: "改动过多，请分批提交" });
-        }
-        if (name === undefined && enable === undefined) return jsonResult({ graphId: id, message: "无变化" });
-        const meta = await updateGraph(gatewayManager.gateway!, id, { name, enable });
-        if (!meta.success) return errorResult(new Error(meta.error), "patch_graph");
-        return jsonResult({ graphId: id, message: meta.message ?? "已更新" });
+        const hasChange = Boolean(add || replace || merge?.length || removeIds?.length || note?.length || variables?.length || upsert?.length || (positions && Object.keys(positions).length) || layout?.mode === "full" || name !== undefined || enable !== undefined);
+        if (!hasChange) return jsonResult({ graphId: id, message: "无变化" });
+        // 名称与启用状态随节点改动一起写入，只调用一次 setGraph
+        const result = await patchGraphV2(gatewayManager.gateway!, id, {
+          baseHash, baseLayoutHash, add, replace, merge, removeIds, note, noteId, upsert, positions, layout, verifyLayout, dryRun, name, enable,
+          variables: variables as Array<{ id: string; scope: string; type: "number" | "string"; value: number | string; name?: string }> | undefined,
+        });
+        if (!result.success) return errorResult(new Error(result.error), "patch_graph");
+        return jsonResult({ ...result.data! }, { hint: "改动过多，请分批提交" });
       } catch (error) {
         return errorResult(error, "patch_graph");
       }

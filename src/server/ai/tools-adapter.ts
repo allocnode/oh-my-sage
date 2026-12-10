@@ -223,19 +223,16 @@ export function createCoreTools(gateway: GatewayClient) {
                 for (const variable of variables || []) {
                     if (typeof variable.value !== variable.type) return {success: false, error: `变量 ${variable.id} 的初始值类型必须是 ${variable.type}`};
                 }
-                const hasNodeChange = Boolean(patch.add || patch.replace || patch.merge?.length || patch.removeIds?.length || patch.note?.length
-                    || variables?.length || (patch.positions && Object.keys(patch.positions).length) || patch.layout?.mode === 'full');
-                if (!hasNodeChange) {
-                    if (name === undefined && enable === undefined) return {success: true, data: {graphId: id, message: '无变化'}};
-                    return updateGraph(gateway, id, {name, enable});
-                }
-                const result = await patchGraphV2(gateway, id, {
+                const hasChange = Boolean(patch.add || patch.replace || patch.merge?.length || patch.removeIds?.length || patch.note?.length
+                    || variables?.length || (patch.positions && Object.keys(patch.positions).length) || patch.layout?.mode === 'full' || name !== undefined || enable !== undefined);
+                if (!hasChange) return {success: true, data: {graphId: id, message: '无变化'}};
+                // 名称与启用状态随节点改动一起写入，只调用一次 setGraph
+                return patchGraphV2(gateway, id, {
                     ...patch,
+                    name,
+                    enable,
                     variables: variables as Array<{id: string; scope: string; type: 'number' | 'string'; value: number | string; name?: string}> | undefined,
                 });
-                if (!result.success || patch.dryRun || (name === undefined && enable === undefined)) return result;
-                const meta = await updateGraph(gateway, id, {name, enable});
-                return meta.success ? result : meta;
             },
         }),
 

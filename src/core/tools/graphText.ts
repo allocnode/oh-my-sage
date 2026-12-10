@@ -172,6 +172,9 @@ export interface GraphChangeReport {
     text?: string;
     /** 需要留意的语义变化，例如定时/时间段的日期过滤被改掉 */
     warnings?: string[];
+    /** 本次改动后的规则名称与启用状态（只在请求里给出时返回） */
+    name?: string;
+    enable?: boolean;
     message: string;
 }
 
@@ -426,7 +429,7 @@ async function commitNodes(
     existing: Graph,
     nextNodes: GraphNode[],
     variables: RuleTextVariable[],
-    options: { dryRun?: boolean; returnText?: boolean; ctx: RuleTextContext; layout?: LayoutOptions; verifyLayout?: boolean }
+    options: { dryRun?: boolean; returnText?: boolean; ctx: RuleTextContext; layout?: LayoutOptions; verifyLayout?: boolean; name?: string; enable?: boolean }
 ): Promise<ToolResponse<GraphChangeReport>> {
     const id = existing.id;
     const before = existing.nodes || [];
@@ -438,10 +441,17 @@ async function commitNodes(
     const diff = changeText(before, nodes, [...added, ...changed], options.ctx);
     const issues = structuralIssues(id, nodes);
     const warnings = [...filterWarnings(before, nodes, changed), ...newStructuralWarnings(id, before, issues)];
-    const base = { graphId: id, added, changed, removed, moved, placed: arranged.placedIds, noteChanged, diff, ...(warnings.length ? { warnings } : {}) };
+    // 名称与启用状态和节点一起写入，只调用一次 setGraph
+    const nameChanged = options.name !== undefined && options.name !== existing.cfg?.userData?.name;
+    const enableChanged = options.enable !== undefined && options.enable !== existing.cfg?.enable;
+    const meta = { ...(options.name !== undefined ? { name: options.name } : {}), ...(options.enable !== undefined ? { enable: options.enable } : {}) };
+    const base = { graphId: id, added, changed, removed, moved, placed: arranged.placedIds, noteChanged, diff, ...(warnings.length ? { warnings } : {}), ...meta };
 
+    const logicChanged = added.length + changed.length + removed.length > 0;
+    const nodesWritten = logicChanged || moved.length > 0;
+    // 只改名称或启用状态时不重写节点，也不因规则里原有的结构问题拒绝
     const errors = issues.filter((item) => item.level === 'error');
-    if (errors.length > 0) return { success: false, error: `规则校验失败（${errors.length} 个错误）：${formatErrors(errors)}` };
+    if ((nodesWritten || variables.length > 0) && errors.length > 0) return { success: false, error: `规则校验失败（${errors.length} 个错误）：${formatErrors(errors)}` };
 
     // 本次摆放或移动的卡片不允许与任何卡片重叠；原有卡片之间的重叠属于既有布局，只报告
     const touched = new Set([...arranged.placedIds, ...moved]);
@@ -451,8 +461,7 @@ async function commitNodes(
     }
     const layout = summarizeLayout(arranged.report);
 
-    const logicChanged = added.length + changed.length + removed.length > 0;
-    if (!logicChanged && moved.length === 0 && variables.length === 0) {
+    if (!nodesWritten && variables.length === 0 && !nameChanged && !enableChanged) {
         return { success: true, data: { ...base, hash: graphHash(before), layoutHash: layoutHash(before), nodeCount: before.length, createdVariables: [], message: '无变化', ...(options.returnText ? { text: nodesToText(before, options.ctx) } : {}) }, message: '无变化' };
     }
     if (options.dryRun) {
@@ -465,19 +474,19 @@ async function commitNodes(
         return { success: false, error: `${ensured.error}${failures.length ? `；回滚失败: ${failures.join('，')}` : ''}` };
     }
     let finalNodes = before;
-    if (logicChanged || moved.length > 0) {
-        const written = await writeGraphNodes(gateway, id, existing, { nodes });
+    if (nodesWritten || nameChanged || enableChanged) {
+        const written = await writeGraphNodes(gateway, id, existing, { ...(nodesWritten ? { nodes } : {}), ...meta });
         if (!written.success) {
             const failures = await rollbackVariables(gateway, ensured.created);
             return { success: false, error: `${written.error}${failures.length ? `；变量回滚失败: ${failures.join('，')}` : ''}` };
         }
         // 直接用写入的内容计算 hash，不再回读（与 getGraph 读回的内容一致，由单元测试保证）
-        finalNodes = written.data?.nodes || nodes;
+        finalNodes = written.data?.nodes || (nodesWritten ? nodes : before);
     }
     invalidateGraph(gateway, id);
     // verifyLayout=true 时回读一次，确认网关保存的坐标与写入一致（多一次网关往返，默认不做；写入成功即已保存）
     let layoutVerified: boolean | undefined;
-    if (options.verifyLayout && touched.size > 0 && (logicChanged || moved.length > 0)) {
+    if (options.verifyLayout && touched.size > 0 && nodesWritten) {
         const reread = await getGraph(gateway, id);
         if (reread.success) {
             const saved = new Map((reread.data!.nodes || []).map((node) => [node.id, positionKey(node)]));
@@ -488,6 +497,8 @@ async function commitNodes(
     const parts = [`新增 ${added.length}`, `修改 ${changed.length}`, `删除 ${removed.length}`];
     if (moved.length) parts.push(`移动 ${moved.length}`);
     if (created.length) parts.push(`新建变量 ${created.length}`);
+    if (nameChanged) parts.push(`名称改为「${options.name}」`);
+    if (enableChanged) parts.push(options.enable ? '已启用' : '已停用');
     const message = `规则 ${id} 已更新：${parts.join('，')}`;
     return {
         success: true,
@@ -554,6 +565,10 @@ export interface PatchV2Input extends GraphPatch {
     /** 写入后回读确认坐标（多一次网关往返） */
     verifyLayout?: boolean;
     dryRun?: boolean;
+    /** 新规则名称；与节点改动一起写入，只调用一次 setGraph */
+    name?: string;
+    /** 启用或停用；与节点改动一起写入 */
+    enable?: boolean;
 }
 
 /** 应用位置修改：只改 cfg.pos 的 x/y/width/height */
@@ -644,7 +659,7 @@ export async function patchGraphV2(gateway: GatewayClient, id: string, input: Pa
         const unique = dedupeVariables(variables);
         if (unique.error) return { success: false, error: unique.error };
 
-        return await commitNodes(gateway, existing, nodes, unique.variables, { dryRun: input.dryRun, ctx, layout: input.layout, verifyLayout: input.verifyLayout });
+        return await commitNodes(gateway, existing, nodes, unique.variables, { dryRun: input.dryRun, ctx, layout: input.layout, verifyLayout: input.verifyLayout, name: input.name, enable: input.enable });
     } catch (error) {
         return { success: false, error: `修改规则失败: ${error instanceof Error ? error.message : error}` };
     }

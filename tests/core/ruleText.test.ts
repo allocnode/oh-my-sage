@@ -291,6 +291,37 @@ test('patchGraphV2 dryRun 只返回改动不写入', async () => {
     });
 });
 
+test('patchGraphV2 名称与启用状态随节点改动一次写入，只改名称也只写一次', async () => {
+    await withSpec(async () => {
+        const { gateway, calls, current } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { add: 'wait delay 1s', name: '新名字', enable: false });
+        assert.equal(result.success, true, JSON.stringify(result));
+        const writes = calls.filter((call) => call.method === 'setGraph');
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].params.cfg.userData.name, '新名字');
+        assert.equal(writes[0].params.cfg.enable, false);
+        assert.equal(result.success && result.data!.hash, graphHash(current()));
+        assert.match(result.success ? result.data!.message : '', /名称改为「新名字」，已停用/);
+    });
+    await withSpec(async () => {
+        const { gateway, calls, current } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { name: '只改名' });
+        assert.equal(result.success, true, JSON.stringify(result));
+        const writes = calls.filter((call) => call.method === 'setGraph');
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].params.cfg.userData.name, '只改名');
+        assert.equal(writes[0].params.cfg.enable, true);
+        assert.equal(result.success && result.data!.hash, graphHash(current()));
+        assert.deepEqual(result.success && result.data!.changed, []);
+    });
+    await withSpec(async () => {
+        const { gateway, calls } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { name: 'R', enable: true });
+        assert.equal(result.success && result.data!.message, '无变化');
+        assert.equal(calls.some((call) => call.method === 'setGraph'), false);
+    });
+});
+
 test('patchGraphV2 新出现的结构警告随结果返回且照常写入', async () => {
     await withSpec(async () => {
         const { gateway, calls } = fakeGateway(base());
