@@ -27,6 +27,8 @@ services:
       MCP_HTTP_PORT: "3790"
       # 监听 0.0.0.0 时必须列出客户端使用的主机名/IP，否则请求会因 Host 校验返回 403
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:?请在 .env 中设置 MCP_ALLOWED_HOSTS}
+      # 客户端会话空闲多少分钟后回收（网关登录与草稿不受影响）
+      MCP_SESSION_TTL_MINUTES: ${MCP_SESSION_TTL_MINUTES:-30}
     labels:
       # 镜像在本地构建，禁止 Watchtower 尝试从镜像仓库拉取更新
       com.centurylinklabs.watchtower.enable: "false"
