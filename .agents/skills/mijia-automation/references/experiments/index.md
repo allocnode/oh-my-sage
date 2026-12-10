@@ -46,6 +46,11 @@ video
 | 虚拟事件协同 | runtime-verified | 已确认网关规则可产生并消费同名字符串事件；App 创建、通知往返及重复触发仍待验证 |
 | 启动恢复动作 | video, conflicted | 用无害灯记录规则启用、设备上线、延迟动作和人工操作竞争的时间线 |
 | 节律渐变 | video, conflicted | 三分钟短区间验证初始化、步长、终点夹紧、中途关灯、重启和停止 |
+| 保存规则对 modeSwitch / register 的影响 | video | 置位后保存规则，回读 register 是否变为未知、modeSwitch 是否回到第一档 |
+| 逻辑卡的边沿触发 | video | 三个状态依次成立，记录 logicOr / logicAnd 下游 condition 的执行次数 |
+| statusLast 与 delay 的取消语义 | video | 状态持续 8 秒后消失，比较 `last 10s` 与 `delay 10s` 是否输出 |
+| 离线设备的查询与动作 | video | 设备离线后分别记录 deviceGet 两出口与 deviceOutput 下游是否继续 |
+| 区间比较的重复上报 | video | 窗帘连续移动时记录 `between` 触发的 deviceInput 次数 |
 
 ## 已验证命题
 
@@ -62,3 +67,13 @@ video
 | counter 可在第 3 轮停止 loop | runtime-verified | 循环变量最终为 `3` | 重启、并发启动 |
 | modeSwitch 空输出仍占一个轮次 | runtime-verified | A、B 各执行一次，第三空档终止链 | 重启后游标 |
 | 网关虚拟事件可由规则产生并消费 | runtime-verified | 同名字符串事件被消费一次 | App 通知、重复触发、跨规则重启 |
+
+验证批次：`EXP-20261210-01`，当前中枢网关，两条只用本规则变量、不碰设备的临时规则，读回变量后删除规则，确认作用域变量随之消失。
+
+| 命题 | 状态 | 本轮结果 | 未覆盖边界 |
+|---|---|---|---|
+| 正在计时的 delay 再次被触发时重新计时，只输出一次 | runtime-verified | `delay 6s` 在第 0 秒和第 3 秒各收到一次，只输出一次，耗时 9003 ms | 两个不同 delay 卡串联时的组合行为 |
+| 同一条执行链里连续写同一变量，`varChange` 收不到中间值 | runtime-verified | 值 1 → 写 0 → 写 1，`vchange = 1` 未触发 | 中间值是否单独产生事件、跨规则消费者 |
+| 两次写之间加 10 ms delay，`varChange` 能看到变化 | runtime-verified | 同样写 0 再写 1，`vchange = 1` 触发一次 | 更短间隔、网关负载高时 |
+| `onlyNTimes(1)` + `delay` 回到 `zero` 可做冷却 | runtime-verified | 1 秒一次共 8 次输入，冷却 3 秒，放行 3 次 | 冷却期间规则重新加载 |
+| 同一输出端口的多条连线按 outputs 顺序执行 | runtime-verified（单次） | 先连 `=1` 后连 `=2`，最终值为 2 | 只观察一次；不要依赖连线顺序，需要先后时用串联 |
