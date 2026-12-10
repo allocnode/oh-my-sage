@@ -276,7 +276,7 @@ export function registerGraphTools(
   - baseLayoutHash: 读取时的 layoutHash；卡片在此期间被别人挪动过时拒绝写入（与 baseHash 互相独立）
   - layout: 默认只给没有坐标的新卡片找空位（靠近上下游、不与任何卡片重叠），已有卡片不动；{mode:"full", pinned?:[...]} 全图重排
   - verifyLayout: 写入后回读确认坐标已保存（多一次网关往返，默认不做）
-  - dryRun: 只预览改动，不写入
+  - dryRun: 只预览不写入；与正式写入做同样的结构、设备能力和变量校验（本次声明的变量视为已存在），校验不通过时同样返回错误
 连线默认端口：写目标节点 ID 即可（delay/varGet 等自动用 input，deviceOutput/condition 用 trigger）；condition.condition、logicOr 的 inputN 等需写明端口。
 
 本次摆放或移动的卡片与任何卡片重叠时拒绝写入。保存会整条重写规则，网关可能重新加载规则，进行中的延时不保证延续。
@@ -310,7 +310,7 @@ export function registerGraphTools(
         baseLayoutHash: z.string().optional().describe("读取时的 layoutHash，用于拒绝覆盖他人挪动的位置"),
         layout: LayoutOptionsSchema.optional().describe("布局方式，默认只摆放新卡片"),
         verifyLayout: z.boolean().optional().describe("写入后回读确认坐标已保存（多一次网关往返，默认不做）"),
-        dryRun: z.boolean().optional().describe("只预览，不写入"),
+        dryRun: z.boolean().optional().describe("只预览不写入；校验与正式写入相同"),
         name: z.string().min(1).optional().describe("新规则名称"),
         enable: z.boolean().optional().describe("是否启用"),
       }),
@@ -349,14 +349,14 @@ export function registerGraphTools(
       title: "用紧凑文本替换规则",
       description: `用一份完整的紧凑文本（mijia_get_graph format=text 的格式）替换规则内容，是「规则文件」工作流的服务端：本地 .rule 文件改完后由 scripts/rules.mjs push 调用。
 
-服务端解析文本、按差异计算新增/修改/删除、创建 var 声明的变量、执行结构与能力校验、保留卡片坐标并给新卡片找空位后写入，返回改动明细、布局检查和写入后的规范文本。必须传 baseHash，网关上的规则在此期间被改过时拒绝写入。dryRun=true 只预览。`,
+服务端解析文本、按差异计算新增/修改/删除、创建 var 声明的变量、执行结构与能力校验、保留卡片坐标并给新卡片找空位后写入，返回改动明细、布局检查和写入后的规范文本。必须传 baseHash，网关上的规则在此期间被改过时拒绝写入。dryRun=true 只预览不写网关（不建变量），但结构、设备能力与变量校验和正式写入相同，本次 var 声明的变量视为已存在。`,
       inputSchema: z.object({
         id: z.string().describe("规则ID"),
         baseHash: z.string().describe("拉取文本时的 hash"),
         baseLayoutHash: z.string().optional().describe("拉取文本时的 layoutHash"),
         text: z.string().describe("完整紧凑文本"),
         layout: LayoutOptionsSchema.optional().describe("布局方式，默认只摆放新卡片"),
-        dryRun: z.boolean().optional().describe("只预览，不写入"),
+        dryRun: z.boolean().optional().describe("只预览不写入；校验与正式写入相同"),
         verifyLayout: z.boolean().optional().describe("写入后回读确认坐标已保存（多一次网关往返，默认不做）"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },

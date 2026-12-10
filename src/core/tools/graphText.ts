@@ -10,6 +10,7 @@ import type { Graph, GraphNode, ValidationError } from '../types/graph';
 import type { DeviceListResponse } from '../types/device';
 import type { ToolResponse, Variable } from '../types';
 import { validateGraph } from './base';
+import { validateGraphCapabilitiesWithGateway } from './capabilityValidation';
 import { fetchMiotSpec } from './device';
 import { getGraph, writeGraphNodes } from './graph';
 import { applyGraphPatch, type GraphPatch } from './graphEdit';
@@ -313,12 +314,11 @@ function carryPositions(before: GraphNode[], after: GraphNode[]): GraphNode[] {
 }
 
 /**
- * 创建尚不存在的变量；已存在且类型一致时跳过，类型不一致时报错。
+ * 只读检查要创建的变量：读取各作用域变量表，已存在且类型一致时跳过，类型不一致时报错。
  * 读不到变量表的作用域不能当作空表：否则会对已有变量 createVar 失败，回滚时再把原有变量删掉。
  * 只有本规则作用域（ownScope）允许读取失败，它在创建第一个变量前可能还不存在。
  */
-async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariable[], ownScope: string): Promise<{ created: RuleTextVariable[]; error?: string }> {
-    const created: RuleTextVariable[] = [];
+async function planVariables(gateway: GatewayClient, variables: RuleTextVariable[], ownScope: string): Promise<{ toCreate: RuleTextVariable[]; error?: string }> {
     // 各作用域的变量表同时读取
     const scopes = [...new Set(variables.map((variable) => variable.scope))];
     const lists = await Promise.all(scopes.map(async (scope) => {
@@ -335,17 +335,26 @@ async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariab
         }
     }));
     const failed = lists.find((item) => item.error);
-    if (failed) return { created, error: failed.error };
+    if (failed) return { toCreate: [], error: failed.error };
     const byScope = new Map(lists.map((item) => [item.scope, item.vars!]));
     const toCreate: RuleTextVariable[] = [];
     for (const variable of variables) {
         const existing = byScope.get(variable.scope)!.get(variable.id);
         if (existing) {
-            if (existing.type !== variable.type) return { created, error: `变量 ${variable.scope}/${variable.id} 已存在且类型为 ${existing.type}，与声明的 ${variable.type} 不一致` };
+            if (existing.type !== variable.type) return { toCreate: [], error: `变量 ${variable.scope}/${variable.id} 已存在且类型为 ${existing.type}，与声明的 ${variable.type} 不一致` };
             continue;
         }
         toCreate.push(variable);
     }
+    return { toCreate };
+}
+
+/** 创建尚不存在的变量（先经 planVariables 检查） */
+async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariable[], ownScope: string): Promise<{ created: RuleTextVariable[]; error?: string }> {
+    const created: RuleTextVariable[] = [];
+    const plan = await planVariables(gateway, variables, ownScope);
+    if (plan.error) return { created, error: plan.error };
+    const toCreate = plan.toCreate;
     // 变量之间互不依赖，同时创建。成功的和超时的记入待回滚（超时时网关可能已经创建成功）；
     // 明确失败的不回滚，例如变量其实已存在时不能把它删掉
     const results = await Promise.allSettled(toCreate.map((variable) => gateway.callApi('createVar', { scope: variable.scope, id: variable.id, type: variable.type, value: variable.value, userData: { name: variable.name?.trim() || variable.id } }, 10000)));
@@ -465,7 +474,19 @@ async function commitNodes(
         return { success: true, data: { ...base, hash: graphHash(before), layoutHash: layoutHash(before), nodeCount: before.length, createdVariables: [], message: '无变化', ...(options.returnText ? { text: nodesToText(before, options.ctx) } : {}) }, message: '无变化' };
     }
     if (options.dryRun) {
-        return { success: true, data: { ...base, hash: graphHash(nodes), layoutHash: layoutHash(nodes), nodeCount: nodes.length, createdVariables: [], layout, message: '预览，未写入' }, message: '预览，未写入' };
+        // 预览与真实写入走同样的变量检查和设备能力/变量校验，只是不写网关；本次将创建的变量视为已存在
+        if (variables.length > 0) {
+            const plan = await planVariables(gateway, variables, options.ctx.scope);
+            if (plan.error) return { success: false, error: plan.error };
+        }
+        const previewWarnings = [...warnings];
+        if (nodesWritten) {
+            const capability = await validateGraphCapabilitiesWithGateway(gateway, { ...existing, id, nodes }, { declaredVariables: variables });
+            if (!capability.valid) return { success: false, error: `规则能力校验失败: ${capability.errors.map((item) => item.message).join('；')}` };
+            previewWarnings.push(...capability.warnings.map((item) => `[${item.nodeId}] ${item.message}`));
+        }
+        const message = '预览，未写入（已做结构、设备能力与变量校验）';
+        return { success: true, data: { ...base, ...(previewWarnings.length ? { warnings: previewWarnings } : {}), hash: graphHash(nodes), layoutHash: layoutHash(nodes), nodeCount: nodes.length, createdVariables: [], layout, message }, message };
     }
 
     const ensured = await ensureVariables(gateway, variables, options.ctx.scope);
