@@ -100,7 +100,7 @@ occ   in <传感器> <有人无人> include [有人] -> occ2s, or1.input0
 occ2s last 2s -> or1.input1
 or1   signalOr -> c1
 dark  in <传感器> <光照> < 50 -> dark30, and1.input0
-autoS vget $R.auto = 1 -> and1.input1, and2.input1, and3.input1
+autoS vchange $R.auto = 1 preload -> and1.input1, and2.input1, and3.input1
 and1  logicAnd -> c1.condition
 c1    condition -> or2.input0
 dark30 last 30s -> c2
@@ -120,7 +120,7 @@ rest  last 30s -> resume
 resume vset $R.auto = "1"
 ```
 
-状态 `video`，结构已用真实人在传感器（`xiaomi.sensor_occupy.03`，有人无人 `2/1078`、光照 `2/1005`）和单开智能开关做过 `dryRun`，未写入运行。注意：
+状态 `video`，结构已用真实人在传感器（`xiaomi.sensor_occupy.03`，有人无人 `2/1078`、光照 `2/1005`）和单开智能开关做过 `dryRun` 结构预览（`dryRun` 目前不做设备能力检查），未写入运行。注意：
 
 - 光照阈值、2 秒、30 秒都依赖传感器的上报间隔和判定时间，不同型号要实测。
 - 手动开关要能作为无线按键上报事件（开关设为无线模式或灯不由该路继电器供电），否则按键本身就切断了灯。

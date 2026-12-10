@@ -23,8 +23,9 @@ loop.output → 检查状态/生成参数 → 动作
 ```text
 start → loop.start
 loop.output → 业务动作 + counter.input
-counter(n=3).output → loop.stop
-取消/恢复/异常事件 → loop.stop
+counter(n=3).output → stopOr.input0
+取消/恢复/异常事件 → stopOr.input1
+stopOr(signalOr) → loop.stop
 新一轮开始前 → counter.zero
 ```
 

@@ -20,7 +20,7 @@
 | 虚拟事件通知闭环 | adapters-and-templates, loops-and-lifecycle | runtime-verified | 规则产生和消费已实测；App 创建、通知往返和重复触发待验证 |
 | 模式游标与外部状态不同步 | synchronization, loops-and-lifecycle | video | 状态查询链优先；旧值、异常档位和补脉冲风险待验证 |
 | 空触点与枚举多选 | aggregation-and-thresholds, adapters-and-templates | runtime-verified | modeSwitch 空档占轮次已实测；逻辑空输入、集合边沿和重启持久性待验证 |
-| 节律照明与动态窗口 | time-and-duration, numeric-transforms, loops-and-lifecycle | runtime-verified, conflicted | 日期时间函数和 min 夹紧已实测；初始化、跨段和跨天恢复缺失 |
+| 节律照明与动态窗口 | time-and-duration, numeric-transforms, loops-and-lifecycle | video, conflicted | 日期时间函数和 min 夹紧等原语已实测；初始化、跨段和跨天恢复缺失 |
 | 语音主动询问与应答分发 | state-and-scope, adapters-and-templates, aggregation-and-thresholds | video | 单入口配合时间窗寄存器分发多问；窗口重叠、求值顺序、语音到事件时延和 MCP 侧建入口均未验证 |
 | 与或非与原生卡片名 | aggregation-and-thresholds | video | 卡片名与节点类型已对照网关前端；按键切换多组灯已通过结构与能力校验，未实机运行 |
 | 灯组与一灯多组 | synchronization | video | `group.*` 灯组可读写已确认；非满血 Mesh 灯多组同步与断网可用未验证 |
