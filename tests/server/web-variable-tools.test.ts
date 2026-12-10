@@ -11,19 +11,31 @@ test('Web Agent 公开完整变量生命周期工具', () => {
 });
 
 test('Web Agent 公开独立 MIOT 能力预检工具', async () => {
+    const calls: Array<{method: string; params: any}> = [];
     const gateway = {
-        async callApi(method: string): Promise<unknown> {
-            if (method === 'getVarList') return {};
+        async callApi(method: string, params: any): Promise<unknown> {
+            calls.push({method, params});
+            if (method === 'getVarList') return {counter: {type: 'number', value: 0}};
             throw new Error(`非预期调用：${method}`);
         },
     } as unknown as GatewayClient;
     const tools = createCoreTools(gateway) as any;
-
-    const result = await tools.validate_graph_capabilities.execute({
-        graph: {id: '1', nodes: [], cfg: {}},
+    const graph = (id: string) => ({
+        id: '1',
+        cfg: {},
+        nodes: [
+            {id: 'load', type: 'onLoad', cfg: {name: 'onLoad', version: 1}, props: {}, inputs: {}, outputs: {output: ['calc.input']}},
+            {id: 'calc', type: 'varSetNumber', cfg: {name: 'varSetNumber', version: 1}, props: {id, scope: 'global', elements: [{type: 'const', value: '1'}]}, inputs: {input: null}, outputs: {output: []}},
+        ],
     });
 
-    assert.equal(result.valid, true);
+    const valid = await tools.validate_graph_capabilities.execute({graph: graph('counter')});
+    assert.equal(valid.valid, true);
+    assert.deepEqual(calls.map(call => [call.method, call.params.scope]), [['getVarList', 'global']]);
+
+    const invalid = await tools.validate_graph_capabilities.execute({graph: graph('missing')});
+    assert.equal(invalid.valid, false);
+    assert.equal(invalid.errors[0].type, 'unknown_variable');
 });
 
 test('网页端 create_graph 透传本规则变量定义', async () => {
