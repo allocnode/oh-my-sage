@@ -273,10 +273,16 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
     return { valid: errors.length === 0, errors, warnings, inspectedDids: [...devices.keys()], inspectedUrns: [...new Set([...devices.values()].map((device) => device.urn))] };
 }
 
-export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClient, graph: Graph, options?: VariableValidationOptions): Promise<CapabilityValidationReport> {
+/** 能力校验选项 */
+export interface CapabilityValidationOptions extends VariableValidationOptions {
+    /** 只校验设备能力，不读取变量表（新建规则时变量作用域尚未创建） */
+    skipVariables?: boolean;
+}
+
+export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClient, graph: Graph, options?: CapabilityValidationOptions): Promise<CapabilityValidationReport> {
     const dids = [...new Set(graph.nodes.map((node) => node.props?.did).filter((did): did is string => typeof did === 'string'))];
     // 变量校验只依赖网关变量表，与设备能力拉取互不依赖，同时开始
-    const variableErrors = validateGraphVariablesWithGateway(gateway, graph.nodes, options);
+    const variableErrors = options?.skipVariables ? Promise.resolve([] as ValidationError[]) : validateGraphVariablesWithGateway(gateway, graph.nodes, options);
     variableErrors.catch(() => undefined);
     const response: Pick<DeviceListResponse, 'devList'> = { devList: dids.length > 0 ? await getDeviceListFor(gateway, dids) : {} };
     const specs = new Map<string, DeviceCapabilities>();

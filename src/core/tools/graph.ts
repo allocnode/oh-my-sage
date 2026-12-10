@@ -8,7 +8,7 @@ import type { Graph, GraphNode, GraphSummary, CreateGraphInput, UpdateGraphInput
 import type { ToolResponse } from '../types';
 import { validateGraph } from './base';
 import { arrangeNodes, type LayoutMode, type LayoutReport } from './layout';
-import { validateGraphCapabilitiesWithGateway } from './capabilityValidation';
+import { validateGraphCapabilitiesWithGateway, validateGraphVariablesWithGateway } from './capabilityValidation';
 import { getDeviceList, getDeviceListFor, invalidateGraph, scanGraphs } from './gatewayCache';
 
 function nextGraphId(): string {
@@ -166,6 +166,10 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
         // 警告不阻止创建，随结果返回
         const warnings = errors.filter((e) => e.level === 'warn').map((item) => `[${item.nodeId}] ${item.message}`);
 
+        // 设备能力与变量无关，先于任何写入校验：设备不对时不创建占位规则和变量
+        const deviceReport = await validateGraphCapabilitiesWithGateway(gateway, graph, { skipVariables: true });
+        if (!deviceReport.valid) return { success: false, error: `创建规则失败: 规则能力校验失败: ${deviceReport.errors.map((item) => item.message).join('；')}` };
+
         let resumedShell = false;
         if (input.graphId && existingIds.has(graphId)) {
             const existing = await gateway.callApi<Graph>('getGraph', { id: graphId }, 10000);
@@ -216,8 +220,9 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
             const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
             if (failed) throw failed.reason;
         }
-        const capabilityReport = await validateGraphCapabilitiesWithGateway(gateway, graph);
-        if (!capabilityReport.valid) throw new Error(`规则能力校验失败: ${capabilityReport.errors.map((item) => item.message).join('；')}`);
+        // 变量校验放在作用域与变量创建之后
+        const variableErrors = await validateGraphVariablesWithGateway(gateway, graph.nodes);
+        if (variableErrors.length > 0) throw new Error(`规则能力校验失败: ${variableErrors.map((item) => item.message).join('；')}`);
 
         if (!resumedExisting) shellCreatedHere = true;
         await gateway.callApi('setGraph', graph, 10000);
