@@ -1,6 +1,6 @@
 'use client';
 
-import React, {useState, useEffect} from 'react';
+import React, {useState, useMemo} from 'react';
 import {
     Typography,
     Space,
@@ -11,7 +11,6 @@ import {
     Spin,
     Input,
     Button,
-    message,
 } from 'antd';
 import {
     HomeOutlined,
@@ -36,7 +35,6 @@ interface Device {
 }
 
 interface DevicePanelProps {
-    collapsed?: boolean;
     devices?: Device[];
     stats?: {
         total: number;
@@ -66,32 +64,28 @@ function getDeviceIcon(model: string) {
 }
 
 export default function DevicePanel({
-                                        collapsed = false,
                                         devices: propDevices,
                                         stats: propStats,
                                         loading: propLoading,
                                         onRefresh,
                                     }: DevicePanelProps) {
-    const [rooms, setRooms] = useState<Room[]>([]);
     const [searchText, setSearchText] = useState('');
 
-    // 当 props 变化时更新房间分组
-    useEffect(() => {
-        if (propDevices) {
-            const roomMap: Record<string, Device[]> = {};
-            propDevices.forEach(device => {
-                const roomName = device.roomName || '未分组';
-                if (!roomMap[roomName]) {
-                    roomMap[roomName] = [];
-                }
-                roomMap[roomName].push(device);
-            });
-            setRooms(Object.entries(roomMap).map(([name, devs]) => ({
-                name,
-                deviceCount: devs.length,
-                devices: devs,
-            })));
-        }
+    // 按房间分组（设备列表变化时重新计算）
+    const rooms = useMemo<Room[]>(() => {
+        const roomMap: Record<string, Device[]> = {};
+        (propDevices || []).forEach(device => {
+            const roomName = device.roomName || '未分组';
+            if (!roomMap[roomName]) {
+                roomMap[roomName] = [];
+            }
+            roomMap[roomName].push(device);
+        });
+        return Object.entries(roomMap).map(([name, devs]) => ({
+            name,
+            deviceCount: devs.length,
+            devices: devs,
+        }));
     }, [propDevices]);
 
     // 过滤设备
@@ -103,20 +97,10 @@ export default function DevicePanel({
         ),
     })).filter(room => room.devices.length > 0);
 
-    if (collapsed) {
-        return (
-            <div style={{padding: 16, textAlign: 'center'}}>
-                <Badge count={propStats?.online || 0} showZero>
-                    <HomeOutlined style={{fontSize: 24}}/>
-                </Badge>
-            </div>
-        );
-    }
-
     return (
         <div style={{height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column'}}>
             {/* 头部 */}
-            <div style={{padding: '16px', borderBottom: '1px solid #f0f0f0'}}>
+            <div style={{padding: '16px', borderBottom: '1px solid var(--border-subtle)'}}>
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12}}>
                     <Text strong>设备列表</Text>
                     <Button
@@ -177,7 +161,7 @@ export default function DevicePanel({
                                                 justifyContent: 'space-between',
                                                 alignItems: 'center',
                                                 padding: '8px 0',
-                                                borderBottom: '1px solid #f5f5f5',
+                                                borderBottom: '1px solid var(--border-subtle)',
                                             }}
                                         >
                                             <Space>
