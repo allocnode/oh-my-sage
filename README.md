@@ -114,7 +114,7 @@ npx -y add-mcp http://<服务器 IP>:3790/mcp -g -n oh-my-sage --header "Authori
 
 | 用法 | 升级 | 卸载 |
 |------|------|------|
-| 按需启动 | 自动，每次启动都会用 npm 上的最新版 | 删掉 AI Agent 配置里的 `oh-my-sage` |
+| 按需启动 | 把 AI Agent 配置里的 `oh-my-sage-mcp` 写成 `oh-my-sage-mcp@latest`，再重启 AI Agent | 删掉 AI Agent 配置里的 `oh-my-sage` |
 | 本机常驻 | `npm install -g oh-my-sage-mcp`，再运行一次安装脚本 | 安装脚本加 `-Uninstall`（Windows）或 `-u` 运行，再 `npm uninstall -g oh-my-sage-mcp` |
 | 私有服务器 | 见 [部署指南](deploy/README.md#方式三私有服务器docker) | 在 `deploy` 目录运行 `docker compose down` |
 

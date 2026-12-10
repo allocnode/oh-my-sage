@@ -1,0 +1,79 @@
+name: npm package smoke
+
+# 可复用工作流，由 ci.yml（ubuntu / windows）和 macos.yml（macOS 每日定时）调用。
+# 只在 ubuntu 上完整安装依赖并构建一次 npm 包，tarball 作为 artifact 交给各平台：
+# 编译产物是纯 JS，与平台和 Node 版本无关；真正随平台变化的是消费者安装 tarball 时解析的运行时依赖，
+# 这一步仍在每个平台 × Node 版本上执行。
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: 运行冒烟测试的系统，JSON 数组，例如 '["ubuntu-latest","windows-latest"]'
+        required: true
+        type: string
+      node:
+        description: Node 版本，JSON 数组，例如 '[20,22,24]'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: build npm package
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build:npm
+      - name: Pack
+        id: pack
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/tarball"
+          cd dist/npm
+          npm pack --pack-destination "$RUNNER_TEMP/tarball"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/tarball/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke:
+    # 把要发布的 npm 包装进一个空目录，再真实启动一次：stdio 握手并列出 32 个工具、HTTP 模式 /healthz 与 initialize。不连接网关。
+    name: npm package · ${{ matrix.os }} · node ${{ matrix.node }}
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        node: ${{ fromJSON(inputs.node) }}
+    steps:
+      # 只需要冒烟脚本和复用的 action，不安装仓库依赖
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/smoke-npm-package.mjs
+            .github/actions
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/tarball
+      - uses: ./.github/actions/package-smoke
+        with:
+          tarball-dir: ${{ runner.temp }}/tarball
+          version: ${{ needs.pack.outputs.version }}

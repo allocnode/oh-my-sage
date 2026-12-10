@@ -161,12 +161,18 @@ export function graphReferencesVariable(nodes: GraphNode[], id: string, scope: s
 export interface VariableValidationOptions {
     /** 本规则变量声明（创建前尚未写入网关）；scope 为 "rule" 的引用只在这里解析 */
     ruleVariables?: Array<{ id: string; type: 'number' | 'string' }>;
+    /**
+     * 本次调用将要创建的变量（任意作用域，含 var 声明、variables 参数和宏生成的变量），预览时视为已存在。
+     * 网关上已有同名变量时以网关为准；作用域读取失败而引用的变量在这里声明过时不报错（新规则作用域在创建第一个变量前不存在）
+     */
+    declaredVariables?: Array<{ scope: string; id: string; type: 'number' | 'string' }>;
 }
 
 export async function validateGraphVariablesWithGateway(gateway: GatewayClient, nodes: GraphNode[], options?: VariableValidationOptions): Promise<ValidationError[]> {
     const errors: ValidationError[] = [];
     const variablesByScope = new Map<string, Map<string, Variable>>();
     const ruleVariables = options?.ruleVariables ? new Map(options.ruleVariables.map((variable) => [variable.id, variable])) : undefined;
+    const declared = new Map((options?.declaredVariables || []).map((variable) => [`${variable.scope}/${variable.id}`, variable]));
     const references = variableReferences(nodes);
     // 用到的作用域同时读取，而不是逐个排队
     const scopes = [...new Set(references.map((reference) => reference.scope).filter((scope) => scope !== 'rule'))];
@@ -194,12 +200,17 @@ export async function validateGraphVariablesWithGateway(gateway: GatewayClient, 
             else if (reference.expectedType && declared.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 rule/${reference.id} 类型为 ${declared.type}，需要 ${reference.expectedType}`));
             continue;
         }
+        const pending = declared.get(`${reference.scope}/${reference.id}`);
         if (failedScopes.has(reference.scope)) {
+            if (pending) {
+                if (reference.expectedType && pending.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 ${reference.scope}/${reference.id} 类型为 ${pending.type}，需要 ${reference.expectedType}`));
+                continue;
+            }
             errors.push(error(reference.node, 'variable_scope_unavailable', `无法读取变量作用域 ${reference.scope}: ${String(failedScopes.get(reference.scope))}`));
             failedScopes.delete(reference.scope);
             variablesByScope.set(reference.scope, new Map());
         }
-        const variable = variablesByScope.get(reference.scope)!.get(reference.id);
+        const variable = variablesByScope.get(reference.scope)!.get(reference.id) ?? pending;
         if (!variable) errors.push(error(reference.node, 'unknown_variable', `变量 ${reference.scope}/${reference.id} 不存在`));
         else if (reference.expectedType && variable.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 ${reference.scope}/${reference.id} 类型为 ${String(variable.type)}，需要 ${reference.expectedType}`));
     }

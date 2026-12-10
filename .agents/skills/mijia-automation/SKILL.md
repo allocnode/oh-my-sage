@@ -84,7 +84,7 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 实机验证过的生命周期：创建临时变量 -> 读取配置和值 -> 修改 -> 回读 -> 删除 -> 再次读取确认不存在。创建或恢复变量工具后应完整执行一次该流程，并清理临时变量。
 
-发现网关尚未封装的新能力时，读取 [网关能力发现方法](references/gateway-capability-discovery.md)。不要靠猜测 API 名称，也不要因为当前 MCP 没有工具就判定网关不支持。
+当前 MCP 没有某个工具不代表网关不支持，不要靠猜测 API 名称试探；中枢固件版本带来的变化（0.11.5 节点集合未变）见 [中枢固件版本变化](references/gateway-firmware.md)。
 
 ## 规则结构
 
@@ -188,7 +188,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 2. `mijia_graph_draft_append` 每批追加 5 至 10 个节点，每个节点只上传一次。
 3. 校验失败后用 `mijia_graph_draft_edit` 按 ID 修正或删除节点；用 `mijia_graph_draft_status` 查看轻量状态。
 4. `mijia_graph_draft_commit` 只传 `draftId`；服务端一次完成结构校验、设备能力校验、布局和创建，不再调用两个独立校验工具。
-5. 放弃方案时调用 `mijia_graph_draft_discard`；草稿保存在 MCP 所在机器系统临时目录的文件里（不只在内存中，MCP 重启后仍在），30 分钟未改动自动过期。
+5. 放弃方案时调用 `mijia_graph_draft_discard`；草稿保存在 MCP 所在机器当前用户的状态目录里（Windows 为 `%LOCALAPPDATA%\oh-my-sage`，其他系统为 `$XDG_STATE_HOME/oh-my-sage` 或 `~/.local/state/oh-my-sage`，可用环境变量 `OH_MY_SAGE_STATE_DIR` 指定；不只在内存中，MCP 重启后仍在），30 分钟未改动自动过期。
 
 小规则和 Web Agent 继续使用原双校验流程。草稿工具缺失时不要虚构调用，改用原流程。复杂规则草稿提交失败时会保留；成功响应丢失或重复提交时返回同一个规则 ID。
 
@@ -206,7 +206,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
    - `variables`：需要的变量，不存在才创建，写入失败自动删除。
    - `positions`：`{节点ID: {x, y}}` 只挪卡片；只挪位置也会保存。
    - `layout`：默认只给新卡片找空位；整理乱掉的规则用 `{mode:"full"}` 全图重排，`pinned` 指定不动的卡片。
-   - `baseHash` 必传；挪卡片或重排时同时传 `baseLayoutHash`（读取时返回的 `layoutHash`），防止覆盖别人在 App 里挪过的位置。`dryRun:true` 只预览：只做结构校验和布局检查，不做设备能力校验、不检查变量是否存在，预览通过不代表正式写入一定成功。
+   - `baseHash` 必传；挪卡片或重排时同时传 `baseLayoutHash`（读取时返回的 `layoutHash`），防止覆盖别人在 App 里挪过的位置。`dryRun:true` 只预览不写网关，但结构、布局、设备能力和变量校验与正式写入相同（本次声明的变量视为已存在），不通过时同样报错。
    - `name` / `enable`：改名或启停，与上面的节点改动一起写入，只保存一次。
 4. **不必再单独校验和回读**：写入前已做结构与设备能力两项校验；返回值里的 `diff` 就是改动节点写入后的文本，`warnings` 列出本次新出现的结构警告（如一个输入接了多条线）和日期过滤变化，警告不阻止写入，但应向用户说明。
 5. **交付前看布局**：返回值的 `layout` 列出重叠、可能重叠、穿卡连线数和交叉估计；需要确认坐标确实存进网关时传 `verifyLayout:true`（多一次网关往返），结果在 `savedPositionsVerified`。有问题先修再交付，修不了就如实报告。也可随时用只读的 `mijia_check_layout {id}` 检查，或带上 `positions` / `layout` 预览效果。穿卡和交叉是估计值，不代表原生网页实际显示，只用来判断是否好维护。保存会整条重写规则，网关可能重新加载规则，进行中的延时不保证延续，挪卡片也一样。
