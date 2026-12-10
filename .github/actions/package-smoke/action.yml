@@ -1,0 +1,28 @@
+name: Package smoke test
+description: 把打好的 oh-my-sage-mcp tarball 装进一个空项目，检查版本号并运行 scripts/smoke-npm-package.mjs（stdio 握手列出工具、HTTP /healthz 与 initialize，不连接网关）。需要先 checkout 仓库并装好 Node。
+
+inputs:
+  tarball-dir:
+    description: oh-my-sage-mcp-<version>.tgz 所在目录
+    required: true
+  version:
+    description: 期望的包版本（package.json 的 version）
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install the tarball into an empty project and run it
+      shell: bash
+      env:
+        TARBALL_DIR: ${{ inputs.tarball-dir }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        consumer="$RUNNER_TEMP/consumer"
+        mkdir "$consumer"
+        cp scripts/smoke-npm-package.mjs "$consumer/"
+        cd "$consumer"
+        npm init -y >/dev/null
+        npm install "$TARBALL_DIR/oh-my-sage-mcp-$VERSION.tgz" --no-audit --no-fund
+        test "$(npx oh-my-sage-mcp --version)" = "$VERSION"
+        node smoke-npm-package.mjs "$VERSION"
