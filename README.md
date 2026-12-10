@@ -175,12 +175,12 @@ GATEWAY_URL=http://<网关 IP>
 读写规则用一行一个节点的紧凑文本，设备直接写名称，修改只提交变化的几行，并带上读取时的 hash，规则在这期间被改过就拒绝写入：
 
 ```text
-t   at 20:00:00 -> chk
+t   at 20:00:00 days=workday -> chk
 chk get 客厅吸顶灯 2/1 = true -> off
 off set 客厅吸顶灯 2/1 = false
 ```
 
-完整语法见 [规则文本格式](docs/rule-text-format.md)。
+定时和时间段可以写 `days=workday`（法定工作日）、`days=holiday`（法定节假日）或 `days=1,2,3`（每周几），与米家 App 的选项一致。改写规则时如果日期设置被改掉（比如法定工作日变成每天），返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](docs/rule-text-format.md)。
 
 ## MCP 工具列表
 
@@ -235,7 +235,7 @@ off set 客厅吸顶灯 2/1 = false
     </tr>
     <tr>
       <td><code>mijia_patch_graph</code></td>
-      <td>增量修改（修改首选）：一次调用完成文本新增/替换、合并、删除、备注操作和建变量，写入前双重校验，只返回改动明细</td>
+      <td>增量修改（修改首选）：一次调用完成文本新增/替换、合并、删除、备注操作和建变量，写入前双重校验，只返回改动明细；日期过滤等语义被改动时返回 <code>warnings</code></td>
     </tr>
     <tr>
       <td><code>mijia_put_graph_text</code></td>
