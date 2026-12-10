@@ -4,8 +4,9 @@ import type { GatewayClient } from '../../src/core/gateway/client';
 import type { GraphNode } from '../../src/core/types/graph';
 import { nodesToText, textToNodes, sameNode, type RuleTextContext } from '../../src/core/tools/ruleText';
 import { applyNoteOperations, markdownToNoteContents, noteToMarkdown } from '../../src/core/tools/ruleNote';
-import { focusIds, parseGatewayLog, patchGraphV2, putGraphText, queryRules } from '../../src/core/tools/graphText';
+import { checkGraphLayout, focusIds, parseGatewayLog, patchGraphV2, putGraphText, queryRules } from '../../src/core/tools/graphText';
 import { graphHash } from '../../src/core/tools/graphEdit';
+import { layoutHash } from '../../src/core/tools/graphHash';
 import { clearMiotSpecCache } from '../../src/core/tools/device';
 
 const LAMP_URN = 'urn:test:lamp';
@@ -362,4 +363,20 @@ test('cfg.simplified 两种取值都能经紧凑文本无损往返', () => {
         const back = textToNodes(nodesToText(nodes, ctx), ctx).nodes;
         assert.ok(sameNode(back[0], nodes[0]), JSON.stringify(back[0]));
     }
+});
+
+test('checkGraphLayout 的 layoutHash 对应已保存坐标，预览结果另给 previewLayoutHash', async () => {
+    const { gateway, calls } = fakeGateway(base());
+    const savedHash = layoutHash(base());
+    const plain = await checkGraphLayout(gateway, '100');
+    assert.equal(plain.success, true, JSON.stringify(plain));
+    assert.equal(plain.success && plain.data!.layoutHash, savedHash);
+    assert.equal(plain.success && plain.data!.previewLayoutHash, undefined);
+    const preview = await checkGraphLayout(gateway, '100', { positions: { on: { x: 900, y: 900 } } });
+    assert.equal(preview.success, true, JSON.stringify(preview));
+    const data = preview.success ? preview.data! : undefined;
+    assert.equal(data!.layoutHash, savedHash);
+    assert.ok(data!.previewLayoutHash && data!.previewLayoutHash !== savedHash);
+    assert.deepEqual(data!.moved, ['on']);
+    assert.equal(calls.some((call) => call.method === 'setGraph'), false);
 });

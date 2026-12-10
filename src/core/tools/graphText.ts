@@ -210,7 +210,10 @@ export interface LayoutCheckInput {
 
 export interface LayoutCheckResult {
     id: string;
+    /** 网关上已保存坐标的 layoutHash，可直接作为 baseLayoutHash */
     layoutHash: string;
+    /** 预览（positions / layout）后的 layoutHash；与已保存的不同时才返回 */
+    previewLayoutHash?: string;
     nodeCount: number;
     placed: string[];
     moved: string[];
@@ -245,11 +248,15 @@ export async function checkGraphLayout(gateway: GatewayClient, id: string, input
         const limit = input.limit ?? 30;
         const arranged = arrangeNodes(nodes, input.layout);
         const report = arranged.report;
+        // layoutHash 必须对应网关上已保存的坐标，才能当作 baseLayoutHash 使用；预览结果另给 previewLayoutHash
+        const savedLayoutHash = layoutHash(saved);
+        const previewLayoutHash = layoutHash(arranged.nodes);
         return {
             success: true,
             data: {
                 id,
-                layoutHash: layoutHash(arranged.nodes),
+                layoutHash: savedLayoutHash,
+                ...(previewLayoutHash !== savedLayoutHash ? { previewLayoutHash } : {}),
                 nodeCount: report.nodeCount,
                 placed: arranged.placedIds,
                 moved: positionChangedIds(saved, arranged.nodes),

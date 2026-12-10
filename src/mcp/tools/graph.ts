@@ -838,7 +838,8 @@ export function registerGraphTools(
   - crossings: 估计的连线交叉数；backEdges: 向左回连的连线数（回路，正常）
   - regions: 互不相连的分区及其范围
   - placed / moved: 预览时会被摆放或移动的卡片
-  - layoutHash: 卡片位置哈希，挪卡片时传给 mijia_patch_graph 的 baseLayoutHash
+  - layoutHash: 已保存卡片位置的哈希（预览不影响），挪卡片时传给 mijia_patch_graph 的 baseLayoutHash
+  - previewLayoutHash: 预览后的位置哈希，仅在预览改变了位置时返回
 连线按水平贝塞尔曲线近似，穿卡和交叉为估计值，不代表原生网页实际显示；这些指标只用于判断是否便于维护，不是规则逻辑错误。`,
       inputSchema: z.object({
         id: z.string().describe("规则ID"),
