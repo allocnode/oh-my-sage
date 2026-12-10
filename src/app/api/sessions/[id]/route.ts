@@ -4,7 +4,7 @@
  */
 
 import {NextRequest, NextResponse} from 'next/server';
-import {getSessionStore, isValidSessionId} from '@/server/session/store';
+import {getSessionStore, isValidSessionId, parseSessionMetaUpdate} from '@/server/session/store';
 
 export const runtime = 'nodejs';
 
@@ -73,7 +73,10 @@ export async function PATCH(
         } catch {
             return NextResponse.json({success: false, error: '无效的 JSON'}, {status: 400});
         }
-        const {title, isActive} = body;
+        const parsed = parseSessionMetaUpdate(body);
+        if ('error' in parsed) {
+            return NextResponse.json({success: false, error: parsed.error}, {status: 400});
+        }
 
         const store = getSessionStore();
         const session = await store.getSessionMeta(id);
@@ -85,11 +88,7 @@ export async function PATCH(
             }, {status: 404});
         }
 
-        const updates: any = {};
-        if (title !== undefined) updates.title = title;
-        if (isActive !== undefined) updates.isActive = isActive;
-
-        await store.updateSessionMeta(id, updates);
+        await store.updateSessionMeta(id, parsed.updates);
 
         return NextResponse.json({
             success: true,

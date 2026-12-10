@@ -66,6 +66,29 @@ export class InvalidSessionIdError extends Error {
     }
 }
 
+export const SESSION_TITLE_MAX_LENGTH = 100;
+
+/**
+ * 校验 PATCH /api/sessions/[id] 的请求体：title 为去掉首尾空白后 1-100 字的字符串，isActive 为布尔值；
+ * 其他字段忽略
+ */
+export function parseSessionMetaUpdate(body: unknown): { updates: Partial<Pick<SessionMeta, 'title' | 'isActive'>> } | { error: string } {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return {error: '请求体必须是 JSON 对象'};
+    const {title, isActive} = body as Record<string, unknown>;
+    const updates: Partial<Pick<SessionMeta, 'title' | 'isActive'>> = {};
+    if (title !== undefined) {
+        if (typeof title !== 'string') return {error: 'title 必须是字符串'};
+        const trimmed = title.trim();
+        if (!trimmed || trimmed.length > SESSION_TITLE_MAX_LENGTH) return {error: `title 去掉首尾空白后应为 1-${SESSION_TITLE_MAX_LENGTH} 个字符`};
+        updates.title = trimmed;
+    }
+    if (isActive !== undefined) {
+        if (typeof isActive !== 'boolean') return {error: 'isActive 必须是布尔值'};
+        updates.isActive = isActive;
+    }
+    return {updates};
+}
+
 /**
  * Session Store 类
  */

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { InvalidSessionIdError, isValidSessionId, SessionStore } from '../../src/server/session/store';
+import { InvalidSessionIdError, isValidSessionId, parseSessionMetaUpdate, SessionStore } from '../../src/server/session/store';
 
 test('Session ID 只接受 generateId 生成的格式，拒绝路径穿越', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
@@ -51,4 +51,13 @@ test('截断后追加的 seq 接在最后一条之后；坏行不会导致 seq �
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('PATCH 请求体校验：title 去空白且不超过 100 字，isActive 必须是布尔值', () => {
+    assert.deepEqual(parseSessionMetaUpdate({ title: '  新标题 ', isActive: false, other: 1 }), { updates: { title: '新标题', isActive: false } });
+    assert.deepEqual(parseSessionMetaUpdate({}), { updates: {} });
+    for (const bad of [{ title: 1 }, { title: '   ' }, { title: 'x'.repeat(101) }, { isActive: 'yes' }, null, [], 'x']) {
+        assert.ok('error' in parseSessionMetaUpdate(bad), JSON.stringify(bad));
+    }
+    assert.deepEqual(parseSessionMetaUpdate({ title: 'x'.repeat(100) }), { updates: { title: 'x'.repeat(100) } });
 });
