@@ -7,9 +7,11 @@
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { nodesToText, textToNodes, sameNode, type RuleTextContext } from "../src/core/tools/ruleText.ts";
-import { fetchMiotSpec } from "../src/core/tools/device.ts";
-import type { GraphNode } from "../src/core/types/graph.ts";
+// 仓库不是 "type": "module"，tsx 把 src 当 CommonJS 加载，具名导入识别不到导出，改为默认导入后解构
+import core from "../src/core/index.ts";
+import type { GraphNode, RuleTextContext } from "../src/core/index.ts";
+
+const { nodesToText, textToNodes, sameNode, fetchMiotSpec } = core;
 
 const url = process.env.OH_MY_SAGE_URL;
 if (!url) throw new Error("请设置 OH_MY_SAGE_URL");
