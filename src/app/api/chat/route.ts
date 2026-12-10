@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
         const config = getModelConfigFromEnv();
         const agent = new Agent(gateway, config);
 
-        // 如果有 sessionId，加载历史
+        // 如果有 sessionId，绑定到该 Session；历史由 agent.run 开始时读取一次
         if (sessionId) {
             if (!isValidSessionId(sessionId)) {
                 return new Response(
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
                     {status: 400, headers: {'Content-Type': 'application/json'}}
                 );
             }
-            await agent.loadSession(sessionId);
+            agent.setSession(sessionId);
         } else {
             // 如果没有 sessionId，创建一个新的
             const store = getSessionStore();

@@ -387,25 +387,6 @@ export class SessionStore {
         index.sessions = index.sessions.filter(s => s.id !== sessionId);
         this.writeIndex(index);
     }
-
-    /**
-     * 清空所有 Session
-     */
-    async clearAll(): Promise<void> {
-        const index = this.readIndex();
-
-        // 删除所有 Session 文件（跳过 ID 不合法的旧索引项）
-        for (const session of index.sessions) {
-            if (!isValidSessionId(session.id)) continue;
-            const sessionPath = this.getSessionPath(session.id);
-            if (fs.existsSync(sessionPath)) {
-                fs.unlinkSync(sessionPath);
-            }
-        }
-
-        // 清空索引
-        this.writeIndex({sessions: []});
-    }
 }
 
 // 全局单例
