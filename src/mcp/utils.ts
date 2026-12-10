@@ -425,13 +425,14 @@ export function shapeGraphOutput(graph: Graph, options: { detail?: "summary" | "
       name: graph.cfg?.userData?.name || graph.id,
       enable: graph.cfg?.enable ?? false,
       hash: graphHash(nodes),
+      layoutHash: layoutHash(nodes),
       nodeCount: nodes.length,
       nodes: picked,
       ...(missingIds.length > 0 ? { missingIds } : {}),
     };
   }
   if (options.detail === "full") return { hash: graphHash(nodes), layoutHash: layoutHash(nodes), graph };
-  return { ...summarizeGraph({ ...graph, nodes }) };
+  return { ...summarizeGraph({ ...graph, nodes }), layoutHash: layoutHash(nodes) };
 }
 
 /**
