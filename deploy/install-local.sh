@@ -79,6 +79,11 @@ if [ "$OS" = Darwin ]; then
 EOF
   chmod 600 "$PLIST"
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  # bootout 是异步的，旧服务尚未完全卸下时 bootstrap 会失败；最多等 10 秒
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
 else
   mkdir -p "$(dirname "$UNIT")"
