@@ -157,6 +157,34 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 **⚠️ 无输入节点不能接收上游连接。条件状态通常连接 `condition.condition`，也可以先进入 `logicOr` / `logicAnd` / `logicNot`，再连接 `condition.condition`。**
 
+### 原生页面卡片名与节点类型对照
+
+用户和教程说的是极客版页面上的卡片名，规则里写的是节点类型。名称来自网关当前极客版前端（`ai-config-v5`）：
+
+| 页面卡片名（简化显示名） | 节点类型 | 端口 |
+|---|---|---|
+| 当-如果-就 | `condition` | 当=`trigger`，如果=`condition`；就=`met`，否则=`unmet` |
+| 查询当前状态 | `deviceGet` | 查询=`input`；满足条件=`output`，否则=`output2` |
+| 满足全部条件（状态与） | `logicAnd` | `input0..N` → `output` |
+| 满足任一条件（状态或） | `logicOr` | `input0..N` → `output` |
+| 状态非 | `logicNot` | `input` → `output` |
+| 任一事件（事件或） | `signalOr` | `input0..N` → `output` |
+| 本规则启用时 | `onLoad` | `output` |
+| 切换模式 | `modeSwitch` | `output0..N` |
+
+教程里的「与、或、非」就是这三种写法：与 = 多张查询卡串成一条线，或 `logicAnd`；或 = `logicOr`；非 = `condition.unmet` / `deviceGet.output2` 的「否则」出口，或 `logicNot`。
+
+**按键切换一组灯（已做能力校验）**：一个按键同时开关多盏灯时，查其中一盏作为代表，开着就全关，否则全开；不要每盏灯各自翻转，否则状态不一致时会越按越乱。灯组（`group.*` did，如 `mijia.light.group3`）在网关里是普通设备，可以直接 `set group.xxx 2/1 = true`，也可以作为代表被查询。
+
+```text
+k   in <按键> <事件>          -> q
+q   get <代表灯> 2/1 = true   -> off1 | on1
+off1 set <代表灯> 2/1 = false -> off2
+off2 set <灯组>   2/1 = false
+on1  set <代表灯> 2/1 = true  -> on2
+on2  set <灯组>   2/1 = true
+```
+
 ### ⚠️ 网关不检查连接完整性（已验证）
 
 网关 `setGraph` **只校验节点级别结构**（字段类型、必填字段），**不校验连接级别的逻辑完整性**。以下错误都能通过网关校验但在运行时不工作：

@@ -22,5 +22,8 @@
 | 空触点与枚举多选 | aggregation-and-thresholds, adapters-and-templates | runtime-verified | modeSwitch 空档占轮次已实测；逻辑空输入、集合边沿和重启持久性待验证 |
 | 节律照明与动态窗口 | time-and-duration, numeric-transforms, loops-and-lifecycle | runtime-verified, conflicted | 日期时间函数和 min 夹紧已实测；初始化、跨段和跨天恢复缺失 |
 | 语音主动询问与应答分发 | state-and-scope, adapters-and-templates, aggregation-and-thresholds | video | 单入口配合时间窗寄存器分发多问；窗口重叠、求值顺序、语音到事件时延和 MCP 侧建入口均未验证 |
+| 与或非与原生卡片名 | aggregation-and-thresholds | video | 卡片名与节点类型已对照网关前端；按键切换多组灯已通过结构与能力校验，未实机运行 |
+| 灯组与一灯多组 | synchronization | video | `group.*` 灯组可读写已确认；非满血 Mesh 灯多组同步与断网可用未验证 |
+| 中枢固件 0.11.5 变化 | time-and-duration, gateway-capability-discovery | video | 节点集合未变已核对；节假日跨天修复未实机验证 |
 
 完整案例证据由维护者保存在私有案例库。公开模式只接收经过脱敏和验证的结论。
