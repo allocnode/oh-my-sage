@@ -191,6 +191,8 @@ oh-my-sage-mcp --http            # 或 MCP_TRANSPORT=http oh-my-sage-mcp
 
 监听 `0.0.0.0` 但未设置 `MCP_ALLOWED_HOSTS` 时，只接受 Host 为回环地址的请求，启动日志会给出提示。
 
+规则草稿（`mijia_graph_draft_*`）保存在当前用户的状态目录 `graph-drafts.json` 里，stdio 与 HTTP 模式相同：Windows 为 `%LOCALAPPDATA%\oh-my-sage`，其他系统为 `$XDG_STATE_HOME/oh-my-sage`，未设置时为 `~/.local/state/oh-my-sage`；设置 `OH_MY_SAGE_STATE_DIR` 可改到别处。目录只允许本用户访问。旧版本放在系统临时目录的 `oh-my-sage-graph-drafts.json` 不再读取（草稿 30 分钟就过期），可以删掉。
+
 ---
 
 ## 排障

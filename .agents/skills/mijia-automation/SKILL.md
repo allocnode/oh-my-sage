@@ -188,7 +188,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 2. `mijia_graph_draft_append` 每批追加 5 至 10 个节点，每个节点只上传一次。
 3. 校验失败后用 `mijia_graph_draft_edit` 按 ID 修正或删除节点；用 `mijia_graph_draft_status` 查看轻量状态。
 4. `mijia_graph_draft_commit` 只传 `draftId`；服务端一次完成结构校验、设备能力校验、布局和创建，不再调用两个独立校验工具。
-5. 放弃方案时调用 `mijia_graph_draft_discard`；草稿保存在 MCP 所在机器系统临时目录的文件里（不只在内存中，MCP 重启后仍在），30 分钟未改动自动过期。
+5. 放弃方案时调用 `mijia_graph_draft_discard`；草稿保存在 MCP 所在机器当前用户的状态目录里（Windows 为 `%LOCALAPPDATA%\oh-my-sage`，其他系统为 `$XDG_STATE_HOME/oh-my-sage` 或 `~/.local/state/oh-my-sage`，可用环境变量 `OH_MY_SAGE_STATE_DIR` 指定；不只在内存中，MCP 重启后仍在），30 分钟未改动自动过期。
 
 小规则和 Web Agent 继续使用原双校验流程。草稿工具缺失时不要虚构调用，改用原流程。复杂规则草稿提交失败时会保留；成功响应丢失或重复提交时返回同一个规则 ID。
 

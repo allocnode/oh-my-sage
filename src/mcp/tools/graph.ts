@@ -516,7 +516,7 @@ export function registerGraphTools(
     "mijia_graph_draft_begin",
     {
       title: "开始复杂规则草稿",
-      description: "为复杂规则创建草稿。草稿保存在系统临时目录的文件里（不是只在内存中），MCP 进程重启后仍可继续；30 分钟未改动自动过期。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。",
+      description: "为复杂规则创建草稿。草稿保存在 MCP 所在机器当前用户的状态目录里（Windows 为 %LOCALAPPDATA%\\oh-my-sage，其他系统为 $XDG_STATE_HOME/oh-my-sage 或 ~/.local/state/oh-my-sage，可用 OH_MY_SAGE_STATE_DIR 指定），MCP 进程重启后仍可继续；30 分钟未改动自动过期。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。",
       inputSchema: z.object({
         name: z.string().min(1).describe("规则名称"),
         variables: z.array(GraphVariableSchema).optional().describe("本规则变量定义；节点引用时 scope 使用 rule"),
@@ -616,8 +616,18 @@ export function registerGraphTools(
         if (!result.success) {
           return textResult(restoreDraftError(draftId, commitToken, new Error(result.error)), undefined, true);
         }
-        const summary = drafts.completeCommit(draftId, result.data!.graphId, commitToken);
-        return jsonResult({ graphId: summary.graphId, nodeCount: summary.nodeCount, message: result.message, ...(result.data?.warnings ? { warnings: result.data.warnings } : {}) });
+        // 规则已经建好：此后更新草稿状态失败（草稿在提交期间被丢弃或过期、草稿文件写不进去）只作提示，不能把成功报成失败
+        const graphId = result.data!.graphId;
+        const warnings = result.data?.warnings ? { warnings: result.data.warnings } : {};
+        let summary: ReturnType<GraphDraftStore["completeCommit"]> = null;
+        let note: string | undefined;
+        try {
+          summary = drafts.completeCommit(draftId, graphId, commitToken);
+          if (!summary) note = "草稿在提交期间已被丢弃或过期，规则已创建；重试提交将找不到该草稿，请以本次返回的 graphId 为准";
+        } catch (error) {
+          note = `规则已创建，但草稿状态未能更新: ${error instanceof Error ? error.message : String(error)}；请以本次返回的 graphId 为准，不要重复提交`;
+        }
+        return jsonResult({ graphId, nodeCount: summary?.nodeCount ?? commit.input!.nodes.length, message: result.message, ...warnings, ...(note ? { note } : {}) });
       } catch (error) {
         return textResult(restoreDraftError(draftId, commitToken, error), undefined, true);
       }
