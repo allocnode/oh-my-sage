@@ -93,6 +93,32 @@ test('文本解析报告行号与常见错误', () => {
     assert.throws(() => textToNodes('o signalOr\na delay 5s -> o', ctx), /需要写明端口/);
 });
 
+test('h 写成 cfg.unit=hour，读回仍是 h；旧规则的 unit=h 无损往返', () => {
+    const ctx = context();
+    const [node] = textToNodes('w delay 2h', ctx).nodes;
+    assert.deepEqual(node.cfg, { name: 'delay', version: 1, unit: 'hour', value: 2 });
+    assert.equal(node.props.timeout, 7200000);
+    assert.equal(nodesToText([node], ctx), 'w delay 2h');
+    const legacy = n('old', 'delay', { cfg: { name: 'delay', version: 1, unit: 'h', value: 1 }, props: { timeout: 3600000 }, inputs: { input: null } });
+    const text = nodesToText([legacy], ctx);
+    assert.ok(sameNode(textToNodes(text, ctx).nodes[0], legacy), text);
+});
+
+test('布尔属性 = $变量 写 dtype=boolean 且不带范围，数值属性不变', () => {
+    const { nodes } = textToNodes('a set lamp1 2/1 = $R.on\nb set lamp1 2/2 = $R.bri', context());
+    assert.deepEqual(nodes[0].props, { did: 'lamp1', siid: 2, piid: 1, id: 'on', scope: 'R100', dtype: 'boolean' });
+    assert.deepEqual(nodes[1].props, { did: 'lamp1', siid: 2, piid: 2, id: 'bri', scope: 'R100', dtype: 'number', min: 1, max: 100, step: 1 });
+});
+
+test('解析时拒绝网关不接受的取值：非整数日落偏移、零时长持续、零超时事件先后', () => {
+    const ctx = context();
+    assert.throws(() => textToNodes('s sunset -1.5 @31.2,121.4', ctx), /第 1 行：.*整数分钟/);
+    assert.doesNotThrow(() => textToNodes('s sunrise +30 @31.2,121.4', ctx));
+    assert.throws(() => textToNodes('a delay 1s\nl last 0s', ctx), /第 2 行：.*大于 0/);
+    assert.throws(() => textToNodes('e eventSequence +{"props":{"timeout":0}}', ctx), /大于 0/);
+    assert.doesNotThrow(() => textToNodes('e eventSequence +{"props":{"timeout":5000}}', ctx));
+});
+
 test('@tts 宏展开为读音量、设音量、播报和恢复，并声明变量', () => {
     const { nodes, variables } = textToNodes('next delay 1s\n@tts hi 客厅音箱 volume=50 text=$R.say -> next', context());
     assert.deepEqual(nodes.map((node) => node.id), ['next', 'hi', 'hiSet', 'hiWait', 'hiSay', 'hiRest', 'hiBack']);

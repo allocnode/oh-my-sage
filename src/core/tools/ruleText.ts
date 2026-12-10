@@ -95,7 +95,8 @@ const DEFAULT_OUTPUTS: Record<string, string[]> = {
     modeSwitch: [],
 };
 
-const TIMER_UNITS: Record<string, number> = { ms: 1, s: 1000, min: 60000, h: 3600000 };
+// 原生编辑器的单位为 ms/s/min/hour；文本里写 h，写入 cfg.unit 为 hour；旧规则里的 "h" 仍可无损读回
+const TIMER_UNITS: Record<string, number> = { ms: 1, s: 1000, min: 60000, hour: 3600000, h: 3600000 };
 const TIMER_TYPES: Record<string, { alias: string; key: string }> = {
     delay: { alias: 'delay', key: 'timeout' },
     statusLast: { alias: 'last', key: 'timeout' },
@@ -290,7 +291,7 @@ function parseSiidPiid(text: string, line: number): { siid: number; piid: number
 // ==================== 时间 ====================
 
 function formatDuration(value: unknown, unit: unknown, ms: unknown): string {
-    if (typeof unit === 'string' && TIMER_UNITS[unit] && typeof value === 'number' && value * TIMER_UNITS[unit] === ms) return `${value}${unit}`;
+    if (typeof unit === 'string' && TIMER_UNITS[unit] && typeof value === 'number' && value * TIMER_UNITS[unit] === ms) return `${value}${unit === 'hour' ? 'h' : unit}`;
     return `${ms}ms`;
 }
 
@@ -299,7 +300,8 @@ function parseDuration(text: string, line: number): { ms: number; value?: number
     if (!match) return fail(line, `时长应写成 5s、2min、1h 或 500ms，当前 ${text}`);
     const value = Number(match[1]);
     const ms = Math.round(value * TIMER_UNITS[match[2]]);
-    return match[2] === 'ms' ? { ms } : { ms, value, unit: match[2] };
+    if (match[2] === 'ms') return { ms };
+    return { ms, value, unit: match[2] === 'h' ? 'hour' : match[2] };
 }
 
 function formatClock(time: unknown): string | null {
@@ -515,6 +517,8 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
             if (args[3].startsWith('$')) {
                 const ref = parseVar(args[3], ctx, line);
                 const property = deviceProperty(ctx, did, siid, piid);
+                // 布尔属性按原生编辑器写 dtype=boolean，不带 min/max/step
+                if (property?.dtype === 'bool') return node('deviceOutput', { did, siid, piid, id: ref.id, scope: ref.scope, dtype: 'boolean' }, deviceUrn(ctx, did));
                 const range = property?.range ? { min: property.range.min, max: property.range.max, step: property.range.step } : {};
                 return node('deviceOutput', { did, siid, piid, id: ref.id, scope: ref.scope, dtype: property?.dtype === 'string' ? 'string' : 'number', ...range }, deviceUrn(ctx, did));
             }
@@ -1097,7 +1101,22 @@ export function textToNodes(text: string, ctx: RuleTextContext): ParsedRuleText 
         if (seenVars.has(key)) throw new Error(`变量 ${key} 重复声明`);
         seenVars.add(key);
     }
-    return { nodes: finalize(parsed), variables };
+    return { nodes: checkGatewayLimits(finalize(parsed), parsed), variables };
+}
+
+/** 网关会拒绝的取值提前在解析时报错（含 raw 行与 +{差异}） */
+function checkGatewayLimits(nodes: GraphNode[], parsed: ParsedLine[]): GraphNode[] {
+    nodes.forEach((node, index) => {
+        const line = parsed[index].line;
+        const p = node.props || {};
+        if ((node.type === 'statusLast' || node.type === 'eventSequence') && typeof p.timeout === 'number' && p.timeout <= 0) {
+            fail(line, `${node.id}（${node.type}）的时长必须大于 0，网关不接受 0`);
+        }
+        if (node.type === 'alarmClock' && p.type === 'sunset' && !Number.isInteger(p.offset)) {
+            fail(line, `${node.id} 日出日落偏移必须是整数分钟，当前 ${JSON.stringify(p.offset)}`);
+        }
+    });
+    return nodes;
 }
 
 /** 节点的单行文本（用于返回改动明细） */
