@@ -55,7 +55,7 @@
 | inputs | object | 不能为 null |
 | outputs | object | 不能为 null，**必须声明输出端口**（如 `{"output": []}`） |
 
-**⚠️ cfg.simplified 字段已废弃，不要添加。**
+**cfg.simplified 是原生页面的 UI 状态（卡片是否以简化样式显示），不是废弃字段。** 新建节点不必写；改写已有规则时，文本或 JSON 没写它就会自动沿用网关上的原值。
 **⚠️ props 字段必须存在，即使没有属性也要写 `"props": {}`。** ✅ 已验证
 **⚠️ outputs 的值必须是数组 `[]`，不能是 `null`。** ✅ 已验证
 **⚠️ 所有节点必须声明 outputs 端口，即使没有输出连接。** ✅ 已验证
@@ -1109,18 +1109,18 @@ deviceInput → condition1
   "type": "nop",
   "cfg": {
     "name": "nop",
-    "version": 1,
+    "version": 0,
     "pos": {"x": 100, "y": 100, "width": 528, "height": 200},
-    "contents": "这是备注内容",
-    "background": "blue"
+    "contents": [{"insert": "这是备注内容\n"}],
+    "background": "#80CAFF"
   },
   "props": {},
   "inputs": {},
-  "outputs": {}
+  "outputs": {"output": []}
 }
 ```
 
-纯 UI 备注节点，不影响流程。
+纯 UI 备注节点，不影响流程。`contents` 是 Quill delta 数组（`[{insert, attributes?}]`），不是纯字符串；用紧凑文本的 `<<< 备注ID ... >>>` 写 Markdown 时由服务端自动转换。
 
 ---
 
@@ -1140,9 +1140,9 @@ deviceInput → condition1
 **标准做法**：
 ```
 mijia_patch_graph (修改规则)
-  → variables: [{id: "Vxxxxxxxxxx", name: "显示名", scope: "rule", type: "number", value: 0}]
+  → variables: [{id: "testNum01", name: "显示名", scope: "rule", type: "number", value: 0}]
 ```
-- ID 格式：`V` + 10 位字母数字（如 `VtestNum01`）
+- 变量 ID 只需匹配 `^[a-zA-Z0-9]+$`，没有固定前缀或长度要求
 - `scope: "rule"` 表示本规则变量
 - 数字和字符串都支持
 

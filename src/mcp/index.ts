@@ -22,7 +22,9 @@ const HELP = `oh-my-sage-mcp ${SERVER_VERSION}
 
 环境变量：
   GATEWAY_URL                 米家中枢网关地址，例如 http://192.168.0.5
+  MCP_TRANSPORT=http          等同于 --http
   MCP_HTTP_HOST / MCP_HTTP_PORT / MCP_AUTH_TOKEN / MCP_ALLOWED_HOSTS  HTTP 模式参数
+  MCP_SESSION_TTL_MINUTES     HTTP 模式下客户端会话空闲多少分钟后回收，默认 30
 
 文档：https://github.com/allocnode/oh-my-sage`;
 

@@ -54,9 +54,9 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 - **推荐的标准做法**（数字和字符串都支持）：
   ```
   mijia_patch_graph (修改规则)
-    → variables: [{id: "Vxxxxxxxxxx", name: "显示名", scope: "rule", type: "number", value: 0}]
+    → variables: [{id: "testNum01", name: "显示名", scope: "rule", type: "number", value: 0}]
   ```
-  ID 格式：`V` + 10 位字母数字（如 `VtestNum01`）；`scope: "rule"` 表示本规则变量。两种方式创建的变量在 UI 都正常显示（早期"变量已丢失"问题已不再复现）。
+  `scope: "rule"` 表示本规则变量。变量 ID 只需满足下方的 `^[a-zA-Z0-9]+$`，没有固定前缀或长度要求。两种方式创建的变量在 UI 都正常显示（早期"变量已丢失"问题已不再复现）。
 - `mijia_set_variable` 只修改已存在变量，不会自动创建。
 - `varSetNumber`、`varSetString`、`deviceInputSetVar` 和 `deviceGetSetVar` 只写已存在变量，不能用作变量创建器。
 - 变量 ID 必须匹配 `^[a-zA-Z0-9]+$`，不能含下划线、连字符或中文；显示名称 `name` 可以包含中文。
@@ -66,9 +66,10 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 ### 本规则变量的作用域名与创建时机
 
-- 作用域名 = `R` + **规则 ID 的数字部分**，去掉 `graph_` 前缀。例：规则 `graph_1700000000000` → 作用域 `R1700000000000`；规则 `1700000000000` → `R1700000000000`。可用 `mijia_call_api getVarScopeList` 核对。
-- 节点里写 `"scope": "rule"` 的自动替换**只发生在**带 `variables` 参数的工具里（`mijia_create_graph`、`mijia_graph_draft_begin`、`mijia_patch_graph`）。
-- **修正**：旧文档说"`mijia_patch_graph` 和 `mijia_update_graph` 都没有 `variables` 参数"**已过时**。按当前实测，`mijia_patch_graph` 支持 `variables` 并能为已有规则新增变量；`mijia_update_graph` 是否支持需按当前 MCP 版本核对。旧的"必须先单独调用 `mijia_create_variable` 并显式传真实作用域字符串"在数字变量场景**不要再走**（见上方 bug 说明）。
+- 作用域名 = `R` + **规则 ID**（原样拼接）。例：规则 `1700000000000` → 作用域 `R1700000000000`。可用 `mijia_call_api getVarScopeList` 核对。
+- 节点里写 `"scope": "rule"` 会被替换成真实作用域的，**只有**新建规则的工具：`mijia_create_graph` 和 `mijia_graph_draft_begin`（草稿提交时创建规则）。
+- `mijia_patch_graph` 的 `variables` 参数可以为已有规则新增变量，但只替换 **`variables` 声明里**的 `scope: "rule"`；节点本身不会被改写。补丁里的节点必须用紧凑文本的 `$R.变量名`，或在 JSON 节点里写真实作用域 `R<规则ID>`。
+- `mijia_update_graph` 没有 `variables` 参数，也不会替换节点里的 `"scope": "rule"`。旧的"必须先单独调用 `mijia_create_variable` 并显式传真实作用域字符串"在数字变量场景**不要再走**（见上方 bug 说明），改用 `mijia_patch_graph` 的 `variables`。
 
 ### 工具缺失或写入失败时
 
@@ -114,8 +115,8 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 1. **节点 id**：只允许 `[0-9a-zA-Z]`，不能用下划线、连字符
 2. **outputs 连接格式**：`"portName": ["nodeId.inputPort"]`（必须是点分隔，如 `"cond1.trigger"`）
-   - ❌ 错误：`"output": ["range1"]`（缺少 `.inputPort`）
-   - ✅ 正确：`"output": ["range1.trigger"]`
+   - ❌ 错误：`"output": ["cond1"]`（缺少 `.inputPort`）
+   - ✅ 正确：`"output": ["cond1.trigger"]`（条件节点的触发输入；timeRange 等条件源连 `cond1.condition`）
 3. **outputs 值必须是数组**：`"output": []` ✓，`"output": null` ✗
 4. **所有节点必须声明 outputs 端口**：即使没有输出连接，也要声明端口（如 `"outputs": {"output": []}`）
 5. **deviceGet**：必须有 `outputs.output` 和 `outputs.output2`

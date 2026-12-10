@@ -122,22 +122,22 @@ HEADERS=""
       \"headers\": { \"Authorization\": \"Bearer $TOKEN\" }"
 cat <<EOF
 
-OpenCode（opencode.json）：
+客户端配置（Streamable HTTP，通用 mcpServers 写法）：
+{
+  "mcpServers": {
+    "oh-my-sage": {
+      "url": "$URL/mcp"$HEADERS
+    }
+  }
+}
+
+示例：OpenCode（opencode.json，使用自己的 mcp 键）：
 {
   "mcp": {
     "oh-my-sage": {
       "type": "remote",
       "url": "$URL/mcp",
       "oauth": false$HEADERS
-    }
-  }
-}
-
-其他支持 Streamable HTTP 的客户端：
-{
-  "mcpServers": {
-    "oh-my-sage": {
-      "url": "$URL/mcp"$HEADERS
     }
   }
 }
