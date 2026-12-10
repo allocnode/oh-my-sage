@@ -380,3 +380,31 @@ test('checkGraphLayout 的 layoutHash 对应已保存坐标，预览结果另给
     assert.deepEqual(data!.moved, ['on']);
     assert.equal(calls.some((call) => call.method === 'setGraph'), false);
 });
+test('modeSwitch 的 | 分段按位置对应 output0、output1，且不生成 output 端口', () => {
+    const ctx = context();
+    const { nodes } = textToNodes('m modeSwitch -> a | b\na delay 1s\nb delay 2s', ctx);
+    assert.deepEqual(nodes[0].outputs, { output0: ['a.input'], output1: ['b.input'] });
+    assert.equal('output' in nodes[0].outputs, false);
+});
+
+test('modeSwitch 经紧凑文本无损往返，含空分支和末尾空端口', () => {
+    const ctx = context();
+    const cases: Array<Record<string, string[]>> = [
+        { output0: ['a.input'], output1: ['b.input'] },
+        { output0: ['a.input'], output1: [], output2: ['b.input'] },
+        { output0: ['a.input'], output1: [] },
+        {},
+    ];
+    for (const outputs of cases) {
+        const nodes = [
+            n('m', 'modeSwitch', { inputs: { input: null }, outputs }),
+            n('a', 'delay', { cfg: { name: 'delay', version: 1, unit: 's', value: 1 }, props: { timeout: 1000 }, inputs: { input: null }, outputs: { output: [] } }),
+            n('b', 'delay', { cfg: { name: 'delay', version: 1, unit: 's', value: 2 }, props: { timeout: 2000 }, inputs: { input: null }, outputs: { output: [] } }),
+        ];
+        const text = nodesToText(nodes, ctx);
+        assert.doesNotMatch(text, / raw \{/, text);
+        const back = textToNodes(text, ctx).nodes;
+        nodes.forEach((node, index) => assert.ok(sameNode(back[index], node), `${text}\n${JSON.stringify(back[index])}`));
+        if (outputs.output0 && Object.keys(outputs).length === 2 && outputs.output1.length > 0) assert.match(text, /^m modeSwitch -> a \| b$/m);
+    }
+});

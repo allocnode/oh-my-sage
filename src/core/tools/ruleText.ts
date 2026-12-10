@@ -91,6 +91,8 @@ const DEFAULT_OUTPUTS: Record<string, string[]> = {
     deviceGet: ['output', 'output2'],
     varGet: ['output', 'output2'],
     condition: ['met', 'unmet'],
+    // modeSwitch 的输出端口是 output0..outputN，个数随模式数变化，没有固定默认端口
+    modeSwitch: [],
 };
 
 const TIMER_UNITS: Record<string, number> = { ms: 1, s: 1000, min: 60000, h: 3600000 };
@@ -666,6 +668,13 @@ function splitTarget(target: string): { id: string; port?: string } {
     return dot === -1 ? { id: target } : { id: target.slice(0, dot), port: target.slice(dot + 1) };
 }
 
+/** modeSwitch 从 output0 起连续存在的端口，可按位置写出 */
+function modeSwitchPorts(node: GraphNode): string[] {
+    const ports: string[] = [];
+    while (Array.isArray(node.outputs?.[`output${ports.length}`])) ports.push(`output${ports.length}`);
+    return ports;
+}
+
 function formatTargets(targets: string[], types: Map<string, string>): string {
     return targets.map((target) => {
         const { id, port } = splitTarget(target);
@@ -675,7 +684,7 @@ function formatTargets(targets: string[], types: Map<string, string>): string {
 }
 
 function formatOutputs(node: GraphNode, types: Map<string, string>): string {
-    const defaults = defaultOutputPorts(node.type);
+    const defaults = node.type === 'modeSwitch' ? modeSwitchPorts(node) : defaultOutputPorts(node.type);
     const segments = defaults.map((port) => formatTargets(Array.isArray(node.outputs?.[port]) ? node.outputs[port] : [], types));
     while (segments.length > 0 && segments[segments.length - 1] === '') segments.pop();
     for (const [port, targets] of Object.entries(node.outputs || {})) {
@@ -690,7 +699,8 @@ function parseOutputs(text: string, type: string, line: number): Record<string, 
     const outputs: Record<string, string[]> = {};
     text.split('|').forEach((segment, index) => {
         let body = segment.trim();
-        let port: string | undefined = defaults[index];
+        // modeSwitch 按位置对应 output0、output1……
+        let port: string | undefined = type === 'modeSwitch' ? `output${index}` : defaults[index];
         const named = /^([A-Za-z0-9]+):\s*(.*)$/.exec(body);
         if (named) {
             port = named[1];
@@ -850,7 +860,12 @@ export function nodesToText(nodes: GraphNode[], ctx: RuleTextContext): string {
             const headTokens = tokenize(head).map((token) => token.text);
             const baseline = decodeHead(headTokens[0], headTokens[1], headTokens.slice(2), ctx, 0);
             if (MULTI_INPUT_TYPES.has(baseline.type)) baseline.inputs = multiInputs(baseline.id, refs);
-            const candidate = `${head}${diffText(diffNode(baseline, node))}${formatOutputs(node, types)}`;
+            const outputsText = formatOutputs(node, types);
+            // modeSwitch 没有固定端口：连线里写出的端口不必再记入差异
+            if (baseline.type === 'modeSwitch' && outputsText) {
+                baseline.outputs = Object.fromEntries(Object.keys(parseOutputs(outputsText.slice(' -> '.length), 'modeSwitch', 0)).map((port) => [port, []]));
+            }
+            const candidate = `${head}${diffText(diffNode(baseline, node))}${outputsText}`;
             const parsed = parseNodeLine(candidate, ctx, 0);
             // 用整图的类型表与引用表复原，确保与真实节点一致
             const resolved = finalizeOne(parsed, types, refs);

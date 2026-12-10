@@ -55,7 +55,7 @@ range range 16:00:00-20:59:59 -> cond.condition
 wait delay 1.5s -> speak, restDelay
 ```
 
-- `|` 分隔第一、第二个输出端口：varGet/deviceGet 是 `output | output2`，condition 是 `met | unmet`。
+- `|` 分隔第一、第二个输出端口：varGet/deviceGet 是 `output | output2`，condition 是 `met | unmet`；modeSwitch 按位置依次是 `output0 | output1 | …`。
 - 逗号分隔同一端口的多个目标。
 - 目标只写节点 ID 时，自动使用目标的默认输入端口：delay、varGet、varSet 等为 `input`，deviceOutput、condition 为 `trigger`，loop 为 `start`，onlyNTimes/counter 为 `input`，register 为 `setTrue`。
 - 其他端口必须写明，例如 `cond.condition`、`loopL.stop`、`or1.input1`、`ntimes1.zero`。
