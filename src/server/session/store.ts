@@ -29,6 +29,8 @@ export interface SessionMessage {
     timestamp: string;
     thinking?: string;
     toolCalls?: ToolCall[];
+    /** 仅 compressed：摘要覆盖 seq 小于此值的消息，seq >= 此值的非摘要消息仍原样进入上下文 */
+    keepFromSeq?: number;
 }
 
 /**
@@ -69,10 +71,25 @@ export class InvalidSessionIdError extends Error {
  */
 export class SessionStore {
     private baseDir: string;
+    /** 每个 Session 的写入队列：追加、截断、插入摘要按调用顺序串行，避免并发读改写得到重复的 seq */
+    private writeQueues = new Map<string, Promise<unknown>>();
 
     constructor(baseDir: string = '.sessionstore') {
         this.baseDir = path.resolve(process.cwd(), baseDir);
         this.ensureDir();
+    }
+
+    /** 在该 Session 的写入队列里执行；前一个任务失败不影响后一个 */
+    private withSessionLock<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+        const previous = this.writeQueues.get(sessionId) ?? Promise.resolve();
+        const run = previous.then(task);
+        const tail = run.catch(() => undefined);
+        this.writeQueues.set(sessionId, tail);
+        // 队列空闲后移除，避免 Map 无限增长
+        void tail.then(() => {
+            if (this.writeQueues.get(sessionId) === tail) this.writeQueues.delete(sessionId);
+        });
+        return run;
     }
 
     /**
@@ -198,11 +215,18 @@ export class SessionStore {
     }
 
     /**
-     * 追加消息
+     * 追加消息（按 Session 串行）
      */
     async appendMessage(sessionId: string, message: Omit<SessionMessage, 'seq'>): Promise<SessionMessage> {
+        // 先校验 ID，非法 ID 不进入队列
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, () => this.appendUnlocked(sessionId, message));
+    }
+
+    private async appendUnlocked(sessionId: string, message: Omit<SessionMessage, 'seq'>): Promise<SessionMessage> {
         const messages = await this.getMessages(sessionId);
-        const seq = messages.length;
+        // seq 取最后一条的 seq + 1：截断或坏行被跳过后，数组长度不再等于下一个序号
+        const seq = messages.length > 0 ? messages[messages.length - 1].seq + 1 : 0;
 
         const fullMessage: SessionMessage = {
             ...message,
@@ -217,7 +241,7 @@ export class SessionStore {
         const index = this.readIndex();
         const sessionIndex = index.sessions.findIndex(s => s.id === sessionId);
         if (sessionIndex >= 0) {
-            index.sessions[sessionIndex].messageCount = seq + 1;
+            index.sessions[sessionIndex].messageCount = messages.length + 1;
             index.sessions[sessionIndex].updatedAt = new Date().toISOString();
 
             // 更新摘要（最后一条用户消息）
@@ -261,24 +285,30 @@ export class SessionStore {
 
     /**
      * 插入压缩摘要消息
-     * 将当前 Session 从最后一条 compressed 消息之后的内容压缩为一条 compressed 消息
-     * 原始消息保留在文件中，compressed 消息追加在末尾
-     * reloadMessages 读取时会找到最后一条 compressed 并截断其前面的历史
+     * 原始消息保留在文件中，compressed 消息追加在末尾。
+     * keepFromSeq 是压缩截止点：reloadMessages 以「摘要 + seq >= keepFromSeq 的非摘要消息」作为上下文
      */
-    async insertCompressedSummary(sessionId: string, summary: string): Promise<SessionMessage> {
-        return this.appendMessage(sessionId, {
+    async insertCompressedSummary(sessionId: string, summary: string, keepFromSeq?: number): Promise<SessionMessage> {
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, () => this.appendUnlocked(sessionId, {
             role: 'compressed',
             content: summary,
             timestamp: new Date().toISOString(),
-        });
+            ...(keepFromSeq !== undefined ? { keepFromSeq } : {}),
+        }));
     }
 
     /**
-     * 截断 Session 消息
+     * 截断 Session 消息（按 Session 串行）
      * 保留 seq <= keepSeq 的消息，删除之后的所有消息
      * 用于"重做"功能：回到指定用户消息位置
      */
     async truncateSession(sessionId: string, keepSeq: number): Promise<void> {
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, () => this.truncateUnlocked(sessionId, keepSeq));
+    }
+
+    private async truncateUnlocked(sessionId: string, keepSeq: number): Promise<void> {
         const allMessages = await this.getMessages(sessionId);
         const keptMessages = allMessages.filter(m => m.seq <= keepSeq);
 

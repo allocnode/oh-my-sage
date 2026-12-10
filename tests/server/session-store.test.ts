@@ -20,3 +20,35 @@ test('Session ID 只接受 generateId 生成的格式，拒绝路径穿越', asy
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('并发追加按顺序串行，seq 为 0、1、2', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    try {
+        const store = new SessionStore(dir);
+        const meta = await store.createSession();
+        const message = (content: string) => ({ role: 'user' as const, content, timestamp: new Date().toISOString() });
+        const appended = await Promise.all([store.appendMessage(meta.id, message('a')), store.appendMessage(meta.id, message('b')), store.appendMessage(meta.id, message('c'))]);
+        assert.deepEqual(appended.map((item) => item.seq), [0, 1, 2]);
+        assert.deepEqual((await store.getMessages(meta.id)).map((item) => [item.seq, item.content]), [[0, 'a'], [1, 'b'], [2, 'c']]);
+        assert.equal((await store.getSessionMeta(meta.id))?.messageCount, 3);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('截断后追加的 seq 接在最后一条之后；坏行不会导致 seq 重复', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    try {
+        const store = new SessionStore(dir);
+        const meta = await store.createSession();
+        const message = (content: string) => ({ role: 'user' as const, content, timestamp: new Date().toISOString() });
+        for (const content of ['a', 'b', 'c']) await store.appendMessage(meta.id, message(content));
+        fs.appendFileSync(path.join(dir, `${meta.id}.jsonl`), '{坏行\n');
+        const next = await store.appendMessage(meta.id, message('d'));
+        assert.equal(next.seq, 3);
+        await Promise.all([store.truncateSession(meta.id, 1), store.appendMessage(meta.id, message('e'))]);
+        assert.deepEqual((await store.getMessages(meta.id)).map((item) => [item.seq, item.content]), [[0, 'a'], [1, 'b'], [2, 'e']]);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
