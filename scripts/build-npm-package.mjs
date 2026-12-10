@@ -23,8 +23,8 @@ const out = path.join(root, 'dist', 'npm');
 const mcpDist = path.join(root, 'dist', 'mcp');
 const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-if (!fs.existsSync(path.join(mcpDist, 'mcp', 'index.js'))) {
-    console.error('未找到 dist/mcp/mcp/index.js，请先执行 npm run build:mcp');
+if (!fs.existsSync(path.join(mcpDist, 'mcp', 'cli.js'))) {
+    console.error('未找到 dist/mcp/mcp/cli.js，请先执行 npm run build:mcp');
     process.exit(1);
 }
 
@@ -46,7 +46,7 @@ fs.cpSync(mcpDist, path.join(out, 'dist', 'mcp'), {
 });
 
 // ==================== 本机常驻安装脚本 ====================
-// 脚本按自身位置找 ../dist/mcp/mcp/index.js，随包发布后全局安装即可直接使用，无需克隆仓库
+// 脚本按自身位置找 ../dist/mcp/mcp/cli.js，随包发布后全局安装即可直接使用，无需克隆仓库
 
 fs.mkdirSync(path.join(out, 'deploy'), { recursive: true });
 for (const name of ['install-local.ps1', 'install-local.sh']) {
@@ -65,7 +65,7 @@ const pkg = {
     bugs: { url: `${repoUrl}/issues` },
     repository: { type: 'git', url: `git+${repoUrl}.git` },
     license: 'MIT',
-    bin: { 'oh-my-sage-mcp': 'dist/mcp/mcp/index.js' },
+    bin: { 'oh-my-sage-mcp': 'dist/mcp/mcp/cli.js' },
     main: 'dist/mcp/mcp/index.js',
     types: 'dist/mcp/mcp/index.d.ts',
     files: ['dist', 'deploy'],

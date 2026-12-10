@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-ENTRY="$REPO/dist/mcp/mcp/index.js"
+ENTRY="$REPO/dist/mcp/mcp/cli.js"
 OS="$(uname -s)"
 LABEL="com.oh-my-sage.$NAME"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"

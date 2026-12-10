@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(path.join(process.cwd(), 'x.js'));
-const entry = require.resolve('oh-my-sage-mcp/dist/mcp/mcp/index.js');
+const entry = require.resolve('oh-my-sage-mcp/dist/mcp/mcp/cli.js');
 const fail = (msg) => { console.error('FAIL', msg); process.exit(1); };
 
 // ---------- stdio ----------

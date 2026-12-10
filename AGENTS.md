@@ -46,7 +46,7 @@ npx tsx --test <file>    # Run a single test file
 
 ## MCP Development
 
-**Building**: `npm run build:mcp` outputs to `dist/mcp/mcp/index.js`
+**Building**: `npm run build:mcp` outputs to `dist/mcp/`. `dist/mcp/mcp/cli.js` is the command-line entry (package `bin`, Docker `CMD`, `deploy/install-local.*`); `dist/mcp/mcp/index.js` only exports `createServer` and friends and starts nothing when imported (run directly it still forwards to `cli.js` so services installed by older versions keep working)
 
 **Global command**: users get `oh-my-sage-mcp` from npm (`npx -y oh-my-sage-mcp` or `npm install -g`); `npm link` is only for testing a local build
 
