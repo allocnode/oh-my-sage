@@ -120,6 +120,22 @@ test('dryRun 把本次声明的变量视为已存在（var 行、variables 参�
     });
 });
 
+test('同一次 patch 里 replace 的已有节点可以连到 add 的新节点，反过来也可以', async () => {
+    await withSpec(async () => {
+        const { gateway } = fakeGateway(base(), { readOnly: true });
+        const preview = await patchGraphV2(gateway, '100', {
+            add: 'gap delay 10ms -> on',
+            replace: 'start onLoad -> gap',
+            dryRun: true,
+        });
+        assert.equal(preview.success, true, JSON.stringify(preview));
+        assert.deepEqual(preview.success && preview.data!.added, ['gap']);
+        assert.deepEqual(preview.success && preview.data!.changed, ['start']);
+        const clash = await patchGraphV2(gateway, '100', { add: 'start onLoad', replace: 'start onLoad', dryRun: true });
+        assert.match(errorOf(clash), /同时出现在 add 和 replace 中/);
+    });
+});
+
 test('dryRun 引用未声明也不存在的变量时报错，与真实写入一致', async () => {
     await withSpec(async () => {
         const { gateway } = fakeGateway(base(), { readOnly: true });

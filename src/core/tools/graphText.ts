@@ -642,16 +642,17 @@ export async function patchGraphV2(gateway: GatewayClient, id: string, input: Pa
         const variables: RuleTextVariable[] = [...(input.variables || [])].map((variable) => ({ ...variable, scope: variable.scope === 'rule' ? ctx.scope : variable.scope }));
         const upsert: GraphNode[] = [...(input.upsert || [])];
 
-        if (input.add) {
-            const nodes = parseBatchAdd(input.add, existing.nodes, ctx, variables);
-            for (const node of nodes) if (known.has(node.id)) return { success: false, error: `add 中的节点 ${node.id} 已存在；修改已有节点请用 replace 或 merge` };
-            upsert.push(...nodes);
+        // add 与 replace 一起解析，二者可以互相连线（如 replace 已有节点连到本次 add 的新节点）
+        const addIds = input.add ? batchNodeIds(input.add, ctx) : new Set<string>();
+        const replaceIds = input.replace ? batchNodeIds(input.replace, ctx) : new Set<string>();
+        for (const nodeId of addIds) {
+            if (replaceIds.has(nodeId)) return { success: false, error: `节点 ${nodeId} 同时出现在 add 和 replace 中` };
+            if (known.has(nodeId)) return { success: false, error: `add 中的节点 ${nodeId} 已存在；修改已有节点请用 replace 或 merge` };
         }
-        if (input.replace) {
-            const nodes = parseBatchAdd(input.replace, existing.nodes, ctx, variables);
-            for (const node of nodes) if (!known.has(node.id)) return { success: false, error: `replace 中的节点 ${node.id} 不存在；新增节点请用 add` };
-            upsert.push(...nodes);
+        for (const nodeId of replaceIds) {
+            if (!known.has(nodeId)) return { success: false, error: `replace 中的节点 ${nodeId} 不存在；新增节点请用 add` };
         }
+        if (batchText) upsert.push(...parseBatchAdd(batchText, existing.nodes, ctx, variables));
 
         const patched = applyGraphPatch(existing.nodes, { upsert, merge: input.merge, removeIds: input.removeIds });
         if (patched.error) return { success: false, error: patched.error };
@@ -704,12 +705,15 @@ function stripTargets(text: string): string {
     }).join('\n');
 }
 
+/** 一段批量文本里定义的节点 ID（不看连线） */
+function batchNodeIds(text: string, ctx: RuleTextContext): Set<string> {
+    return new Set(textToNodes(stripTargets(text), ctx).nodes.map((node) => node.id));
+}
+
 /** 解析一批节点文本；连线可以指向已有节点（用已有节点类型解析默认端口） */
 function parseBatchAdd(text: string, existingNodes: GraphNode[], ctx: RuleTextContext, variables: RuleTextVariable[]): GraphNode[] {
     // 为已有节点生成占位行，只用于提供类型信息，解析后丢弃
-    const batchIds = new Set<string>();
-    const draft = textToNodes(stripTargets(text), ctx);
-    for (const node of draft.nodes) batchIds.add(node.id);
+    const batchIds = batchNodeIds(text, ctx);
     const placeholders = existingNodes
         .filter((node) => !batchIds.has(node.id))
         .map((node) => `${node.id} raw ${JSON.stringify({ type: node.type, cfg: {}, props: {}, inputs: {}, outputs: {} })}`)
