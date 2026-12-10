@@ -30,6 +30,44 @@ export interface Skill extends SkillMeta {
     resources: string[];  // 可用资源文件列表
 }
 
+/** 去掉 YAML 标量两端成对的引号；双引号按 JSON 规则反转义 */
+function unquote(value: string): string {
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+        try {
+            return JSON.parse(value) as string;
+        } catch {
+            return value.slice(1, -1);
+        }
+    }
+    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replace(/''/g, "'");
+    return value;
+}
+
+/**
+ * 读取 frontmatter 中的一个顶层字段。
+ * 支持单行值（可带引号）与块标量：> / >- / >+ 折叠为一行，| / |- / |+ 保留换行
+ */
+export function frontmatterField(frontmatter: string, key: string): string | null {
+    const lines = frontmatter.split(/\r?\n/);
+    const index = lines.findIndex((line) => line.startsWith(`${key}:`));
+    if (index === -1) return null;
+    const rest = lines[index].slice(key.length + 1).trim();
+    const block = /^([>|])[+-]?$/.exec(rest);
+    if (!block) return rest ? unquote(rest) : null;
+
+    // 块标量：收集后续缩进行（空行保留为段落分隔），遇到顶格行结束
+    const body: string[] = [];
+    for (const line of lines.slice(index + 1)) {
+        if (line.trim() && !/^\s/.test(line)) break;
+        body.push(line);
+    }
+    const indent = Math.min(...body.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length));
+    const text = body.map((line) => (line.trim() ? line.slice(indent) : '')).join('\n').trim();
+    if (block[1] === '|') return text || null;
+    // 折叠：段内换行变空格，空行变换行
+    return text.split(/\n{2,}/).map((paragraph) => paragraph.replace(/\n/g, ' ')).join('\n') || null;
+}
+
 /**
  * 解析 SKILL.md 文件的 frontmatter
  */
@@ -47,16 +85,13 @@ function parseSkillFile(filePath: string): Skill | null {
         const [, frontmatter, body] = frontmatterMatch;
 
         // 解析 name 和 description
-        const nameMatch = frontmatter.match(/^name:\s*(.+)$/m);
-        const descMatch = frontmatter.match(/^description:\s*(.+)$/m);
+        const name = frontmatterField(frontmatter, 'name')?.trim();
+        const description = frontmatterField(frontmatter, 'description')?.trim();
 
-        if (!nameMatch || !descMatch) {
+        if (!name || !description) {
             console.warn(`[Skill] 缺少 name 或 description: ${filePath}`);
             return null;
         }
-
-        const name = nameMatch[1].trim();
-        const description = descMatch[1].trim();
 
         // 验证 name 格式
         if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) {
@@ -148,32 +183,24 @@ function scanSkillsDirectory(baseDir: string): Skill[] {
 }
 
 /**
- * 加载所有 Skills
+ * 加载项目级 Skills（<项目目录>/.agents/skills）
+ *
+ * 只读项目目录，不读用户主目录下的 ~/.agents/skills：那里是用户给其他 AI 工具装的 Skill，
+ * 与本应用无关，混入后会污染系统提示。项目目录取 process.cwd()：Next.js 以项目根目录为工作目录运行，
+ * 打包后的 __dirname 指向 .next 内部，不是更可靠的锚点。
  */
-export function loadSkills(): Skill[] {
+export function loadSkills(projectDir: string = process.cwd()): Skill[] {
     const skillsMap = new Map<string, Skill>();
 
-    // 1. 项目级 Skills
-    const projectSkillsDir = path.join(process.cwd(), '.agents', 'skills');
+    const projectSkillsDir = path.join(projectDir, '.agents', 'skills');
     const projectSkills = scanSkillsDirectory(projectSkillsDir);
     for (const skill of projectSkills) {
-        skillsMap.set(skill.name, skill);
-        console.log(`[Skill] 已加载（项目级）: ${skill.name}`);
-    }
-
-    // 2. 用户级 Skills
-    const homeDir = process.env.HOME || process.env.USERPROFILE;
-    if (homeDir) {
-        const userSkillsDir = path.join(homeDir, '.agents', 'skills');
-        const userSkills = scanSkillsDirectory(userSkillsDir);
-        for (const skill of userSkills) {
-            if (!skillsMap.has(skill.name)) {
-                skillsMap.set(skill.name, skill);
-                console.log(`[Skill] 已加载（用户级）: ${skill.name}`);
-            } else {
-                console.log(`[Skill] 跳过（项目级优先）: ${skill.name}`);
-            }
+        if (skillsMap.has(skill.name)) {
+            console.warn(`[Skill] 名称重复，忽略: ${skill.location}`);
+            continue;
         }
+        skillsMap.set(skill.name, skill);
+        console.log(`[Skill] 已加载: ${skill.name}`);
     }
 
     const skills = Array.from(skillsMap.values());
