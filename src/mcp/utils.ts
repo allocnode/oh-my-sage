@@ -151,10 +151,10 @@ export function formatMarkdown(data: unknown, title: string): string {
 export function handleError(error: unknown, context: string): string {
   const msg = error instanceof Error ? error.message : String(error);
   if (msg.includes("timeout")) {
-    return `Error: 请求超时。请检查网关连接或网络状态。(${context})`;
+    return `Error: 请求超时。请检查网关连接或网络状态。原始错误: ${msg} (${context})`;
   }
   if (msg.includes("not connected") || msg.includes("未连接")) {
-    return `Error: 网关未连接。请先调用 mijia_auth 进行认证。(${context})`;
+    return `Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: ${msg} (${context})`;
   }
   return `Error: ${msg} (${context})`;
 }
