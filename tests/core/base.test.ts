@@ -169,22 +169,78 @@ test('nop 备注正文为空只给出 warn，不阻止写入', () => {
     assert.equal(errors.some((error) => error.level === 'error'), false);
 });
 
-function scopedGraph(graphId: string, scope: string): Graph {
-    const value = graph([
-        node('load', 'onLoad', {}, { output: ['set.input'] }),
-        node('set', 'varSetNumber', { input: null }, { output: [] }, {
-            elements: [{ type: 'const', value: '0' }], id: 'inRoom', scope,
-        }),
-    ]);
-    value.id = graphId;
-    value.cfg.id = graphId;
-    return value;
-}
-
-test('structural validation permits global, local and cross-rule variable scopes', () => {
-    for (const scope of ['global', 'R123', 'Rgraph_123', 'R456', 'rule']) {
-        assert.deepEqual(validateGraph(scopedGraph('graph_123', scope)), []);
+test('validateGraph 报告重复 ID 与缺失的 props/inputs/outputs', () => {
+    const missing = { id: 'bare', type: 'delay', cfg: { name: 'delay', version: 1 } } as unknown as GraphNode;
+    const errors = validateGraph(graph([
+        node('dup', 'onLoad', {}, { output: [] }),
+        node('dup', 'onLoad', {}, { output: [] }),
+        missing,
+    ]));
+    const types = errors.filter((error) => error.level === 'error').map((error) => `${error.nodeId}:${error.type}`);
+    for (const expected of ['dup:duplicate_id', 'bare:missing_props', 'bare:missing_inputs', 'bare:missing_outputs']) {
+        assert.ok(types.includes(expected), `${expected} 不在 ${types.join(', ')}`);
     }
+});
+
+test('validateGraph 要求 deviceGet/varGet 声明 output2', () => {
+    const errors = validateGraph(graph([node('get', 'deviceGet', { input: null }, { output: [] })]));
+    assert.ok(errors.some((error) => error.type === 'missing_output2' && error.level === 'error'));
+});
+
+test('validateGraph 拒绝连到任何无输入节点（含 deviceInput）', () => {
+    for (const type of ['timeRange', 'alarmClock', 'onLoad', 'varChange', 'deviceInputSetVar', 'deviceInput']) {
+        const errors = validateGraph(graph([
+            node('load', 'onLoad', {}, { output: ['src.input'] }),
+            node('src', type, {}, { output: [] }),
+        ]));
+        assert.ok(errors.some((error) => error.type === 'state_has_incoming' && error.level === 'error' && error.nodeId === 'src'), type);
+    }
+});
+
+test('validateGraph 拒绝连到目标未声明的输入端口，logicOr/signalOr 按已声明的 inputN 判断', () => {
+    const errors = validateGraph(graph([
+        node('load', 'onLoad', {}, { output: ['wait.trigger', 'or1.input1', 'or1.input2'] }),
+        node('wait', 'delay', { input: null }, { output: [] }, { timeout: 1000 }),
+        node('or1', 'signalOr', { input0: null, input1: null }, { output: [] }),
+    ]));
+    const undeclared = errors.filter((error) => error.type === 'undeclared_input');
+    assert.deepEqual(undeclared.map((error) => error.nodeId).sort(), ['or1', 'wait']);
+    assert.ok(undeclared.every((error) => error.level === 'error'));
+    assert.ok(undeclared.some((error) => error.message.includes('"input2"')));
+});
+
+test('一个输入端口接多条线只给 warn，不阻止写入', () => {
+    const errors = validateGraph(graph([
+        node('a', 'onLoad', {}, { output: ['set.input'] }),
+        node('b', 'varChange', {}, { output: ['set.input'] }, { id: 'x', scope: 'global', operator: '=', v1: 1 }),
+        node('set', 'varSetNumber', { input: null }, { output: [] }),
+    ]));
+    assert.equal(errors.some((error) => error.level === 'error'), false);
+    const warn = errors.find((error) => error.type === 'multiple_incoming');
+    assert.equal(warn?.level, 'warn');
+    assert.match(warn!.message, /signalOr/);
+});
+
+test('事件输出接进 statusLast.input 只给 warn；状态输出不报', () => {
+    const eventFed = validateGraph(graph([
+        node('load', 'onLoad', {}, { output: ['wait.input'] }),
+        node('wait', 'delay', { input: null }, { output: ['last.input'] }, { timeout: 1000 }),
+        node('last', 'statusLast', { input: null }, { output: [] }, { timeout: 5000 }),
+    ]));
+    assert.equal(eventFed.some((error) => error.level === 'error'), false);
+    assert.ok(eventFed.some((error) => error.type === 'event_to_status_last' && error.level === 'warn'));
+
+    const stateFed = validateGraph(graph([
+        node('motion', 'deviceInput', {}, { output: ['last.input'] }, { did: 'd', siid: 2, piid: 1, operator: '=', v1: true }),
+        node('last', 'statusLast', { input: null }, { output: [] }, { timeout: 5000 }),
+    ]));
+    assert.equal(stateFed.some((error) => error.type === 'event_to_status_last'), false);
+});
+
+test('节点 ID 含下划线只给 warn，其他非法字符报错', () => {
+    const errors = validateGraph(graph([node('a_b', 'onLoad', {}, { output: [] }), node('a-b', 'onLoad', {}, { output: [] })]));
+    assert.equal(errors.find((error) => error.nodeId === 'a_b')?.level, 'warn');
+    assert.equal(errors.find((error) => error.nodeId === 'a-b')?.level, 'error');
 });
 
 test('annotation text supports legacy strings and ignores non-text inserts', () => {

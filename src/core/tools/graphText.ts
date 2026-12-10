@@ -359,9 +359,15 @@ async function rollbackVariables(gateway: GatewayClient, created: RuleTextVariab
     return results.flatMap((result, index) => result.status === 'rejected' ? [`${created[index].scope}/${created[index].id}: ${result.reason}`] : []);
 }
 
-function structuralErrors(id: string, nodes: GraphNode[]): ValidationError[] {
+function structuralIssues(id: string, nodes: GraphNode[]): ValidationError[] {
     const graph = { id, nodes, cfg: { id, enable: true, uiType: 'graph', userData: { name: id, lastUpdateTime: 0, transform: { x: 0, y: 0, scale: 1, rotate: 0 } } } } as Graph;
-    return validateGraph(graph).filter((item) => item.level === 'error');
+    return validateGraph(graph);
+}
+
+/** 本次改动新出现的结构警告（规则里原有的同一条警告不重复提示）；警告从不阻止写入 */
+function newStructuralWarnings(id: string, before: GraphNode[], issues: ValidationError[]): string[] {
+    const known = new Set(structuralIssues(id, before).filter((item) => item.level === 'warn').map((item) => item.message));
+    return issues.filter((item) => item.level === 'warn' && !known.has(item.message)).map((item) => `[${item.nodeId}] ${item.message}`);
 }
 
 function formatErrors(errors: ValidationError[]): string {
@@ -430,10 +436,11 @@ async function commitNodes(
     const moved = positionChangedIds(before, nodes);
     const noteChanged = [...added, ...changed, ...removed].some((nodeId) => (nodes.find((node) => node.id === nodeId) || before.find((node) => node.id === nodeId))?.type === 'nop');
     const diff = changeText(before, nodes, [...added, ...changed], options.ctx);
-    const warnings = filterWarnings(before, nodes, changed);
+    const issues = structuralIssues(id, nodes);
+    const warnings = [...filterWarnings(before, nodes, changed), ...newStructuralWarnings(id, before, issues)];
     const base = { graphId: id, added, changed, removed, moved, placed: arranged.placedIds, noteChanged, diff, ...(warnings.length ? { warnings } : {}) };
 
-    const errors = structuralErrors(id, nodes);
+    const errors = issues.filter((item) => item.level === 'error');
     if (errors.length > 0) return { success: false, error: `规则校验失败（${errors.length} 个错误）：${formatErrors(errors)}` };
 
     // 本次摆放或移动的卡片不允许与任何卡片重叠；原有卡片之间的重叠属于既有布局，只报告

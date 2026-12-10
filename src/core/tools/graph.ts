@@ -109,7 +109,7 @@ export async function getGraph(gateway: GatewayClient, id: string): Promise<Tool
     }
 }
 
-export async function createGraph(gateway: GatewayClient, input: CreateGraphInput): Promise<ToolResponse<{ graphId: string }>> {
+export async function createGraph(gateway: GatewayClient, input: CreateGraphInput): Promise<ToolResponse<{ graphId: string; warnings?: string[] }>> {
     let graphId = input.graphId || nextGraphId();
     let variableScope = `R${graphId}`;
     const variables = input.variables || [];
@@ -163,6 +163,8 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
                 error: `规则校验失败（${errorList.length} 个错误）：${errorList.map((item) => `[${item.nodeId}] ${item.message}`).join('；')}`,
             };
         }
+        // 警告不阻止创建，随结果返回
+        const warnings = errors.filter((e) => e.level === 'warn').map((item) => `[${item.nodeId}] ${item.message}`);
 
         let resumedShell = false;
         if (input.graphId && existingIds.has(graphId)) {
@@ -221,7 +223,7 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
         await gateway.callApi('setGraph', graph, 10000);
         invalidateGraph(gateway, graphId);
 
-        return { success: true, data: { graphId }, message: `规则 "${input.name}" 创建成功` };
+        return { success: true, data: { graphId, ...(warnings.length ? { warnings } : {}) }, message: `规则 "${input.name}" 创建成功` };
     } catch (error) {
         const cleanupErrors: string[] = [];
         if (shellCreatedHere) {

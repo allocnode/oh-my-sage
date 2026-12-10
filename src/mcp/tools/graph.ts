@@ -281,7 +281,7 @@ export function registerGraphTools(
 
 本次摆放或移动的卡片与任何卡片重叠时拒绝写入。保存会整条重写规则，网关可能重新加载规则，进行中的延时不保证延续。
 
-返回：{graphId, hash, layoutHash, added, changed, removed, moved, placed, noteChanged, createdVariables, diff（改动节点的文本）, warnings?（如定时/时间段的日期过滤被改掉）, layout（重叠/可能重叠/穿卡连线/交叉估计）, message}。写入前已完成两项校验，无需再单独调用校验工具。`,
+返回：{graphId, hash, layoutHash, added, changed, removed, moved, placed, noteChanged, createdVariables, diff（改动节点的文本）, warnings?（如定时/时间段的日期过滤被改掉、本次新出现的结构警告如一个输入接多条线；警告不阻止写入）, layout（重叠/可能重叠/穿卡连线/交叉估计）, message}。写入前已完成两项校验，无需再单独调用校验工具。`,
       inputSchema: z.object({
         id: z.string().describe("规则ID"),
         baseHash: z.string().optional().describe("mijia_get_graph 返回的 hash，用于拒绝过期修改"),
@@ -513,7 +513,7 @@ export function registerGraphTools(
         const result = await createGraph(gatewayManager.gateway!, { name, nodes: createNodes!, variables: createVariables, enable });
         if (!result.success) return errorResult(new Error(result.error), "create_graph");
 
-        return jsonResult({ graphId: result.data?.graphId, message: result.message });
+        return jsonResult({ graphId: result.data?.graphId, message: result.message, ...(result.data?.warnings ? { warnings: result.data.warnings } : {}) });
       } catch (error) {
         return errorResult(error, "create_graph");
       }
@@ -625,7 +625,7 @@ export function registerGraphTools(
           return textResult(restoreDraftError(draftId, commitToken, new Error(result.error)), undefined, true);
         }
         const summary = drafts.completeCommit(draftId, result.data!.graphId, commitToken);
-        return jsonResult({ graphId: summary.graphId, nodeCount: summary.nodeCount, message: result.message });
+        return jsonResult({ graphId: summary.graphId, nodeCount: summary.nodeCount, message: result.message, ...(result.data?.warnings ? { warnings: result.data.warnings } : {}) });
       } catch (error) {
         return textResult(restoreDraftError(draftId, commitToken, error), undefined, true);
       }

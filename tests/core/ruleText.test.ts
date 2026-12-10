@@ -291,6 +291,18 @@ test('patchGraphV2 dryRun 只返回改动不写入', async () => {
     });
 });
 
+test('patchGraphV2 新出现的结构警告随结果返回且照常写入', async () => {
+    await withSpec(async () => {
+        const { gateway, calls } = fakeGateway(base());
+        const result = await patchGraphV2(gateway, '100', { add: 'again delay 1s -> on' });
+        assert.equal(result.success, true, JSON.stringify(result));
+        const warnings = result.success ? result.data!.warnings || [] : [];
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], /^\[on\] 输入端口 "on\.trigger" 接了 2 条线/);
+        assert.equal(calls.filter((call) => call.method === 'setGraph').length, 1);
+    });
+});
+
 test('putGraphText 按文本差异写入，拒绝过期 hash', async () => {
     await withSpec(async () => {
         const { gateway } = fakeGateway(base());
