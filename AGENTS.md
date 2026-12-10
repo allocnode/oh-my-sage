@@ -30,7 +30,7 @@ npm run test:unit        # node:test via tsx, runs tests/**/*.test.ts
 npx tsx --test <file>    # Run a single test file
 ```
 
-**Note**: No Jest/Vitest. Unit tests use the built-in `node:test` runner through `tsx` and never touch a real gateway. The `npm run test` script points at `src/test.ts`, which does not exist; use `test:unit`.
+**Note**: No Jest/Vitest. Unit tests use the built-in `node:test` runner through `tsx` and never touch a real gateway. There is no plain `npm test` script; use `test:unit`.
 
 ## Dual Architecture
 
