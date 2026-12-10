@@ -16,7 +16,7 @@
 | 视频案例的脱敏关联索引 | [cases/catalog.md](cases/catalog.md) |
 | 待验证方案和状态升级规则 | [experiments/index.md](experiments/index.md) |
 | 已确认事故、反例和通用限制 | [lessons-learned.md](lessons-learned.md) |
-| 网关新能力发现、中枢固件版本变化 | [gateway-capability-discovery.md](gateway-capability-discovery.md) |
+| 中枢固件版本变化、网关缺少工具时怎么办 | [gateway-firmware.md](gateway-firmware.md) |
 
 ## 稳定模式 ID
 

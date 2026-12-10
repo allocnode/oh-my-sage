@@ -84,7 +84,7 @@ video → ui-sample → graph-diff → local-tested → gateway-roundtrip → ru
 
 实机验证过的生命周期：创建临时变量 -> 读取配置和值 -> 修改 -> 回读 -> 删除 -> 再次读取确认不存在。创建或恢复变量工具后应完整执行一次该流程，并清理临时变量。
 
-发现网关尚未封装的新能力时，读取 [网关能力发现方法](references/gateway-capability-discovery.md)。不要靠猜测 API 名称，也不要因为当前 MCP 没有工具就判定网关不支持。
+当前 MCP 没有某个工具不代表网关不支持，不要靠猜测 API 名称试探；中枢固件版本带来的变化（0.11.5 节点集合未变）见 [中枢固件版本变化](references/gateway-firmware.md)。
 
 ## 规则结构
 

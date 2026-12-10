@@ -1,5 +1,7 @@
 # 网关能力发现方法
 
+> 维护者文档：需要本仓库的 `ref/` 参考代码和 `src/` 源码，不随 Skill 分发。用户侧 Agent 需要的固件变化结论在 Skill 的 [gateway-firmware.md](../.agents/skills/mijia-automation/references/gateway-firmware.md)。
+
 这套流程用于发现网关已经支持、但当前 Core/MCP 尚未封装的能力。目标是形成可复核的证据链，而不是试猜接口名。
 
 ## 证据优先级
@@ -62,7 +64,7 @@
 |---|---|
 | 米家 App 普通自动化里的「属性状态持续」「否则」「循环」改为本地执行 | 极客版一直在本地执行，节点（`statusLast`、`condition.unmet` / `deviceGet.output2`、`loop`）没有变化。只影响用户在 App 普通自动化和极客版之间的选择 |
 | App 普通自动化新增「品类快捷开关」，并支持嵌套执行其他自动化 | 实测（视频作者）仍未显示本地图标。极客版前端的 26 种节点类型与升级前完全相同，没有新增「执行其他自动化」节点；跨规则联动仍用全局变量或虚拟事件 |
-| 修复节假日生效时间段跨天判断错误 | 影响 `timeRange` / `alarmClock` 的 `days=workday` / `days=holiday` 跨午夜窗口，见 [时间与时长模式](patterns/time-and-duration.md) |
+| 修复节假日生效时间段跨天判断错误 | 影响 `timeRange` / `alarmClock` 的 `days=workday` / `days=holiday` 跨午夜窗口，见 [时间与时长模式](../.agents/skills/mijia-automation/references/patterns/time-and-duration.md) |
 | 修复旋钮调光跳变 | 设备侧修复，与规则编写无关 |
 
 2026-12 对一台中枢网关的核对：前端节点类型 26 种，与仓库 `ref/` 一致；卡片名「状态与 / 状态或 / 状态非」只是 `logicAnd` / `logicOr` / `logicNot` 的简化显示名。
