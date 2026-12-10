@@ -8,12 +8,10 @@ import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
 import {Agent} from '@/server/agent/agent';
 import {getModelConfigFromEnv} from '@/server/ai/model';
 import {getSessionStore, InvalidSessionIdError, isValidSessionId} from '@/server/session/store';
+import {GATEWAY_NOT_CONNECTED} from '@/server/apiErrors';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-/** 网关未连接时的错误码，前端据此回到登录页 */
-const GATEWAY_NOT_CONNECTED = 'GATEWAY_NOT_CONNECTED';
 
 function jsonResponse(body: unknown, status: number): Response {
     return new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
