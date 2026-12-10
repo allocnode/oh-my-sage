@@ -1,10 +1,9 @@
 'use client';
 
 import React, {useState, useRef, useEffect, useCallback} from 'react';
-import {Input, Button, Space, Typography, Spin, message, Tag, Collapse} from 'antd';
+import {App, Input, Button, Space, Typography, Spin, Tag, Collapse} from 'antd';
 import {SendOutlined, LoadingOutlined, ToolOutlined, RobotOutlined, QuestionCircleOutlined, StopOutlined, RollbackOutlined, ThunderboltOutlined} from '@ant-design/icons';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import Markdown from './Markdown';
 import {takeSseEvents} from './sse';
 
 const {Text} = Typography;
@@ -57,6 +56,10 @@ interface ChatProps {
     initialMessages?: SessionMessage[];
     onSessionCreated?: (sessionId: string, messages: SessionMessage[]) => void;
     onResetSession?: (sessionId: string, seq: number) => Promise<void>;
+    /** 接口返回失败时先交给父组件（令牌失效、网关断开时回到登录页）；返回 true 表示已处理 */
+    onApiFailure?: (status: number, body: any) => boolean;
+    /** 一轮对话结束（含中止、出错），带上本轮的工具调用 */
+    onTurnFinished?: (toolCalls: StreamToolCall[]) => void;
 }
 
 let messageIdCounter = 0;
@@ -92,7 +95,10 @@ export default function Chat({
                                  initialMessages,
                                  onSessionCreated,
                                  onResetSession,
+                                 onApiFailure,
+                                 onTurnFinished,
                              }: ChatProps = {}) {
+    const {message} = App.useApp();
     // 切换 Session 时父组件以 key 重建本组件，这里只需按初始消息初始化
     const [messages, setMessages] = useState<ChatMessage[]>(() => toChatMessages(initialMessages));
     const [input, setInput] = useState('');
@@ -112,7 +118,14 @@ export default function Chat({
     }, [initialMessages]);
 
     // 卸载（切换 Session）时中止进行中的请求
-    useEffect(() => () => abortControllerRef.current?.abort(), []);
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            abortControllerRef.current?.abort();
+        };
+    }, []);
 
     useEffect(() => {
         if (messagesContainerRef.current) {
@@ -187,6 +200,9 @@ export default function Chat({
             }
         };
 
+        let newSessionId: string | undefined;
+        // 服务端已开始处理本轮（之后结束时需要通知父组件刷新）
+        let streamStarted = false;
         try {
             const response = await fetch('/api/chat', {
                 method: 'POST',
@@ -198,7 +214,19 @@ export default function Chat({
             if (!response.ok) {
                 // 服务端以 JSON 返回错误原因
                 const body = await response.json().catch(() => null) as { error?: string; message?: string } | null;
+                if (onApiFailure?.(response.status, body)) {
+                    setInput(messageText);
+                    setMessages(prev => prev.filter(m => m.id !== userMessage.id));
+                    return;
+                }
                 throw new Error(body?.error || body?.message || `HTTP ${response.status}`);
+            }
+
+            // 新对话由服务端创建，ID 在响应头里；先记下，中途停止也不会丢
+            streamStarted = true;
+            if (!currentSessionId) {
+                newSessionId = response.headers.get('X-Session-Id') || undefined;
+                if (newSessionId) setCurrentSessionId(newSessionId);
             }
 
             const reader = response.body?.getReader();
@@ -227,22 +255,17 @@ export default function Chat({
             if (abortController.signal.aborted) return;
             if (!finalContent) finalContent = streamedText;
 
-            if (!currentSessionId) {
-                const sessionsResponse = await fetch('/api/sessions');
-                const sessionsData = await sessionsResponse.json();
-                if (sessionsData.success && sessionsData.sessions.length > 0) {
-                    const newSessionId = sessionsData.sessions[0].id;
-                    setCurrentSessionId(newSessionId);
-                    const assistantSessionMessage: SessionMessage = {
-                        seq: 1, role: 'assistant', content: finalContent,
-                        timestamp: new Date().toISOString(),
-                        toolCalls: currentToolCalls.length > 0 ? currentToolCalls : undefined,
-                    };
-                    const userSessionMessage: SessionMessage = {
-                        seq: 0, role: 'user', content: messageText, timestamp: new Date().toISOString(),
-                    };
-                    onSessionCreated?.(newSessionId, [userSessionMessage, assistantSessionMessage]);
-                }
+            if (newSessionId) {
+                const assistantSessionMessage: SessionMessage = {
+                    seq: 1, role: 'assistant', content: finalContent,
+                    timestamp: new Date().toISOString(),
+                    toolCalls: currentToolCalls.length > 0 ? currentToolCalls : undefined,
+                };
+                const userSessionMessage: SessionMessage = {
+                    seq: 0, role: 'user', content: messageText, timestamp: new Date().toISOString(),
+                };
+                onSessionCreated?.(newSessionId, [userSessionMessage, assistantSessionMessage]);
+                newSessionId = undefined;
             }
 
             const assistantMessage: ChatMessage = {
@@ -265,8 +288,13 @@ export default function Chat({
         } finally {
             abortControllerRef.current = null;
             setIsLoading(false);
+            // 中途停止的新对话：服务端已保存，通知父组件把它加进列表（组件已卸载说明用户切走了，不再切回来）
+            if (newSessionId && mountedRef.current) {
+                onSessionCreated?.(newSessionId, [{seq: 0, role: 'user', content: messageText, timestamp: new Date().toISOString()}]);
+            }
+            if (streamStarted) onTurnFinished?.(currentToolCalls);
         }
-    }, [isLoading, currentSessionId, onSessionCreated]);
+    }, [isLoading, currentSessionId, onSessionCreated, onApiFailure, onTurnFinished, message]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -306,12 +334,7 @@ export default function Chat({
         }
     }, [currentSessionId, onResetSession]);
 
-    const renderMarkdown = (content: string) => {
-        if (!content) return null;
-        return (
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
-        );
-    };
+    const renderMarkdown = (content: string) => <Markdown content={content}/>;
 
     // ─── 助手消息 ───
     const renderAssistantMessage = (msg: ChatMessage) => {
