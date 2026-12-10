@@ -89,7 +89,7 @@ curl -s http://<服务器 IP>:3790/healthz   # {"ok":true,...} 即启动成功
 
 | 变量 | 说明 |
 |------|------|
-| `GATEWAY_URL` | 米家网关局域网地址 |
+| `GATEWAY_URL` | 米家网关局域网地址，写成 `http://<网关 IP>`；只写 IP（可带端口）时自动补 `http://`，其他格式错误时服务直接退出并提示 |
 | `MCP_AUTH_TOKEN` | 客户端携带的 Bearer token，`openssl rand -hex 32` 生成；**未设置会拒绝启动** |
 | `MCP_ALLOWED_HOSTS` | 客户端访问服务器时用的主机名或 IP，逗号分隔，不带端口；缺失会导致 Host 校验返回 403 |
 | `MCP_PORT` | 宿主机映射端口，默认 `3790` |

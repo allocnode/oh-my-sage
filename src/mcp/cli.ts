@@ -8,7 +8,7 @@
  */
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import type { Config } from "./config.js";
+import { ConfigError, getConfig, type Config } from "./config.js";
 import { resolveHttpOptions, startHttpServer } from "./http.js";
 import { createServer, SERVER_VERSION } from "./server.js";
 
@@ -22,7 +22,7 @@ const HELP = `oh-my-sage-mcp ${SERVER_VERSION}
   oh-my-sage-mcp --help       显示本帮助
 
 环境变量：
-  GATEWAY_URL                 米家中枢网关地址，例如 http://192.168.0.5
+  GATEWAY_URL                 米家中枢网关地址，写成 http://<网关 IP>；只写 IP（可带端口）时自动补 http://
   MCP_TRANSPORT=http          等同于 --http
   MCP_HTTP_HOST / MCP_HTTP_PORT / MCP_AUTH_TOKEN / MCP_ALLOWED_HOSTS  HTTP 模式参数
   MCP_SESSION_TTL_MINUTES     HTTP 模式下客户端会话空闲多少分钟后回收，默认 30
@@ -47,10 +47,20 @@ async function main(): Promise<void> {
     return;
   }
 
-  // 支持从环境变量读取配置
-  const userConfig: Config | undefined = process.env.GATEWAY_URL
-    ? { gatewayUrl: process.env.GATEWAY_URL }
-    : undefined;
+  // 启动前先校验配置：地址写错时直接退出并说明原因，而不是等到登录时才报错
+  let userConfig: Config | undefined;
+  try {
+    const config = getConfig();
+    userConfig = config.gatewayUrl ? { gatewayUrl: config.gatewayUrl } : undefined;
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(`配置错误：${error.message}`);
+      // 不用 process.exit：让 stderr 在 macOS 管道上也能写完；此时还没有启动任何服务，进程会自然退出
+      process.exitCode = 1;
+      return;
+    }
+    throw error;
+  }
 
   if (isHttpTransport()) {
     const running = await startHttpServer({ ...resolveHttpOptions(process.env), userConfig });
