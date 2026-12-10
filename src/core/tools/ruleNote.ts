@@ -134,10 +134,16 @@ export function linesToDelta(lines: NoteLine[]): Array<Record<string, unknown>> 
     return ops;
 }
 
-/** 备注正文转 Markdown；无法无损表示时返回 null */
+/** 备注正文转 Markdown；无法无损表示时返回 null（再转回行必须完全一致，例如正文里的 \r 会被换行规则吃掉） */
 export function noteToMarkdown(contents: unknown): string | null {
     const lines = deltaToLines(contents);
-    return lines ? linesToMarkdown(lines) : null;
+    const md = lines ? linesToMarkdown(lines) : null;
+    if (md === null) return null;
+    try {
+        return JSON.stringify(markdownToLines(md)) === JSON.stringify(lines) ? md : null;
+    } catch {
+        return null;
+    }
 }
 
 export function markdownToNoteContents(md: string): Array<Record<string, unknown>> {
@@ -172,6 +178,7 @@ export function applyNoteOperations(md: string, operations: NoteOperation[]): st
         }
         if (operation.replace !== undefined) {
             if (operation.with === undefined) throw new Error('备注 replace 需要同时提供 with');
+            if (operation.replace === '') throw new Error('备注 replace 不能是空字符串');
             const count = text.split(operation.replace).length - 1;
             if (count !== 1) throw new Error(`备注中「${operation.replace}」出现 ${count} 次，必须恰好 1 次`);
             // 用函数替换，避免 with 中的 $&、$1 等被当作替换模式

@@ -411,3 +411,40 @@ test('modeSwitch 经紧凑文本无损往返，含空分支和末尾空端口', 
 test('备注 replace 的 with 原样插入，不解析 $& 等替换模式', () => {
     assert.equal(applyNoteOperations('**用途**\n- 价格 10', [{ replace: '10', with: '$& 元 $1' }]), '**用途**\n- 价格 $& 元 $1');
 });
+
+test('备注 replace 拒绝空字符串', () => {
+    assert.throws(() => applyNoteOperations('ab', [{ replace: '', with: 'x' }]), /不能是空字符串/);
+});
+
+test('noteToMarkdown 无法原样转回时返回 null（正文含 \\r）', () => {
+    assert.equal(noteToMarkdown([{ insert: 'a\rb\n' }]), null);
+    assert.equal(noteToMarkdown([{ insert: 'a\n' }]), 'a');
+});
+
+test('备注 Delta 分段与规范形式不同时不用备注块，正文修改不会被差异覆盖', () => {
+    const ctx = context();
+    const nodes = [n('note1', 'nop', { cfg: { name: 'nop', version: 0, background: '#80CAFF', contents: [{ insert: 'ab' }, { insert: 'c\n' }] } })];
+    const text = nodesToText(nodes, ctx);
+    assert.doesNotMatch(text, /<<</);
+    assert.match(text, /^note1 /);
+    const back = textToNodes(text, ctx).nodes;
+    assert.ok(sameNode(back[0], nodes[0]), JSON.stringify(back[0]));
+});
+
+test('时间与日期过滤超出范围时报错', () => {
+    const ctx = context();
+    assert.throws(() => textToNodes('a at 24:00:00', ctx), /时间超出范围/);
+    assert.throws(() => textToNodes('a at 07:60:00', ctx), /时间超出范围/);
+    assert.throws(() => textToNodes('a range 09:00:00-18:00:60', ctx), /时间超出范围/);
+    assert.throws(() => textToNodes('a at 07:00:00 days=1,7', ctx), /days 只能是 0-6/);
+    assert.throws(() => textToNodes('a at 07:00:00 days=-1', ctx), /days 只能是 0-6/);
+    assert.deepEqual(textToNodes('a at 23:59:59 days=0,6', ctx).nodes[0].props, { type: 'periodicAlarm', hour: 23, minute: 59, second: 59, filter: { day: [0, 6] } });
+});
+
+test('越界的已有定时节点退回 raw 行，仍可无损往返', () => {
+    const ctx = context();
+    const nodes = [n('am', 'alarmClock', { cfg: { name: 'alarmClock', version: 1, happenType: 'now', tempOffset: 0 }, props: { type: 'periodicAlarm', hour: 24, minute: 0, second: 0, filter: { day: [0, 1, 2, 3, 4, 5, 6] } } })];
+    const text = nodesToText(nodes, ctx);
+    assert.match(text, /^am raw /);
+    assert.ok(sameNode(textToNodes(text, ctx).nodes[0], nodes[0]));
+});

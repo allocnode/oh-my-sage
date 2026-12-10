@@ -151,14 +151,14 @@ function fail(line: number, message: string): never {
 
 // ==================== 词法 ====================
 
-interface Token {
+export interface Token {
     text: string;
     start: number;
     end: number;
 }
 
 /** 按空白切分，双引号字符串与 [] {} 内部整体保留 */
-function tokenize(line: string): Token[] {
+export function tokenize(line: string): Token[] {
     const tokens: Token[] = [];
     let i = 0;
     while (i < line.length) {
@@ -313,7 +313,9 @@ function formatClock(time: unknown): string | null {
 function parseClock(text: string, line: number): { hour: number; minute: number; second: number } {
     const match = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(text);
     if (!match) return fail(line, `时间应写成 HH:MM:SS，当前 ${text}`);
-    return { hour: Number(match[1]), minute: Number(match[2]), second: Number(match[3]) };
+    const [hour, minute, second] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    if (hour > 23 || minute > 59 || second > 59) return fail(line, `时间超出范围（时 0-23，分秒 0-59），当前 ${text}`);
+    return { hour, minute, second };
 }
 
 function formatDays(filter: unknown): string | null {
@@ -345,7 +347,7 @@ function takeDays(rest: string[], line: number): { filter: Record<string, unknow
     if (value === 'workday' || value === 'holiday') return { filter: { inHoliday: value === 'holiday' }, rest: rest.filter((_, i) => i !== index) };
     const day = value.split(',').filter(Boolean).map((item) => {
         const value = Number(item);
-        if (!Number.isInteger(value)) fail(line, `days 只能是 0-6 的数字，当前 ${rest[index]}`);
+        if (!Number.isInteger(value) || value < 0 || value > 6) fail(line, `days 只能是 0-6 的数字，当前 ${rest[index]}`);
         return value;
     });
     return { filter: { day }, rest: rest.filter((_, i) => i !== index) };
@@ -837,6 +839,8 @@ function encodeNote(node: GraphNode): string[] | null {
     if (md === null) return null;
     const baseline = noteBaseline(node.id, md);
     const diff = diffNode(baseline, node);
+    // 差异里带 contents 时正文会被差异覆盖，改备注块正文将被静默忽略；退回 raw 行
+    if (diff.cfg && 'contents' in diff.cfg) return null;
     if (!sameNode(applyDiff(baseline, diff), node)) return null;
     return [`<<< ${node.id}${diffText(diff)}`, ...(md ? [md] : []), '>>>'];
 }
