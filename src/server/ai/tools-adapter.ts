@@ -15,8 +15,8 @@ import {getSkillByName, formatSkillContent, readSkillFile, getSkillCatalog} from
 
 const graphInputSchema = z.object({
     id: z.string().describe('规则ID'),
-    nodes: z.array(z.any()).describe('节点列表'),
-    cfg: z.any().optional().describe('规则配置，可省略'),
+    nodes: z.array(z.record(z.unknown())).describe('节点列表'),
+    cfg: z.record(z.unknown()).optional().describe('规则配置，可省略'),
 });
 
 const ruleVariableSchema = z.discriminatedUnion('type', [
@@ -349,7 +349,7 @@ export function createCoreTools(gateway: GatewayClient) {
             description: '创建新的自动化规则。text（紧凑文本，推荐，支持 var 声明与 @tts/@pulse 宏）与 nodes 二选一。创建前可用 validate_graph / validate_graph_capabilities 预检（后者接受同样的 variables）。',
             parameters: z.object({
                 name: z.string().describe('规则名称'),
-                nodes: z.array(z.any()).optional().describe('节点列表（与 text 二选一）'),
+                nodes: z.array(z.record(z.unknown())).optional().describe('节点列表（与 text 二选一）'),
                 text: z.string().optional().describe('紧凑文本（与 nodes 二选一，推荐）；$R.名 指本规则变量，var $R.名 声明的变量随规则一起创建'),
                 variables: z.array(ruleVariableSchema).optional().describe('本规则变量定义；节点引用时 scope 使用 rule'),
                 enable: z.boolean().optional().describe('是否启用'),
@@ -380,11 +380,11 @@ export function createCoreTools(gateway: GatewayClient) {
             parameters: z.object({
                 id: z.string().describe('规则ID'),
                 name: z.string().optional().describe('新规则名称'),
-                nodes: z.array(z.any()).optional().describe('新节点列表'),
+                nodes: z.array(z.record(z.unknown())).optional().describe('新节点列表'),
                 enable: z.boolean().optional().describe('是否启用'),
             }),
             execute: async ({id, name, nodes, enable}) => {
-                return updateGraph(gateway, id, {name, nodes, enable});
+                return updateGraph(gateway, id, {name, nodes: nodes as GraphNode[] | undefined, enable});
             },
         }),
 
@@ -469,8 +469,8 @@ export function createCoreTools(gateway: GatewayClient) {
             parameters: z.object({
                 id: z.string().optional().describe('已保存规则的 ID（与 graph 二选一）'),
                 graph: graphInputSchema.optional().describe('待校验规则对象（与 id 二选一）'),
-                nodes: z.array(z.any()).optional().describe('兼容旧用法：节点列表，等同于 graph.nodes'),
-                cfg: z.any().optional().describe('兼容旧用法：规则配置，可省略'),
+                nodes: z.array(z.record(z.unknown())).optional().describe('兼容旧用法：节点列表，等同于 graph.nodes'),
+                cfg: z.record(z.unknown()).optional().describe('兼容旧用法：规则配置，可省略'),
             }),
             execute: async ({id, graph, nodes, cfg}) => {
                 let target: Graph;

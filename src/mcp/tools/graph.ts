@@ -126,7 +126,7 @@ export function registerGraphTools(
 返回紧凑 JSON：{valid, errorCount, warningCount, errors:[{nodeId,type,message}], warnings, inspectedDeviceCount, inspectedUrnCount}`,
       inputSchema: z.object({
         id: z.string().optional().describe("已保存规则的 ID（与 graph 二选一）"),
-        graph: z.object({ id: z.string(), nodes: z.array(z.any()), cfg: z.any().optional() }).optional().describe("待校验规则对象（与 id 二选一）"),
+        graph: z.object({ id: z.string(), nodes: z.array(z.record(z.unknown())), cfg: z.record(z.unknown()).optional() }).optional().describe("待校验规则对象（与 id 二选一）"),
         variables: z.array(GraphVariableSchema).optional().describe("本规则变量声明，用于创建前校验 scope=rule 的引用"),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -475,7 +475,7 @@ export function registerGraphTools(
   - "网关未连接" - 请先调用 mijia_auth`,
       inputSchema: z.object({
         name: z.string().min(1).describe("规则名称"),
-        nodes: z.array(z.any()).optional().describe("节点列表（与 text 二选一）"),
+        nodes: z.array(z.record(z.unknown())).optional().describe("节点列表（与 text 二选一）"),
         text: z.string().optional().describe("紧凑文本（与 nodes 二选一，推荐）；$R.名 指本规则变量，var $R.名 声明的变量随规则一起创建"),
         variables: z.array(GraphVariableSchema).optional().describe("本规则变量定义；节点引用时 scope 使用 rule"),
         enable: z.boolean().default(true).describe("是否启用，默认 true"),
@@ -671,7 +671,7 @@ export function registerGraphTools(
       inputSchema: z.object({
         id: z.string().describe("规则ID"),
         name: z.string().optional().describe("新规则名称"),
-        nodes: z.array(z.any()).optional().describe("完整的新节点列表"),
+        nodes: z.array(z.record(z.unknown())).optional().describe("完整的新节点列表"),
         enable: z.boolean().optional().describe("是否启用"),
       }),
       annotations: {
@@ -684,7 +684,7 @@ export function registerGraphTools(
     async ({ id, name, nodes, enable }) => {
       try {
         gatewayManager.ensureConnected();
-        const result = await updateGraph(gatewayManager.gateway!, id, { name, nodes, enable });
+        const result = await updateGraph(gatewayManager.gateway!, id, { name, nodes: nodes as GraphNode[] | undefined, enable });
         if (!result.success) return errorResult(new Error(result.error), "update_graph");
 
         return textResult(result.message || "更新成功", { success: true });
@@ -790,8 +790,8 @@ export function registerGraphTools(
         id: z.string().optional().describe("已保存规则的 ID（与 graph 二选一）"),
         graph: z.object({
           id: z.string().describe("规则ID"),
-          nodes: z.array(z.any()).describe("节点列表"),
-          cfg: z.any().optional().describe("规则配置，可省略"),
+          nodes: z.array(z.record(z.unknown())).describe("节点列表"),
+          cfg: z.record(z.unknown()).optional().describe("规则配置，可省略"),
         }).optional().describe("待校验规则对象（与 id 二选一）"),
       }),
       annotations: {
