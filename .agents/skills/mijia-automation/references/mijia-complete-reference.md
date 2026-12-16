@@ -668,9 +668,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
     "hour": 22,
     "minute": 0,
     "second": 0,
-    "filter": {
-      "day": [0, 1, 2, 3, 4, 5, 6]
-    }
+    "filter": {}
   },
   "inputs": {},
   "outputs": {"output": ["action1.trigger"]}
@@ -685,12 +683,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 | hour | integer | 0-23 |
 | minute | integer | 0-59 |
 | second | integer | 0-59 |
-| filter | object | 过滤器 |
-
-**filter.day**：整数数组，0=周日, 1=周一, ..., 6=周六
-**filter.inHoliday**：boolean（与 day 互斥，不能同时存在）
-
-⚠️ `filter` 三选一：`{"day":[...]}` 每周几、`{"inHoliday":false}` 法定工作日、`{"inHoliday":true}` 法定节假日。紧凑文本写 `at 07:10:00 days=workday` / `days=holiday`。改写已有定时节点时必须保留原来的 `days=`（或读取时的 `+{...}`），只写 `at HH:MM:SS` 会变成每天；写入返回的 `warnings` 会提示日期过滤被改动。timeRange 同理。
+| filter | object | `{}` 为「每天」，指定 `day` 为「自定义」。四种设置见[日期过滤](rule-text-format.md#日期过滤)。 |
 
 ⚠️ alarmClock 是事件源，`inputs: {}`；连 delay 用 `delay1.input`，连 condition 用 `cond1.trigger`。任何连到 alarmClock 的线都会被结构校验拒绝。
 
@@ -698,7 +691,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 - `happenType`：`"now"` / `"before"` / `"after"`
 - `tempOffset`：偏移量（仅 before/after 时有意义）
 
-**sunset 类型额外字段**：
+**sunset 类型额外字段**（示例为自定义周一至周五）：
 ```json
 {
   "props": {
@@ -720,11 +713,11 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 {
   "id": "range1",
   "type": "timeRange",
-  "cfg": {"name": "timeRange", "version": 1, "pos": {...}},
+  "cfg": {"name": "timeRange", "version": 1},
   "props": {
     "start": {"hour": 8, "minute": 0, "second": 0},
     "end": {"hour": 22, "minute": 0, "second": 0},
-    "filter": {"day": [1, 2, 3, 4, 5]}
+    "filter": {}
   },
   "inputs": {},
   "outputs": {"output": ["cond1.condition"]}
@@ -733,7 +726,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 - `cfg.name`：必须为 `"timeRange"`
 - `start`/`end` 的 `hour`/`minute`/`second` 范围同 `alarmClock`
-- `filter.day`：整数数组，0=周日, 1=周一, ..., 6=周六
+- `filter`：`{}` 为「每天」，七天全选仍是「自定义」。与定时共用[日期过滤](rule-text-format.md#日期过滤)。
 
 **⚠️ timeRange 关键规则（已验证）**：
 - `inputs` 必须是空对象 `{}`（不能有 `trigger`）✅ 已验证
@@ -746,7 +739,7 @@ MIOT Spec 使用的 format 值与网关要求的 dtype 不同，需要转换：
 
 **多分支用法**：当多个 branch 都需要判断时间段时，同一个 timeRange 的 output 数组可以包含多个目标：
 ```json
-{"id":"range1","type":"timeRange","cfg":{"name":"timeRange","version":1},"props":{"start":{"hour":1,"minute":30,"second":0},"end":{"hour":9,"minute":0,"second":0},"filter":{"day":[0,1,2,3,4,5,6]}},"inputs":{},"outputs":{"output":["cond2.condition","cond3.condition"]}}
+{"id":"range1","type":"timeRange","cfg":{"name":"timeRange","version":1},"props":{"start":{"hour":1,"minute":30,"second":0},"end":{"hour":9,"minute":0,"second":0},"filter":{}},"inputs":{},"outputs":{"output":["cond2.condition","cond3.condition"]}}
 ```
 
 **常见错误示例**：
@@ -1540,7 +1533,7 @@ mijia_patch_graph (修改规则)
       "props": {
         "type": "periodicAlarm",
         "hour": 22, "minute": 0, "second": 0,
-        "filter": {"day": [0, 1, 2, 3, 4, 5, 6]}
+        "filter": {}
       },
       "inputs": {},
       "outputs": {"output": ["delay1.input"]}

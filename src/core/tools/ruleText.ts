@@ -103,7 +103,6 @@ const TIMER_TYPES: Record<string, { alias: string; key: string }> = {
     loop: { alias: 'loop', key: 'interval' },
 };
 
-const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const DEFAULT_NOTE_BACKGROUND = '#80CAFF';
 
 /** 与类型同名的关键字，不能当作通用类型解析 */
@@ -321,14 +320,14 @@ function parseClock(text: string, line: number): { hour: number; minute: number;
 }
 
 function formatDays(filter: unknown): string | null {
-    if (!filter || typeof filter !== 'object' || Object.keys(filter).length !== 1) return null;
-    const holiday = (filter as Record<string, unknown>).inHoliday;
-    // 米家 App 的「法定工作日 / 法定节假日」保存为 {inHoliday:false/true}
-    if (holiday === false) return 'days=workday';
-    if (holiday === true) return 'days=holiday';
-    const days = (filter as Record<string, unknown>).day;
-    if (!Array.isArray(days)) return null;
-    return same(days, ALL_DAYS) ? '' : `days=${days.join(',')}`;
+    if (!filter || typeof filter !== 'object' || Array.isArray(filter)) return null;
+    const keyCount = Object.keys(filter).length;
+    // 原生编辑器用空对象表示「每天」；有 day 就是「自定义」，即使七天全选。
+    if (keyCount === 0) return '';
+    if (keyCount !== 1) return null;
+    const { day, inHoliday } = filter as Record<string, unknown>;
+    if (typeof inHoliday === 'boolean') return inHoliday ? 'days=holiday' : 'days=workday';
+    return Array.isArray(day) ? `days=${day.join(',')}` : null;
 }
 
 /** 日期过滤的可读说明，用于提示改动前后的语义差异 */
@@ -337,14 +336,14 @@ export function describeDayFilter(filter: unknown): string {
     const record = filter as Record<string, unknown>;
     if (record.inHoliday === false) return '法定工作日';
     if (record.inHoliday === true) return '法定节假日';
-    if (Array.isArray(record.day)) return same(record.day, ALL_DAYS) ? '每天' : `每周 ${record.day.join(',')}（0=周日）`;
-    if (Object.keys(record).length === 0) return '每天';
+    if (Array.isArray(record.day)) return `自定义（days=${record.day.join(',')}，0=周日）`;
+    if (!Array.isArray(filter) && Object.keys(record).length === 0) return '每天';
     return JSON.stringify(filter);
 }
 
 function takeDays(rest: string[], line: number): { filter: Record<string, unknown>; rest: string[] } {
     const index = rest.findIndex((token) => token.startsWith('days='));
-    if (index === -1) return { filter: { day: [...ALL_DAYS] }, rest };
+    if (index === -1) return { filter: {}, rest };
     const value = rest[index].slice(5);
     if (value === 'workday' || value === 'holiday') return { filter: { inHoliday: value === 'holiday' }, rest: rest.filter((_, i) => i !== index) };
     const day = value.split(',').filter(Boolean).map((item) => {

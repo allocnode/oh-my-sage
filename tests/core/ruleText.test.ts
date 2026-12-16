@@ -67,7 +67,7 @@ test('紧凑文本对真实节点结构无损往返', () => {
 test('紧凑文本省略默认端口并用变量简写', () => {
     const text = nodesToText(sample(), context());
     assert.match(text, /^slp vget \$sleepMode = 1 -> on \| cond$/m);
-    assert.match(text, /^range range 16:00:00-20:59:59 -> cond\.condition$/m);
+    assert.match(text, /^range range 16:00:00-20:59:59 days=0,1,2,3,4,5,6 -> cond\.condition$/m);
     assert.match(text, /^calc vset \$R\.ms = "now\(\)-\{\{\$R\.at\}\}"$/m);
     assert.match(text, /^bri set lamp1 2\/2 = \$m2Bright$/m);
     assert.match(text, /^wait delay 1\.5s -> calc, or1\.input1$/m);
@@ -369,6 +369,40 @@ test('queryRules 按变量与设备在服务端筛选节点', async () => {
     assert.equal(byVar.success && byVar.data!.hits[0].lines, 'slp vget $sleepMode = 1 -> on | cond');
     const byDevice = await queryRules(gateway, { device: '客厅灯', property: '2/2' });
     assert.equal(byDevice.success && byDevice.data!.hits[0].lines.split('\n').length, 1);
+});
+
+test('时间段、定时、日出和日落区分原生「每天」与自定义星期，七天全选也保留', () => {
+    const ctx = context();
+    for (const head of ['r range 12:00:00-02:00:00', 'a at 07:10:00', 's sunrise +15 @30,120', 'e sunset -30 @30,120']) {
+        for (const [suffix, filter] of [
+            ['', {}],
+            [' days=6,0', { day: [6, 0] }],
+            [' days=0,1,2,3,4,5,6', { day: [0, 1, 2, 3, 4, 5, 6] }],
+        ] as const) {
+            const text = head + suffix;
+            const { nodes } = textToNodes(text, ctx);
+            assert.deepEqual(nodes[0].props.filter, filter, text);
+            assert.equal(nodesToText(nodes, ctx), text);
+        }
+    }
+});
+
+test('putGraphText 原样写回保留自定义全选，省略 days 时改为每天并提示', async () => {
+    const initial = [n('r', 'timeRange', {
+        cfg: { name: 'timeRange', version: 1, pos: { x: 1, y: 2 } },
+        props: { start: { hour: 12, minute: 0, second: 0 }, end: { hour: 2, minute: 0, second: 0 }, filter: { day: [0, 1, 2, 3, 4, 5, 6] } },
+    })];
+    const { gateway, calls, current } = fakeGateway(initial);
+    const baseHash = graphHash(initial);
+    const kept = await putGraphText(gateway, '100', { text: nodesToText(initial, context()), baseHash });
+    assert.equal(kept.success && kept.data!.message, '无变化');
+    assert.equal(calls.some((call) => call.method === 'setGraph'), false);
+
+    const text = 'r range 12:00:00-02:00:00';
+    const daily = await putGraphText(gateway, '100', { text, baseHash });
+    assert.equal(daily.success && daily.data!.text, text);
+    assert.match(daily.success ? (daily.data!.warnings || []).join('\n') : '', /r 的日期过滤由「自定义.*」改为「每天」/);
+    assert.deepEqual(current()[0].props.filter, {});
 });
 
 test('定时与时间段支持法定工作日 / 节假日简写并无损往返', () => {

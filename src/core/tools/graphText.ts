@@ -397,7 +397,7 @@ function filterWarnings(before: GraphNode[], after: GraphNode[], changed: string
         if (node.type !== 'alarmClock' && node.type !== 'timeRange') continue;
         const was = describeDayFilter((previous.props as Record<string, unknown>)?.filter);
         const now = describeDayFilter((node.props as Record<string, unknown>)?.filter);
-        if (was !== now) warnings.push(`${id} 的日期过滤由「${was}」改为「${now}」；如需保留请写 days=workday / days=holiday 或沿用读取时的 +{...}`);
+        if (was !== now) warnings.push(`${id} 的日期过滤由「${was}」改为「${now}」；如需保留，请沿用原节点的日期写法（省略 days= 表示每天，其他设置保留原来的 days= 或 +{...}）`);
     }
     return warnings;
 }

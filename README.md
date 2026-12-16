@@ -189,7 +189,7 @@ chk get 客厅吸顶灯 2/1 = true -> off
 off set 客厅吸顶灯 2/1 = false
 ```
 
-定时和时间段可以写 `days=workday`（法定工作日）、`days=holiday`（法定节假日）或 `days=1,2,3`（每周几），与米家 App 的选项一致。改写规则时如果日期设置被改掉（比如法定工作日变成每天），返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md)。
+定时和时间段省略 `days=` 表示「每天」。指定星期（如 `days=1,2,3`）表示「自定义」，七天全选也是「自定义」。法定工作日写 `days=workday`，法定节假日写 `days=holiday`。改写规则时如果日期设置被改掉，返回结果里会带上 `warnings` 提醒；卡片的坐标和简化显示状态会自动保留。完整语法见 [规则文本格式](.agents/skills/mijia-automation/references/rule-text-format.md)。
 
 ## MCP 工具列表
 

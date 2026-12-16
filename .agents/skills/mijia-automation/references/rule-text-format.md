@@ -46,7 +46,21 @@
 - **变量**：`$名` 是全局变量，`$R.名` 是本规则变量，`$作用域.名` 是其他作用域的变量。
 - **时长**单位：`ms`、`s`、`min`、`h`。`h` 写入为原生编辑器的单位 `hour`（`cfg.unit:"hour"`），读回仍显示为 `h`；旧规则里保存的 `cfg.unit:"h"` 也能原样读写。`last`（statusLast）的时长必须大于 0，`eventSequence` 的 `timeout` 也不能为 0，网关不接受，解析时就会报错。
 - **日出日落偏移**必须是整数分钟（如 `sunset -30`），写小数会报错。
-- **日期过滤**（`range`、`at`、`sunset`/`sunrise` 通用）：不写 `days=` 为每天（`filter:{day:[0..6]}`）；`days=1,2,3` 为每周几（0=周日）；`days=workday` 为法定工作日（`filter:{inHoliday:false}`），`days=holiday` 为法定节假日（`filter:{inHoliday:true}`），与米家 App 的选项一致。改写已有定时节点时务必带上原来的 `days=`，否则会变成每天；`mijia_patch_graph` / `mijia_put_graph_text` 发现日期过滤语义变化时会在返回值 `warnings` 里提示。
+
+## 日期过滤
+
+`range`、`at`、`sunrise` 和 `sunset` 共用以下选项。`day` 与 `inHoliday` 不能同时出现。
+
+| 米家 App 选项 | 紧凑文本 | `props.filter` |
+|---|---|---|
+| 每天 | 省略 `days=` | `{}` |
+| 自定义（例：周一至周三） | `days=1,2,3` | `{"day":[1,2,3]}` |
+| 法定工作日 | `days=workday` | `{"inHoliday":false}` |
+| 法定节假日 | `days=holiday` | `{"inHoliday":true}` |
+
+星期编号从 0（周日）到 6（周六）。`r range 12:00:00-02:00:00` 表示「每天」；加上 `days=0,1,2,3,4,5,6` 则是「自定义」七天全选。执行日期相同，但原生编辑器区分这两种设置。
+
+只改时间时，保留读到的 `days=` 或 `+{...}`。旧版导出的文本可能省略了七天全选的 `days=`，升级后写回旧文件前请对照新读取的文本。`mijia_patch_graph` / `mijia_put_graph_text` 会在 `warnings` 中提示日期设置的变化。
 
 ## 连线
 
