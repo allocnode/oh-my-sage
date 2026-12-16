@@ -118,15 +118,18 @@ curl -s http://<服务器 IP>:3790/healthz   # {"ok":true,...} 即启动成功
 }
 ```
 
-部分客户端把 server 放在自己的键下，字段名也略有不同。以 OpenCode 为例，同样一个 stdio server 写成：
+部分客户端把 server 放在自己的键下，字段名也略有不同。以 OpenCode 2 为例，同样一个 stdio server 写成：
 
 ```json
 {
   "mcp": {
-    "oh-my-sage": {
-      "type": "local",
-      "command": ["npx", "-y", "oh-my-sage-mcp"],
-      "environment": { "GATEWAY_URL": "http://<网关 IP>" }
+    "servers": {
+      "oh-my-sage": {
+        "type": "local",
+        "command": ["npx", "-y", "oh-my-sage-mcp"],
+        "environment": { "GATEWAY_URL": "http://<网关 IP>" },
+        "codemode": true
+      }
     }
   }
 }
@@ -153,22 +156,40 @@ curl -s http://<服务器 IP>:3790/healthz   # {"ok":true,...} 即启动成功
 
 若客户端的 HTTP 配置字段名不同（如 `serverUrl`、`transport` 等），按该客户端文档对应填写；需要鉴权时把 token 放进 `headers`，未设置 token 时（本机常驻默认不设）去掉 `headers`。
 
-OpenCode 的写法：
+OpenCode 2 的写法：
 
 ```json
 {
   "mcp": {
-    "oh-my-sage": {
-      "type": "remote",
-      "url": "http://<服务器 IP>:3790/mcp",
-      "oauth": false,
-      "headers": { "Authorization": "Bearer <访问密码>" }
+    "servers": {
+      "oh-my-sage": {
+        "type": "remote",
+        "url": "http://<服务器 IP>:3790/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:OH_MY_SAGE_TOKEN}" },
+        "codemode": true
+      }
     }
   }
 }
 ```
 
-部署在私有服务器时，地址里用的主机名或 IP 必须列入 `MCP_ALLOWED_HOSTS`。
+部署在私有服务器时，地址里用的主机名或 IP 必须列入 `MCP_ALLOWED_HOSTS`。上例中 `OH_MY_SAGE_TOKEN` 是客户端读取的环境变量，值为服务端设置的访问密码；本机常驻未设密码时删掉 `headers`。
+
+### 结构化结果与 Code Mode
+
+`oh-my-sage` 通过标准 MCP `tools/list` 声明每个工具的输入和返回字段。成功时从 `structuredContent` 读取对象，`content` 仍提供文本。`response_format` 只切换文本格式。文本预览被截断时，对象仍可用；读取结果的对象超过 1,000,000 字节时，工具返回 `isError` 和缩小查询范围的提示。写入结果过大时返回 `truncated: true` 的简短回执，先核对状态，避免重复提交。
+
+[OpenCode 2 的 Code Mode](https://opencode.ai/docs/mcp-servers/#permissions) 由客户端提供。上例显式指定 `codemode: true`，避免客户端插件把工具切回直接调用。客户端需要允许 `execute`。更新服务后，刷新客户端的 MCP 工具列表。
+
+在 OpenCode 的 `execute` 中，先用 `search({ namespace: "oh-my-sage", query: "mijia_get_graphs" })` 查看签名，再按返回的路径调用。名称中的连字符需要用方括号。比如只把启用的规则名返回到对话：
+
+```js
+const { graphs } = await tools["oh-my-sage"].mijia_get_graphs({});
+return graphs.filter(rule => rule.enable).map(rule => rule.name);
+```
+
+这里直接得到结构化对象，无需解析 Markdown。其他客户端按各自的工具调用方式使用同一组 `mijia_*` 工具。
 
 ---
 

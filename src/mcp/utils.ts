@@ -15,7 +15,7 @@ export const ResponseFormatSchema = z.enum(["markdown", "json"]);
 
 /** 单个工具结果文本的硬上限（UTF-8 字节） */
 export const MAX_RESULT_BYTES = 40_000;
-/** structuredContent 的安全上限：仅超过该字节数（如原始 API 返回 MB 级数据）时省略 */
+/** Maximum serialized size of structuredContent, in UTF-8 bytes. */
 export const MAX_STRUCTURED_BYTES = 1_000_000;
 /** 默认截断提示 */
 export const DEFAULT_TRUNCATION_HINT = "请缩小查询范围后重试";
@@ -69,36 +69,47 @@ export interface TextResultOptions {
   maxBytes?: number;
 }
 
-/**
- * 统一的工具结果构造：文本截断 + structuredContent。
- * 文本始终受 MAX_RESULT_BYTES 限制；structuredContent 默认总是附带（code mode 直接拿到对象），
- * 仅在序列化后超过 MAX_STRUCTURED_BYTES 时省略。错误结果只返回 content。
- */
+// A tool with an outputSchema must return structuredContent on success. A truncated
+// string is not a usable substitute for a list or a graph in a client program.
 export function textResult(
   text: string,
   structured?: Record<string, unknown>,
   isError?: boolean,
   options: TextResultOptions = {}
 ): CallToolResult {
-  const result: CallToolResult = {
-    content: [{ type: "text", text: capText(text, options.hint, options.maxBytes) }],
-  };
-  if (isError) {
-    result.isError = true;
-    return result;
+  if (!isError && structured !== undefined && byteLength(formatJson(structured)) > MAX_STRUCTURED_BYTES) {
+    const message = `Error: 结构化结果超过 ${MAX_STRUCTURED_BYTES} 字节。${options.hint ?? DEFAULT_TRUNCATION_HINT}`;
+    return { isError: true, content: [{ type: "text", text: capText(message, options.hint, options.maxBytes) }] };
   }
-  if (structured !== undefined) {
-    const serialized = JSON.stringify(structured);
-    if (serialized !== undefined && byteLength(serialized) <= MAX_STRUCTURED_BYTES) {
-      result.structuredContent = structured;
-    }
-  }
-  return result;
+  const content = [{ type: "text" as const, text: capText(text, options.hint, options.maxBytes) }];
+  if (isError) return { content, isError: true };
+  return structured === undefined ? { content } : { content, structuredContent: structured };
 }
 
 /** 紧凑 JSON 结果 */
 export function jsonResult(data: Record<string, unknown>, options: TextResultOptions = {}): CallToolResult {
   return textResult(formatJson(data), data, false, options);
+}
+
+// A write may already have taken effect. Never turn a large diff, rule text or
+// variable value into an apparent failure that invites a duplicate submission.
+const WRITE_HINT = "结果过大，请先查询状态，不要重复提交";
+export const WriteReceiptSchema = z.object({ truncated: z.literal(true).optional().describe(WRITE_HINT) });
+
+export function writeResult(data: Record<string, unknown>, text?: string): CallToolResult {
+  const json = formatJson(data);
+  if (byteLength(json) <= MAX_STRUCTURED_BYTES) {
+    return { content: [{ type: "text", text: capText(text ?? json, WRITE_HINT) }], structuredContent: data };
+  }
+  const receipt: Record<string, unknown> = { truncated: true };
+  for (const key of ["success", "connected", "id", "scope", "graphId", "draftId", "hash", "layoutHash", "nodeCount", "enable"]) {
+    const value = data[key];
+    if (typeof value === "boolean" || typeof value === "number" || (typeof value === "string" && value.length <= 256)) {
+      receipt[key] = value;
+    }
+  }
+  if (typeof data.message === "string") receipt.message = `${capText(data.message, WRITE_HINT, 1024)}。${WRITE_HINT}`;
+  return jsonResult(receipt);
 }
 
 /** 错误结果（仅 content） */
@@ -508,5 +519,6 @@ export function formatVariableListMarkdown(
 
 /** 校验条目精简为 {nodeId, type, message} */
 export function compactIssues(items: Array<{ nodeId: string; type: string; message: string }>): Array<{ nodeId: string; type: string; message: string }> {
-  return items.map(({ nodeId, type, message }) => ({ nodeId, type, message }));
+  // A graph submitted for validation can itself contain missing or non-string IDs.
+  return items.map(({ nodeId, type, message }) => ({ nodeId: String(nodeId ?? "(empty)"), type, message }));
 }

@@ -11,6 +11,8 @@ import {
   formatJson,
   textResult,
   jsonResult,
+  writeResult,
+  WriteReceiptSchema,
   errorResult,
   formatVariableListMarkdown,
 } from "../utils.js";
@@ -32,6 +34,9 @@ export const CreateVariableInputSchema = CreateVariableToolInputSchema
   );
 
 const VARIABLE_HINT = "变量过多，请用 mijia_get_variable_value 按 id 单独查询";
+const VariableValue = z.union([z.number(), z.string()]);
+const VariableRef = z.object({ id: z.string(), scope: z.string() });
+const VariableWrite = WriteReceiptSchema.extend({ success: z.literal(true), id: z.string().optional(), scope: z.string().optional() });
 
 /** 把核心层返回值包装为对象，便于作为 structuredContent */
 function asRecord(data: unknown): Record<string, unknown> {
@@ -47,6 +52,13 @@ export function registerVariableTools(
     "mijia_get_variables",
     {
       title: "获取变量列表",
+      outputSchema: z.object({
+        count: z.number(), scope: z.string(),
+        variables: z.array(z.object({
+          id: z.string().optional(), scope: z.string().optional(), type: z.string().optional(), value: VariableValue.optional(),
+          userData: z.object({ name: z.string().optional() }).passthrough().optional(),
+        }).passthrough()),
+      }),
       description: `获取自动化变量列表。
 
 变量可用于规则间的数据传递和状态存储。
@@ -87,6 +99,7 @@ export function registerVariableTools(
     "mijia_set_variable",
     {
       title: "设置变量值",
+      outputSchema: VariableWrite.extend({ value: VariableValue.optional() }),
       description: `设置自动化变量的值。
 
 参数：
@@ -111,7 +124,7 @@ export function registerVariableTools(
         const result = await setVariable(gatewayManager.gateway!, id, value, scope);
         if (!result.success) return errorResult(new Error(result.error), "set_variable");
 
-        return textResult(result.message || `变量 ${id} 已更新为 ${value}`, { success: true, id, value, scope });
+        return writeResult({ success: true, id, value, scope }, result.message || `变量 ${id} 已更新为 ${value}`);
       } catch (error) {
         return errorResult(error, "set_variable");
       }
@@ -123,6 +136,7 @@ export function registerVariableTools(
     "mijia_create_variable",
     {
       title: "创建变量",
+      outputSchema: VariableWrite.extend({ type: z.enum(["number", "string"]).optional(), value: VariableValue.optional() }),
       description: `创建一个新的自动化变量。
 
 注意：网关要求 id 必须是纯字母数字（不能含下划线、连字符或中文），否则返回 "Invalid id format"。
@@ -152,7 +166,7 @@ export function registerVariableTools(
         const result = await createVariable(gatewayManager.gateway!, input.id, input.type, input.value, input.name, input.scope);
         if (!result.success) return errorResult(new Error(result.error), "create_variable");
 
-        return textResult(result.message || `变量 ${id} 创建成功`, { success: true, id, type, value: input.value, scope: input.scope });
+        return writeResult({ success: true, id, type, value: input.value, scope: input.scope }, result.message || `变量 ${id} 创建成功`);
       } catch (error) {
         return errorResult(error, "create_variable");
       }
@@ -164,6 +178,7 @@ export function registerVariableTools(
     "mijia_delete_variable",
     {
       title: "删除变量",
+      outputSchema: VariableWrite,
       description: `删除一个自动化变量。删除前会扫描全部规则；仍被引用或无法完成引用检查时会拒绝删除。
 
 参数：
@@ -186,7 +201,7 @@ export function registerVariableTools(
         const result = await deleteVariable(gatewayManager.gateway!, id, scope);
         if (!result.success) return errorResult(new Error(result.error), "delete_variable");
 
-        return textResult(result.message || `变量 ${id} 删除成功`, { success: true, id, scope });
+        return writeResult({ success: true, id, scope }, result.message || `变量 ${id} 删除成功`);
       } catch (error) {
         return errorResult(error, "delete_variable");
       }
@@ -198,6 +213,7 @@ export function registerVariableTools(
     "mijia_get_variable_value",
     {
       title: "获取变量当前值",
+      outputSchema: VariableRef.extend({ value: VariableValue }),
       description: `获取单个变量的当前值。
 
 参数：
@@ -232,6 +248,7 @@ export function registerVariableTools(
     "mijia_get_variable_config",
     {
       title: "获取变量配置",
+      outputSchema: VariableRef.extend({ config: z.unknown() }),
       description: `获取单个变量的配置（类型、显示名称等）。
 
 参数：

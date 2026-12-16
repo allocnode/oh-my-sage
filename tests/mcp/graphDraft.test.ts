@@ -217,12 +217,14 @@ test('mijia_graph_draft_commit：提交期间草稿被丢弃仍返回已创建�
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     try {
         await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+        await client.listTools();
         draftId = drafts.begin({ name: '草稿规则', enable: false });
         drafts.append(draftId, [node('start')]);
         const result = await client.callTool({ name: 'mijia_graph_draft_commit', arguments: { draftId } });
         assert.notEqual(result.isError, true, JSON.stringify(result));
         const text = (result.content as Array<{ text: string }>)[0].text;
         const data = JSON.parse(text);
+        assert.deepEqual(result.structuredContent, data);
         assert.match(data.graphId, /^\d{13}$/);
         assert.equal(data.nodeCount, 1);
         assert.match(data.note, /已被丢弃或过期/);

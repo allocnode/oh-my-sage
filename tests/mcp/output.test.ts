@@ -18,6 +18,7 @@ import {
     shapeGraphOutput,
     summarizeDevice,
     textResult,
+    writeResult,
 } from '../../src/mcp/utils';
 
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
@@ -72,7 +73,7 @@ test('capText 支持更小的自定义上限，但不超过全局上限', () => 
     assert.ok(bytes(capText('d'.repeat(MAX_RESULT_BYTES * 2), 'h', MAX_RESULT_BYTES * 2)) <= MAX_RESULT_BYTES);
 });
 
-test('textResult 默认附带 structuredContent，仅超过 1 MB 省略，错误结果只返回 content', () => {
+test('textResult provides structured results and fails oversized reads without returning partial data', () => {
     const small = textResult('ok', { a: 1 });
     assert.deepEqual(small.structuredContent, { a: 1 });
     assert.equal(small.isError, undefined);
@@ -81,14 +82,29 @@ test('textResult 默认附带 structuredContent，仅超过 1 MB 省略，错误
     assert.ok(bytes(JSON.stringify(medium)) > 10_000);
     assert.deepEqual(textResult('ok', medium).structuredContent, medium);
 
-    const big = { data: 'z'.repeat(MAX_STRUCTURED_BYTES) };
-    const omitted = textResult('ok', big);
-    assert.equal(omitted.structuredContent, undefined);
+    const data = 'z'.repeat(MAX_STRUCTURED_BYTES - bytes('{"data":""}'));
+    assert.deepEqual(textResult('ok', { data }).structuredContent, { data });
+    const oversized = textResult('partial payload', { data: data + 'x' }, false, { hint: 'Use focus' });
+    assert.equal(oversized.structuredContent, undefined);
+    assert.equal(oversized.isError, true);
+    assert.match(firstText(oversized), /1000000.*Use focus/);
+    assert.doesNotMatch(firstText(oversized), /partial payload/);
 
     const error = textResult('Error: boom', { a: 1 }, true);
     assert.equal(error.isError, true);
     assert.equal(error.structuredContent, undefined);
     assert.equal(firstText(error), 'Error: boom');
+});
+
+test('oversized writes retain identifiers and hashes without reporting a failed operation', () => {
+    const receipt = { graphId: 'g', hash: 'after', layoutHash: 'pos', nodeCount: 12 };
+    const result = writeResult({ ...receipt, message: 'saved', text: 'X'.repeat(MAX_STRUCTURED_BYTES) });
+    assert.notEqual(result.isError, true);
+    assert.equal(result.structuredContent?.truncated, true);
+    assert.match(String(result.structuredContent?.message), /^saved.*不要重复提交/);
+    assert.deepEqual(JSON.parse(firstText(result)), result.structuredContent);
+    assert.equal(result.structuredContent?.text, undefined);
+    for (const [key, value] of Object.entries(receipt)) assert.equal(result.structuredContent?.[key], value);
 });
 
 test('textResult 对文本应用上限', () => {

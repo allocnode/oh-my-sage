@@ -56,10 +56,12 @@ export function createServer(
   const config = getConfig(userConfig);
   const manager = gatewayManager ?? createGatewayManager({ connectTimeout: config.connectTimeout });
 
-  const server = new McpServer({
-    name: SERVER_NAME,
-    version: SERVER_VERSION,
-  });
+  const server = new McpServer(
+    { name: SERVER_NAME, version: SERVER_VERSION },
+    {
+      instructions: "米家设备、自动化规则和变量：查找 mijia_* 工具。先用 mijia_status 检查连接，已连接时直接复用。优先读取结构化结果，校验是否通过看 valid。",
+    }
+  );
 
   // 注册所有工具
   registerAuthTools(server, manager, config);

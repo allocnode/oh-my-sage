@@ -21,6 +21,21 @@ import {
 
 const DEVICE_HINT = "可用 siids 只看指定服务，或减少 dids 数量";
 
+const DeviceListItem = z.object({
+  did: z.string(), name: z.string().optional(), modelName: z.string().optional(),
+  online: z.boolean().optional(), roomName: z.string().optional(),
+});
+
+// Summary and full MIOT records share identifiers, but use different formats for
+// capabilities. Keep the vendor-specific fields in both formats.
+const DeviceDetail = DeviceListItem.extend({
+  found: z.boolean(), model: z.string().optional(), urn: z.string().optional(), specError: z.string().optional(),
+  properties: z.array(z.object({ siid: z.number(), piid: z.number(), desc: z.string(), dtype: z.string() }).passthrough()).optional(),
+  events: z.array(z.object({ siid: z.number(), eiid: z.number(), desc: z.string() }).passthrough()).optional(),
+  actions: z.array(z.object({ siid: z.number(), aiid: z.number().optional(), desc: z.string() }).passthrough()).optional(),
+  triggers: z.array(z.record(z.unknown())).optional(), readable: z.array(z.record(z.unknown())).optional(),
+});
+
 export function registerDeviceTools(
   server: McpServer,
   gatewayManager: GatewayManager
@@ -30,6 +45,7 @@ export function registerDeviceTools(
     "mijia_get_devices",
     {
       title: "获取设备列表",
+      outputSchema: z.object({ count: z.number(), devices: z.array(DeviceListItem) }),
       description: `获取已连接网关下的所有设备列表。
 
 Returns（紧凑）：
@@ -71,6 +87,7 @@ Error Handling:
     "mijia_get_device",
     {
       title: "获取设备详情",
+      outputSchema: z.object({ count: z.number(), notFound: z.array(z.string()), devices: z.array(DeviceDetail) }),
       description: `获取指定设备的详细信息，包括 MIOT Spec 能力定义。
 
 默认 detail="summary"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。
@@ -134,6 +151,19 @@ Error Handling:
     "mijia_find_device_usage",
     {
       title: "查询设备被哪些自动化规则引用",
+      outputSchema: z.object({
+        devices: z.array(z.object({
+          did: z.string(), name: z.string(), found: z.boolean(), nodeCount: z.number(),
+          graphs: z.array(z.object({
+            graphId: z.string(), name: z.string(), enable: z.boolean(),
+            nodes: z.array(z.object({
+              nodeId: z.string(), nodeType: z.string(), role: z.enum(["trigger", "read", "write"]), target: z.string(),
+            })),
+          })),
+        })),
+        orphans: z.array(z.object({ did: z.string(), graphs: z.array(z.string()) })),
+        scannedGraphs: z.number(), unreadableGraphs: z.array(z.string()),
+      }),
       description: `一次扫描全部自动化规则，找出引用了指定设备的规则和节点。
 
 替代逐条 mijia_get_graph 翻查。更换、拆除、排查设备前先用本工具确认影响范围。
