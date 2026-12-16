@@ -40,9 +40,9 @@ function rawRequest(port: number, options: http.RequestOptions, body?: string): 
     });
 }
 
-async function connectClient(server: RunningHttpServer): Promise<Client> {
+async function connectClient(server: RunningHttpServer, query = ''): Promise<Client> {
     const client = new Client({ name: 'http-test', version: '0.0.0' });
-    const transport = new StreamableHTTPClientTransport(new URL(server.url), {
+    const transport = new StreamableHTTPClientTransport(new URL(server.url + query), {
         requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
     });
     await client.connect(transport);
@@ -113,11 +113,13 @@ test('HTTP 传输：健康检查、认证、Host 校验、并发与共享网关�
         });
 
         await t.test('SDK 客户端列出工具并并发 50 次 mijia_status', async () => {
-            const client = await connectClient(server);
+            // Clients providing their own Code Mode can request the original MCP tools.
+            const client = await connectClient(server, '?codemode=false');
             clients.push(client);
             const { tools } = await client.listTools();
-            assert.ok(tools.length >= 20, `工具数量过少: ${tools.length}`);
-            assert.ok(tools.some((tool) => tool.name === 'mijia_status'));
+            assert.equal(tools.length, 32);
+            const status = tools.find((tool) => tool.name === 'mijia_status');
+            assert.deepEqual(status?.outputSchema?.required, ['connected']);
             const results = await Promise.all(
                 Array.from({ length: 50 }, () => client.callTool({ name: 'mijia_status', arguments: {} }))
             );

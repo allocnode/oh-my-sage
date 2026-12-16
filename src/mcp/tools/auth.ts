@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { GatewayManager } from "../../core/gateway/manager.js";
 import { getConfig, type Config } from "../config.js";
-import { formatJson, textResult } from "../utils.js";
+import { formatJson, textResult, writeResult, WriteReceiptSchema } from "../utils.js";
 
 export function registerAuthTools(
   server: McpServer,
@@ -18,6 +18,7 @@ export function registerAuthTools(
     "mijia_auth",
     {
       title: "连接米家网关",
+      outputSchema: WriteReceiptSchema.extend({ success: z.literal(true), connected: z.literal(true), gateway_url: z.string().optional() }),
       description: `连接米家网关并建立认证 Session。
 
 此工具必须在调用其他任何工具之前调用，用于建立与米家网关的安全连接。
@@ -76,9 +77,9 @@ Error Handling:
         }
         // reconnect=false 时在登录队列里再确认一次：排在另一次登录之后时不重复消耗登录码
         await gatewayManager.connect(passcode, url, { skipIfConnected: !reconnect });
-        return textResult(
-          formatJson({ success: true, message: "连接成功", gateway_url: url }),
-          { success: true, connected: true, gateway_url: url }
+        return writeResult(
+          { success: true, connected: true, gateway_url: url },
+          formatJson({ success: true, message: "连接成功", gateway_url: url })
         );
       } catch (error) {
         const connected = gatewayManager.isConnected();
@@ -100,6 +101,7 @@ Error Handling:
     "mijia_disconnect",
     {
       title: "断开网关连接",
+      outputSchema: z.object({ success: z.literal(true), connected: z.literal(false) }),
       description: `断开与米家网关的连接。
 
 仅在用户明确要求断开时调用；完成任务后不要调用。
@@ -128,6 +130,9 @@ HTTP 常驻模式下所有客户端共享这一个连接，断开会让所有客
     "mijia_status",
     {
       title: "检查连接状态",
+      outputSchema: z.object({
+        connected: z.boolean(), responsive: z.boolean().optional(), latencyMs: z.number().optional(), error: z.string().optional(),
+      }),
       description: `检查与米家网关的连接状态。
 
 已连接时可直接调用其他工具，无需 mijia_auth；未连接时需向用户索取新的登录码后调用 mijia_auth。

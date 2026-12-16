@@ -16,6 +16,7 @@ export function registerMiscTools(
     "mijia_call_api",
     {
       title: "调用原始网关 API",
+      outputSchema: z.object({ method: z.string(), params: z.record(z.unknown()), result: z.unknown() }),
       description: `维护/排障用：直接调用米家网关原始 API 方法。
 
 只允许调用代码中明确列出的只读方法；写入、删除、恢复以及未知方法都会被拒绝。

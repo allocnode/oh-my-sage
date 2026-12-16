@@ -29,6 +29,8 @@ import {
   ResponseFormatSchema,
   textResult,
   jsonResult,
+  writeResult,
+  WriteReceiptSchema,
   errorResult,
   handleError,
   formatGraphListMarkdown,
@@ -74,6 +76,32 @@ const LayoutOptionsSchema = z.object({
 });
 const VALIDATE_HINT = "错误过多，请先修复前面的错误后重新校验";
 
+const validationIssues = () => z.array(z.object({ nodeId: z.string(), type: z.string(), message: z.string() }));
+const ValidationOutput = z.object({
+  valid: z.boolean(), errorCount: z.number(), warningCount: z.number(), errors: validationIssues(), warnings: validationIssues(),
+});
+
+// A no-op patch returns just graphId and message. An oversized write also omits
+// the body but retains a small receipt instead of suggesting the write failed.
+const ChangeOutput = WriteReceiptSchema.extend({
+  graphId: z.string().optional(), message: z.string(), hash: z.string().optional(), layoutHash: z.string().optional(),
+  nodeCount: z.number().optional(), name: z.string().optional(), enable: z.boolean().optional(),
+  added: z.array(z.string()).optional(), changed: z.array(z.string()).optional(), removed: z.array(z.string()).optional(),
+  placed: z.array(z.string()).optional(), moved: z.array(z.string()).optional(), noteChanged: z.boolean().optional(),
+  createdVariables: z.array(z.string()).optional(), warnings: z.array(z.string()).optional(), diff: z.string().optional(),
+  layout: z.object({
+    overlaps: z.array(z.array(z.string())), possibleOverlaps: z.number(), edgesThroughCards: z.number(),
+    crossings: z.number(), regions: z.number(), savedPositionsVerified: z.boolean().optional(), note: z.string(),
+  }).optional(),
+});
+const CreatedOutput = WriteReceiptSchema.extend({
+  graphId: z.string(), message: z.string(), warnings: z.array(z.string()).optional(),
+});
+const DraftOutput = z.object({
+  draftId: z.string(), status: z.enum(["building", "committing", "committed"]), name: z.string(), nodeCount: z.number(),
+  nodeIds: z.array(z.string()), graphId: z.string().optional(), updatedAt: z.number(), expiresAt: z.number(),
+});
+
 /** 缺少 cfg 时补一个默认 cfg，便于只传 {id, nodes} 校验 */
 function withDefaultCfg(graph: { id: string; nodes: unknown[]; cfg?: unknown }): Graph {
   const cfg = (graph.cfg && typeof graph.cfg === "object" ? graph.cfg : {
@@ -116,6 +144,7 @@ export function registerGraphTools(
     "mijia_validate_graph_capabilities",
     {
       title: "校验规则设备能力",
+      outputSchema: ValidationOutput.extend({ inspectedDeviceCount: z.number(), inspectedUrnCount: z.number() }),
       description: `根据真实 MIOT Spec 校验规则的 DID、URN、字段权限、类型、枚举值、数值范围以及变量引用。创建或更新设备节点前必须先通过本校验和 mijia_validate_graph。
 
 二选一：
@@ -166,6 +195,9 @@ export function registerGraphTools(
     "mijia_get_graphs",
     {
       title: "获取规则列表",
+      outputSchema: z.object({
+        count: z.number(), graphs: z.array(z.object({ id: z.string(), name: z.string(), enable: z.boolean() })),
+      }),
       description: `获取所有自动化规则的列表。
 
 返回（紧凑）：
@@ -204,6 +236,14 @@ export function registerGraphTools(
     "mijia_get_graph",
     {
       title: "获取规则详情",
+      outputSchema: z.object({
+        hash: z.string(), layoutHash: z.string().optional(), unchanged: z.literal(true).optional(),
+        id: z.string().optional(), name: z.string().optional(), enable: z.boolean().optional(), nodeCount: z.number().optional(),
+        text: z.string().optional(), note: z.string().optional(), noteIds: z.array(z.string()).optional(),
+        missingIds: z.array(z.string()).optional(),
+        nodes: z.array(z.object({ id: z.string(), type: z.string() }).passthrough()).optional(),
+        graph: z.object({ id: z.string(), cfg: z.record(z.unknown()), nodes: z.array(z.record(z.unknown())) }).passthrough().optional(),
+      }),
       description: `获取指定自动化规则，并返回 hash（修改时传给 baseHash 防止覆盖他人修改）。
 
   - format="text"（推荐）：紧凑文本，一行一个节点，备注为 Markdown；体积约为 JSON 摘要的一半，可直接用于 mijia_patch_graph 的 add/replace 和 mijia_put_graph_text。语法见 mijia-automation Skill 的 references/rule-text-format.md。
@@ -262,6 +302,7 @@ export function registerGraphTools(
     "mijia_patch_graph",
     {
       title: "增量修改自动化规则",
+      outputSchema: ChangeOutput,
       description: `修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验和写入（写入后不再回读，verifyLayout=true 时回读确认坐标）。
 
   - baseHash: mijia_get_graph 返回的 hash，规则已被他人修改时拒绝写入
@@ -328,14 +369,14 @@ export function registerGraphTools(
           if (typeof variable.value !== variable.type) return textResult(`Error: 变量 ${variable.id} 的初始值类型必须是 ${variable.type} (patch_graph)`, undefined, true);
         }
         const hasChange = Boolean(add || replace || merge?.length || removeIds?.length || note?.length || variables?.length || upsert?.length || (positions && Object.keys(positions).length) || layout?.mode === "full" || name !== undefined || enable !== undefined);
-        if (!hasChange) return jsonResult({ graphId: id, message: "无变化" });
+        if (!hasChange) return writeResult({ graphId: id, message: "无变化" });
         // 名称与启用状态随节点改动一起写入，只调用一次 setGraph
         const result = await patchGraphV2(gatewayManager.gateway!, id, {
           baseHash, baseLayoutHash, add, replace, merge, removeIds, note, noteId, upsert, positions, layout, verifyLayout, dryRun, name, enable,
           variables: variables as Array<{ id: string; scope: string; type: "number" | "string"; value: number | string; name?: string }> | undefined,
         });
         if (!result.success) return errorResult(new Error(result.error), "patch_graph");
-        return jsonResult({ ...result.data! }, { hint: "改动过多，请分批提交" });
+        return writeResult({ ...result.data! });
       } catch (error) {
         return errorResult(error, "patch_graph");
       }
@@ -347,6 +388,7 @@ export function registerGraphTools(
     "mijia_put_graph_text",
     {
       title: "用紧凑文本替换规则",
+      outputSchema: ChangeOutput.extend({ text: z.string().optional() }),
       description: `用一份完整的紧凑文本（mijia_get_graph format=text 的格式）替换规则内容，是「规则文件」工作流的服务端：本地 .rule 文件改完后由 scripts/rules.mjs push 调用。
 
 服务端解析文本、按差异计算新增/修改/删除、创建 var 声明的变量、执行结构与能力校验、保留卡片坐标并给新卡片找空位后写入，返回改动明细、布局检查和写入后的规范文本。必须传 baseHash，网关上的规则在此期间被改过时拒绝写入。dryRun=true 只预览不写网关（不建变量），但结构、设备能力与变量校验和正式写入相同，本次 var 声明的变量视为已存在。`,
@@ -366,7 +408,7 @@ export function registerGraphTools(
         gatewayManager.ensureConnected();
         const result = await putGraphText(gatewayManager.gateway!, id, { text, baseHash, baseLayoutHash, layout, dryRun, verifyLayout });
         if (!result.success) return errorResult(new Error(result.error), "put_graph_text");
-        return jsonResult({ ...result.data! });
+        return writeResult({ ...result.data! });
       } catch (error) {
         return errorResult(error, "put_graph_text");
       }
@@ -378,6 +420,10 @@ export function registerGraphTools(
     "mijia_query_rules",
     {
       title: "跨规则查询节点",
+      outputSchema: z.object({
+        scanned: z.number(),
+        hits: z.array(z.object({ graphId: z.string(), name: z.string(), enable: z.boolean(), lines: z.string() })),
+      }),
       description: `在服务端扫描全部规则，只返回命中的节点（紧凑文本），不把整张规则传回对话。
 
 条件可组合（同时满足）：
@@ -414,6 +460,7 @@ export function registerGraphTools(
     "mijia_get_log",
     {
       title: "查看规则执行日志",
+      outputSchema: z.object({ total: z.number(), lines: z.string().optional(), counts: z.record(z.number()).optional() }),
       description: `读取网关执行日志并在服务端过滤，只返回需要的几行。网关日志只记录规则执行（连线触发和节点取值），不记录设备自身的上报。
 
   - graph: 规则ID；nodes: 只看这些节点
@@ -447,6 +494,7 @@ export function registerGraphTools(
     "mijia_create_graph",
     {
       title: "创建自动化规则",
+      outputSchema: CreatedOutput,
       description: `创建新的自动化规则。
 
 注意：在调用此工具前，你必须先阅读并理解 mijia-automation Skill 中的规则创建指南（使用 Skill 工具加载）。该 Skill 包含：
@@ -505,7 +553,7 @@ export function registerGraphTools(
         const result = await createGraph(gatewayManager.gateway!, { name, nodes: createNodes!, variables: createVariables, enable });
         if (!result.success) return errorResult(new Error(result.error), "create_graph");
 
-        return jsonResult({ graphId: result.data?.graphId, message: result.message, ...(result.data?.warnings ? { warnings: result.data.warnings } : {}) });
+        return writeResult({ graphId: result.data?.graphId, message: result.message, ...(result.data?.warnings ? { warnings: result.data.warnings } : {}) });
       } catch (error) {
         return errorResult(error, "create_graph");
       }
@@ -516,6 +564,7 @@ export function registerGraphTools(
     "mijia_graph_draft_begin",
     {
       title: "开始复杂规则草稿",
+      outputSchema: z.object({ draftId: z.string(), nodeCount: z.number(), message: z.string() }),
       description: "为复杂规则创建草稿。草稿保存在 MCP 所在机器当前用户的状态目录里（Windows 为 %LOCALAPPDATA%\\oh-my-sage，其他系统为 $XDG_STATE_HOME/oh-my-sage 或 ~/.local/state/oh-my-sage，可用 OH_MY_SAGE_STATE_DIR 指定），MCP 进程重启后仍可继续；30 分钟未改动自动过期。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。",
       inputSchema: z.object({
         name: z.string().min(1).describe("规则名称"),
@@ -538,6 +587,7 @@ export function registerGraphTools(
     "mijia_graph_draft_append",
     {
       title: "追加复杂规则节点",
+      outputSchema: z.object({ draftId: z.string(), nodeCount: z.number(), appended: z.number() }),
       description: "向规则草稿追加一小批节点。每个节点只需上传一次；建议每批 5 至 10 个节点，单批不超过 128 KiB。相同节点重试视为成功，内容变化时使用 edit。",
       inputSchema: z.object({
         draftId: z.string().uuid().describe("草稿 ID"),
@@ -559,6 +609,8 @@ export function registerGraphTools(
     "mijia_graph_draft_edit",
     {
       title: "编辑复杂规则草稿",
+      outputSchema: DraftOutput.partial({ name: true, nodeIds: true, status: true, updatedAt: true, expiresAt: true })
+        .extend(WriteReceiptSchema.shape),
       description: "按节点 ID 替换、增加或删除草稿节点。校验失败后只需修正相关节点，不必重传完整规则。",
       inputSchema: z.object({
         draftId: z.string().uuid().describe("草稿 ID"),
@@ -570,7 +622,7 @@ export function registerGraphTools(
     async ({ draftId, upsert = [], removeIds = [] }) => {
       try {
         const output = drafts.edit(draftId, upsert, removeIds);
-        return jsonResult({ ...output });
+        return writeResult({ ...output });
       } catch (error) {
         return errorResult(error, "graph_draft_edit");
       }
@@ -581,6 +633,7 @@ export function registerGraphTools(
     "mijia_graph_draft_status",
     {
       title: "查看复杂规则草稿状态",
+      outputSchema: DraftOutput,
       description: "返回草稿状态、节点数量、节点 ID、过期时间和已创建的规则 ID，不返回完整节点内容。",
       inputSchema: z.object({ draftId: z.string().uuid().describe("草稿 ID") }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -599,6 +652,7 @@ export function registerGraphTools(
     "mijia_graph_draft_commit",
     {
       title: "校验并提交复杂规则草稿",
+      outputSchema: CreatedOutput.extend({ nodeCount: z.number().optional(), note: z.string().optional() }),
       description: "仅传 draftId，服务端会对完整草稿执行结构校验、真实设备能力校验、自动布局和规则创建。成功后保留提交结果供幂等重试，失败时恢复为可编辑状态。",
       inputSchema: z.object({ draftId: z.string().uuid().describe("草稿 ID") }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -627,7 +681,7 @@ export function registerGraphTools(
         } catch (error) {
           note = `规则已创建，但草稿状态未能更新: ${error instanceof Error ? error.message : String(error)}；请以本次返回的 graphId 为准，不要重复提交`;
         }
-        return jsonResult({ graphId, nodeCount: summary?.nodeCount ?? commit.input!.nodes.length, message: result.message, ...warnings, ...(note ? { note } : {}) });
+        return writeResult({ graphId, nodeCount: summary?.nodeCount ?? commit.input!.nodes.length, message: result.message, ...warnings, ...(note ? { note } : {}) });
       } catch (error) {
         return textResult(restoreDraftError(draftId, commitToken, error), undefined, true);
       }
@@ -638,6 +692,7 @@ export function registerGraphTools(
     "mijia_graph_draft_discard",
     {
       title: "丢弃复杂规则草稿",
+      outputSchema: z.object({ draftId: z.string(), discarded: z.boolean() }),
       description: "丢弃尚未提交或已提交的临时草稿记录，不删除已创建的网关规则或变量。",
       inputSchema: z.object({ draftId: z.string().uuid().describe("草稿 ID") }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -657,6 +712,7 @@ export function registerGraphTools(
     "mijia_update_graph",
     {
       title: "更新自动化规则",
+      outputSchema: z.object({ success: z.literal(true) }),
       description: `更新现有自动化规则（兼容保留）。修改节点请优先使用 mijia_patch_graph，只发送变化的节点；本工具的 nodes 必须是完整节点列表，会整体替换。
 
 注意：如果更新 nodes 节点列表，你必须先阅读并理解 mijia-automation Skill 中的规则创建指南（使用 Skill 工具加载）。只更新名称或启用状态时无需加载 Skill。
@@ -699,6 +755,7 @@ export function registerGraphTools(
     "mijia_delete_graph",
     {
       title: "删除自动化规则",
+      outputSchema: WriteReceiptSchema.extend({ success: z.literal(true), id: z.string().optional() }),
       description: `删除指定的自动化规则，并清理对应的本规则变量作用域。
 
 此操作不可恢复，请确认后再执行。
@@ -721,7 +778,7 @@ export function registerGraphTools(
         const result = await deleteGraph(gatewayManager.gateway!, id);
         if (!result.success) return errorResult(new Error(result.error), "delete_graph");
 
-        return textResult(result.message || "删除成功", { success: true, id });
+        return writeResult({ success: true, id }, result.message || "删除成功");
       } catch (error) {
         return errorResult(error, "delete_graph");
       }
@@ -733,6 +790,7 @@ export function registerGraphTools(
     "mijia_toggle_graph",
     {
       title: "切换规则状态",
+      outputSchema: WriteReceiptSchema.extend({ success: z.literal(true), id: z.string().optional(), enable: z.boolean() }),
       description: `启用或禁用指定的自动化规则。
 
 参数：
@@ -755,7 +813,7 @@ export function registerGraphTools(
         const result = await toggleGraph(gatewayManager.gateway!, id, enable);
         if (!result.success) return errorResult(new Error(result.error), "toggle_graph");
 
-        return textResult(result.message || (enable ? "规则已启用 [启用]" : "规则已禁用 [禁用]"), { success: true, id, enable });
+        return writeResult({ success: true, id, enable }, result.message || (enable ? "规则已启用 [启用]" : "规则已禁用 [禁用]"));
       } catch (error) {
         return errorResult(error, "toggle_graph");
       }
@@ -767,6 +825,7 @@ export function registerGraphTools(
     "mijia_validate_graph",
     {
       title: "校验规则完整性",
+      outputSchema: ValidationOutput,
       description: `校验自动化规则的节点连接完整性（结构校验，不检查设备能力；设备与变量引用请用 mijia_validate_graph_capabilities）。
 
 注意：在调用此工具前，建议先阅读 mijia-automation Skill 了解节点构建规范（使用 Skill 工具加载）。
@@ -835,6 +894,16 @@ export function registerGraphTools(
     "mijia_check_layout",
     {
       title: "检查规则卡片布局",
+      outputSchema: z.object({
+        id: z.string(), layoutHash: z.string(), previewLayoutHash: z.string().optional(), nodeCount: z.number(),
+        placed: z.array(z.string()), moved: z.array(z.string()), missingPositions: z.array(z.string()),
+        overlaps: z.array(z.array(z.string())), overlapCount: z.number(),
+        possibleOverlaps: z.array(z.array(z.string())), possibleOverlapCount: z.number(),
+        edgesThroughCards: z.array(z.object({ from: z.string(), to: z.string(), cards: z.array(z.string()) })),
+        edgesThroughCardCount: z.number(), crossings: z.number(), backEdges: z.number(),
+        regions: z.array(z.object({ count: z.number(), first: z.string(), box: z.record(z.number()) })),
+        model: z.object({ sizes: z.string(), routes: z.string(), verifiedInNativeUi: z.boolean() }),
+      }),
       description: `只读检查规则的卡片布局，不写入网关。可检查已保存的规则（id），也可预览一次修改后的布局（id + positions，或 id + layout）。
 
 返回：

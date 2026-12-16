@@ -37,6 +37,8 @@ const names = tools.result.tools.map((t) => t.name);
 console.log('stdio server', init.result.serverInfo, 'tools', names.length);
 if (init.result.serverInfo.version !== process.argv[2]) fail('version mismatch');
 if (names.length !== 32) fail('expected 32 tools');
+if (!tools.result.tools.every(tool => tool.outputSchema?.type === 'object')) fail('missing output schema');
+if (status.result?.structuredContent?.connected !== false) fail('expected disconnected structured status');
 console.log('mijia_status', JSON.stringify(status.result.content?.[0]?.text ?? status.result).slice(0, 120));
 
 // ---------- http ----------
