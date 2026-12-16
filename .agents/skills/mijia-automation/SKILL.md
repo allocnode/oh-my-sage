@@ -232,7 +232,7 @@ MCP 模式下**创建**超过 10 个节点的复杂规则时，不要调用两�
 - **varChange**：只在值变化且比较为真时触发，比较本身就是过滤。
 - **modeSwitch**：输出端口 `output0..N`；空分支仍占一个模式轮次；外部会改设备状态时优先用状态查询链。
 - **用变量写设备属性**：数值属性 `dtype` 用 `number`，`min/max/step` 与属性范围一致；布尔属性 `dtype` 用 `boolean`，不带范围。`deviceInputSetVar` / `deviceGetSetVar` 的 `dtype` 用 `number`，不用 `int` / `float`。
-- **定时与时间段**：`filter` 三选一（每周几 / 法定工作日 / 法定节假日）；改写已有节点时保留原来的 `days=`，否则会变成每天。
+- **定时与时间段**：省略 `days=` 表示「每天」（`"filter": {}`）。指定星期是「自定义」，七天全选也一样。只改时间时保留原来的[日期过滤](references/rule-text-format.md#日期过滤)。
 - **delay**：`props.timeout` 是实际执行的整数毫秒；`cfg.unit` / `cfg.value` 只用于界面显示。
 
 ## 操作符与 dtype

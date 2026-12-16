@@ -1,6 +1,6 @@
 {
   "name": "oh-my-sage",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
