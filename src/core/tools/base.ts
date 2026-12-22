@@ -52,7 +52,13 @@ function isDeclaredConditionInput(node: GraphNode, port: string): boolean {
     return (node.type === 'logicOr' || node.type === 'logicAnd') && /^input\d+$/.test(port);
 }
 
-function reachesConditionInput(nodeId: string, nodeMap: Map<string, GraphNode>, visited: Set<string>): boolean {
+function isDeclaredDeviceOutputTrigger(node: GraphNode, port: string): boolean {
+    return node.type === 'deviceOutput'
+        && port === 'trigger'
+        && Object.prototype.hasOwnProperty.call(node.inputs || {}, port);
+}
+
+function reachesVerifiedLogicTarget(nodeId: string, nodeMap: Map<string, GraphNode>, visited: Set<string>): boolean {
     if (visited.has(nodeId)) return false;
     visited.add(nodeId);
 
@@ -63,9 +69,11 @@ function reachesConditionInput(nodeId: string, nodeMap: Map<string, GraphNode>, 
         const info = targetInfo(target);
         if (!info) continue;
         const targetNode = nodeMap.get(info.id);
-        if (!targetNode || !isDeclaredConditionInput(targetNode, info.port)) continue;
+        if (!targetNode) continue;
+        if (isDeclaredDeviceOutputTrigger(targetNode, info.port)) return true;
+        if (!isDeclaredConditionInput(targetNode, info.port)) continue;
         if (targetNode.type === 'condition') return true;
-        if (reachesConditionInput(targetNode.id, nodeMap, new Set(visited))) return true;
+        if (reachesVerifiedLogicTarget(targetNode.id, nodeMap, new Set(visited))) return true;
     }
 
     return false;
@@ -79,7 +87,7 @@ function canAcceptStateCondition(target: string, nodeMap: Map<string, GraphNode>
     if (!targetNode || !STATE_CONDITION_INPUT_TYPES.has(targetNode.type)) return false;
     if (!isDeclaredConditionInput(targetNode, info.port)) return false;
 
-    return targetNode.type === 'condition' || reachesConditionInput(targetNode.id, nodeMap, new Set());
+    return targetNode.type === 'condition' || reachesVerifiedLogicTarget(targetNode.id, nodeMap, new Set());
 }
 
 export function validateGraph(graph: Graph): ValidationError[] {
@@ -203,7 +211,7 @@ export function validateGraph(graph: Graph): ValidationError[] {
             }
             for (const t of node.outputs?.output || []) {
                 if (!canAcceptStateCondition(t, nodeMap)) {
-                    errors.push({ nodeId: node.id, type: 'tr_wrong_target', level: 'error', message: `timeRange.output 只能连 condition.condition 或 logicOr/logicAnd/logicNot 的条件输入，当前连到 "${t}"` });
+                    errors.push({ nodeId: node.id, type: 'tr_wrong_target', level: 'error', message: `timeRange.output 只能连 condition.condition，或经 logicOr/logicAnd/logicNot 连到 condition.condition / deviceOutput.trigger，当前连到 "${t}"` });
                 }
             }
         }
