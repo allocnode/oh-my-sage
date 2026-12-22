@@ -139,3 +139,67 @@ test('范围 step 不是正数时只检查上下限', () => {
     assert.equal(validateGraphCapabilities([node], new Map([['fan', device]])).valid, true);
     assert.equal(validateGraphCapabilities([{ ...node, props: { ...node.props, value: 11 } }], new Map([['fan', device]])).valid, false);
 });
+
+test('同型号设备仅 URN 版本号不同时降级为 warning 并继续校验能力', () => {
+    const device = {
+        urn: 'urn:miot-spec-v2:device:light:0000A001:xiaomi-ceil01:3:0000C802',
+        properties: [
+            { siid: 2, piid: 1, desc: 'Switch Status', dtype: 'bool', access: ['read', 'write', 'notify'] },
+            { siid: 2, piid: 2, desc: 'Brightness', dtype: 'uint8', access: ['read', 'write', 'notify'], range: { min: 1, max: 100, step: 1 } },
+        ],
+        events: [],
+        actions: [],
+    };
+    const devices = new Map([['lamp1', device]]);
+    const baseNode = {
+        id: 'turnOn',
+        type: 'deviceOutput',
+        cfg: { urn: 'urn:miot-spec-v2:device:light:0000A001:xiaomi-ceil01:2:0000C802' },
+        inputs: { trigger: null },
+        outputs: { output: [] },
+    };
+
+    // 属性与值在当前 Spec 下仍兼容：通过校验并给出 urn_mismatch warning
+    const compat = validateGraphCapabilities([{ ...baseNode, props: { did: 'lamp1', siid: 2, piid: 1, value: true } }], devices);
+    assert.equal(compat.valid, true);
+    assert.equal(compat.errors.length, 0);
+    assert.equal(compat.warnings.length, 1);
+    assert.equal(compat.warnings[0].type, 'urn_mismatch');
+    assert.equal(compat.warnings[0].level, 'warn');
+    assert.match(compat.warnings[0].message, /xiaomi-ceil01:2:0000C802/);
+    assert.match(compat.warnings[0].message, /xiaomi-ceil01:3:0000C802/);
+
+    // 不带后缀的标准 7 段 URN 仅版本号不同同样降级为 warning
+    const sevenPartDevice = { ...device, urn: 'urn:miot-spec-v2:device:light:0000A001:xiaomi-ceil01:3' };
+    const sevenPartNode = { ...baseNode, cfg: { urn: 'urn:miot-spec-v2:device:light:0000A001:xiaomi-ceil01:2' }, props: { did: 'lamp1', siid: 2, piid: 1, value: true } };
+    const sevenPartReport = validateGraphCapabilities([sevenPartNode], new Map([['lamp1', sevenPartDevice]]));
+    assert.equal(sevenPartReport.valid, true);
+    assert.equal(sevenPartReport.warnings.length, 1);
+    assert.equal(sevenPartReport.warnings[0].type, 'urn_mismatch');
+
+    // 版本号不同且后续属性值不兼容：不再跳过能力校验，应报出具体越界错误
+    const outOfRange = validateGraphCapabilities([{ ...baseNode, props: { did: 'lamp1', siid: 2, piid: 2, value: 200 } }], devices);
+    assert.equal(outOfRange.valid, false);
+    assert.equal(outOfRange.warnings.length, 1);
+    assert.equal(outOfRange.errors.some((item) => item.type === 'action_input_range'), true);
+
+    // 不同设备型号或缺失 URN：仍作为 error 拦截
+    const wrongModel = validateGraphCapabilities([{
+        ...baseNode,
+        cfg: { urn: 'urn:miot-spec-v2:device:light:0000A001:xiaomi-other01:3:0000C802' },
+        props: { did: 'lamp1', siid: 2, piid: 1, value: true },
+    }], devices);
+    assert.equal(wrongModel.valid, false);
+    assert.equal(wrongModel.errors[0].type, 'urn_mismatch');
+    assert.equal(wrongModel.errors[0].level, 'error');
+    assert.match(wrongModel.errors[0].message, /xiaomi-other01:3:0000C802/);
+
+    const missingUrn = validateGraphCapabilities([{
+        ...baseNode,
+        cfg: {},
+        props: { did: 'lamp1', siid: 2, piid: 1, value: true },
+    }], devices);
+    assert.equal(missingUrn.valid, false);
+    assert.equal(missingUrn.errors[0].type, 'urn_mismatch');
+    assert.equal(missingUrn.errors[0].level, 'error');
+});
