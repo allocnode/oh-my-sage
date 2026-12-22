@@ -31,6 +31,24 @@ function error(node: GraphNode, type: string, message: string): ValidationError 
     return { nodeId: node.id, type, level: 'error', message };
 }
 
+function warning(node: GraphNode, type: string, message: string): ValidationError {
+    return { nodeId: node.id, type, level: 'warn', message };
+}
+
+/**
+ * 判断两个 MIOT 设备 URN 是否属于同一设备型号、仅 Spec 修订版本号不同。
+ * 格式：urn:miot-spec-v2:device:<type>:<uuid>:<vendor-model>:<version>[:<suffix>...]
+ */
+function isSameDeviceUrnRevisionDiff(nodeUrn: unknown, deviceUrn: string): boolean {
+    if (typeof nodeUrn !== 'string' || nodeUrn === deviceUrn) return false;
+    const nodeParts = nodeUrn.split(':');
+    const deviceParts = deviceUrn.split(':');
+    if (nodeParts.length < 7 || nodeParts.length !== deviceParts.length) return false;
+    if (nodeParts[0] !== 'urn' || nodeParts[1] !== 'miot-spec-v2' || nodeParts[2] !== 'device') return false;
+    if (!/^\d+$/.test(nodeParts[6]) || !/^\d+$/.test(deviceParts[6]) || nodeParts[6] === deviceParts[6]) return false;
+    return nodeParts.every((part, index) => index === 6 || part === deviceParts[index]);
+}
+
 function graphDtypeMatches(miot: string, graph: unknown, setVar: boolean): boolean {
     if (setVar && graph === 'number') return /^(u?int\d*|float)$/.test(miot);
     if (/^u?int\d*$/.test(miot)) return graph === 'int';
@@ -230,7 +248,14 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
         if (typeof did === 'string' && options.reportedDids?.has(did)) continue;
         if (typeof did !== 'string' || !devices.has(did)) { errors.push(error(node, 'unknown_device', `找不到设备 ${String(did)}`)); continue; }
         const device = devices.get(did)!;
-        if (node.cfg?.urn !== device.urn) { errors.push(error(node, 'urn_mismatch', `节点 URN 与设备 ${did} 的 URN 不一致`)); continue; }
+        if (node.cfg?.urn !== device.urn) {
+            if (isSameDeviceUrnRevisionDiff(node.cfg?.urn, device.urn)) {
+                warnings.push(warning(node, 'urn_mismatch', `节点 URN (${String(node.cfg?.urn)}) 与设备 ${did} 当前 URN (${device.urn}) 版本不同，按当前设备能力继续校验`));
+            } else {
+                errors.push(error(node, 'urn_mismatch', `节点 URN (${String(node.cfg?.urn ?? '缺失')}) 与设备 ${did} 的 URN (${device.urn}) 不一致`));
+                continue;
+            }
+        }
         const siid = props.siid;
         if (typeof siid !== 'number') { errors.push(error(node, 'missing_siid', '缺少 siid')); continue; }
         if ((node.type === 'deviceInput' || node.type === 'deviceInputSetVar') && typeof props.eiid === 'number') {
