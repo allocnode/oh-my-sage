@@ -51,6 +51,32 @@ test('timeRange 可以连接 logicOr、logicAnd 和 logicNot 的条件输入', (
     }
 });
 
+test('timeRange 经 logicAnd/logicNot 到达 deviceOutput.trigger 时不报错', () => {
+    const directAnd = graph([
+        node('range', 'timeRange', {}, { output: ['and1.input0'] }),
+        node('sensor', 'deviceInput', {}, { output: ['and1.input1'] }),
+        node('and1', 'logicAnd', { input0: null, input1: null }, { output: ['act.trigger'] }),
+        node('act', 'deviceOutput', { trigger: null }, { output: [] }),
+    ]);
+    const notThenAnd = graph([
+        node('range', 'timeRange', {}, { output: ['not1.input'] }),
+        node('not1', 'logicNot', { input: null }, { output: ['and1.input0'] }),
+        node('sensor', 'deviceInput', {}, { output: ['and1.input1'] }),
+        node('and1', 'logicAnd', { input0: null, input1: null }, { output: ['act.trigger'] }),
+        node('act', 'deviceOutput', { trigger: null }, { output: [] }),
+    ]);
+
+    assert.equal(validateGraph(directAnd).some((error) => error.type === 'tr_wrong_target'), false);
+    assert.equal(validateGraph(notThenAnd).some((error) => error.type === 'tr_wrong_target'), false);
+
+    // timeRange 直连 deviceOutput.trigger 仍应报错
+    const directToAction = graph([
+        node('range', 'timeRange', {}, { output: ['act.trigger'] }),
+        node('act', 'deviceOutput', { trigger: null }, { output: [] }),
+    ]);
+    assert.equal(validateGraph(directToAction).some((error) => error.type === 'tr_wrong_target' && error.level === 'error'), true);
+});
+
 test('timeRange 连接事件端口仍然报错', () => {
     const value = graph([
         node('range', 'timeRange', {}, { output: ['cond.trigger'] }),
