@@ -1,0 +1,22 @@
+[package]
+name = "mijia-state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mijia-service.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3.24"
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+mijia-rules.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
