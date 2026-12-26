@@ -1,4 +1,4 @@
-![Oh My Sage · Edit Xiaomi Home automations in plain English](docs/images/hero-en.png)
+![Oh My Sage · Edit Xiaomi Home automations in plain English](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@v0.4.0/docs/images/hero-en.png)
 
 [简体中文](README.md) · **English** · [Setup guide](deploy/README.en.md) · [Releases](https://github.com/allocnode/oh-my-sage/releases)
 
@@ -30,7 +30,7 @@ What you can automate depends on what Geek Mode exposes for each device. For the
 
 A light can accept a brightness setting without reporting the change to the hub. For a light like the one below, you could ask your assistant to use a double press on a wall switch to dim the light and close the curtains together. Check that Geek Mode supports both the double press and curtain control first.
 
-![The example lamp supports reading and setting brightness but cannot trigger a rule on brightness changes](docs/images/process-en.png)
+![The example lamp supports reading and setting brightness but cannot trigger a rule on brightness changes](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@v0.4.0/docs/images/process-en.png)
 
 Version 0.4.0 checks which triggers, queries, settings and actions the editor can offer for each device and selected service. It also checks whether a trigger can supply a value. A double press can turn on a light even if the button sends no argument to store in a variable.
 

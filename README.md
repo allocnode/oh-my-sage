@@ -1,4 +1,4 @@
-![Oh My Sage · 用自然语言修改米家自动化](docs/images/hero-zh.png)
+![Oh My Sage · 用自然语言修改米家自动化](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@v0.4.0/docs/images/hero-zh.png)
 
 **简体中文** · [English](README.en.md) · [安装与部署](deploy/README.md) · [版本记录](https://github.com/allocnode/oh-my-sage/releases)
 
@@ -30,7 +30,7 @@
 
 灯能调到 15%，不一定能把亮度变化告诉中枢。碰到下面这种灯，AI 可以帮你改成双击墙上的无线开关，同时调暗灯光、拉上窗帘。前提是这个开关支持双击，窗帘也能在极客版里控制。
 
-![示例灯能查询、设置亮度，但当前不能用亮度变化触发规则](docs/images/process-zh.png)
+![示例灯能查询、设置亮度，但当前不能用亮度变化触发规则](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@v0.4.0/docs/images/process-zh.png)
 
 0.4.0 会按设备和所选服务，分别告诉 AI 哪些能触发、哪些能查、哪些能设置、能执行什么动作，以及触发时能不能取到数值。比如双击可以开灯，但按键没上报参数，就没法把按键值存进变量。
 
