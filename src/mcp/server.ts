@@ -5,6 +5,7 @@
  * 但所有实例共享同一个 GatewayManager 与 GraphDraftStore。
  */
 
+import { mcpText } from "../i18n/mcp.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -59,7 +60,7 @@ export function createServer(
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
-      instructions: "米家设备、自动化规则和变量：查找 mijia_* 工具。先用 mijia_status 检查连接，已连接时直接复用。优先读取结构化结果，校验是否通过看 valid。",
+      instructions: mcpText("米家设备、自动化规则和变量：查找 mijia_* 工具。先用 mijia_status 检查连接，已连接时直接复用。优先读取结构化结果，校验是否通过看 valid。"),
     }
   );
 

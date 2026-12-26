@@ -1,4 +1,5 @@
-import {NextRequest, NextResponse} from 'next/server';
+import {webJson, webText} from '@/server/locale';
+import {NextRequest} from 'next/server';
 import {getGateway} from '@/server/gateway/shared';
 import {NativeGateway} from '@/server/gateway/native';
 import {getDeviceList} from '@/core/tools/gatewayCache';
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
 
         const gateway = await getGateway();
         if (!gateway) {
-            return NextResponse.json({
+            return webJson({
                 success: false,
                 error: '未连接到网关',
                 code: GATEWAY_NOT_CONNECTED,
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest) {
             modelName: device.modelName,
             online: device.online,
             roomId: device.roomId,
-            roomName: device.roomName || '未分组',
+            roomName: device.roomName || webText('未分组'),
             icon: device.icon,
         }));
 
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
 
         const rooms: Record<string, typeof deviceList> = Object.create(null);
         deviceList.forEach(d => {
-            const roomName = d.roomName || '未分组';
+            const roomName = d.roomName || webText('未分组');
             if (!rooms[roomName]) rooms[roomName] = [];
             rooms[roomName].push(d);
         });
@@ -75,7 +76,7 @@ export async function GET(request: NextRequest) {
             rooms: Object.keys(rooms).length,
         };
 
-        return NextResponse.json({
+        return webJson({
             success: true,
             timestamp: new Date().toISOString(),
             stats,
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
         });
     } catch (error) {
         console.error('设备 API 错误:', error);
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '获取设备列表失败',
             message: error instanceof Error ? error.message : '未知错误',

@@ -1,5 +1,6 @@
 //! A file client uses an explicitly configured MCP URL. Never consume a new
 //! gateway login, transparently recover a session, or retry a mutation.
+use mijia_service::language::msg;
 use std::time::Duration;
 
 use mijia_service::{Error, Result, ports::Operation};
@@ -20,12 +21,14 @@ use serde_json::Value;
 /// command arguments and leave disconnects to the interactive MCP client.
 pub fn require_callable(name: &str) -> std::result::Result<(), &'static str> {
     match name {
-        "mijia_auth" => {
-            Err("use mijia_auth in your MCP client, never put a login code on the command line")
-        }
-        "mijia_disconnect" => {
-            Err("use mijia_disconnect in your MCP client to close the shared session")
-        }
+        "mijia_auth" => Err(msg(
+            "请从 MCP 客户端调用 mijia_auth，勿将登录码写入命令行",
+            "use mijia_auth in your MCP client, never put a login code on the command line",
+        )),
+        "mijia_disconnect" => Err(msg(
+            "请从 MCP 客户端调用 mijia_disconnect 关闭共享会话",
+            "use mijia_disconnect in your MCP client to close the shared session",
+        )),
         _ => Ok(()),
     }
 }

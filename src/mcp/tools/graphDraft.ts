@@ -1,3 +1,4 @@
+import { mcpText } from "../../i18n/mcp.js";
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,7 +76,7 @@ export class GraphDraftStore {
 
     begin(input: Omit<CreateGraphInput, 'nodes'>): string {
         this.prune();
-        if (this.drafts.size >= MAX_DRAFTS) throw new Error(`最多保留 ${MAX_DRAFTS} 个规则草稿`);
+        if (this.drafts.size >= MAX_DRAFTS) throw new Error(mcpText("最多保留 {0} 个规则草稿", MAX_DRAFTS));
         const id = randomUUID();
         this.drafts.set(id, { ...clone(input), nodes: [], status: 'building', updatedAt: Date.now() });
         this.persist();
@@ -84,7 +85,7 @@ export class GraphDraftStore {
 
     append(id: string, nodes: GraphNode[]): { nodeCount: number; appended: number } {
         const draft = this.requireBuilding(id);
-        if (Buffer.byteLength(JSON.stringify(nodes)) > MAX_APPEND_BYTES) throw new Error('单批节点数据不能超过 128 KiB');
+        if (Buffer.byteLength(JSON.stringify(nodes)) > MAX_APPEND_BYTES) throw new Error(mcpText("单批节点数据不能超过 128 KiB"));
         const existing = new Map(draft.nodes.map((node) => [node.id, node]));
         const candidate = [...draft.nodes];
         let appended = 0;
@@ -92,15 +93,15 @@ export class GraphDraftStore {
             const previous = existing.get(node.id);
             if (previous) {
                 if (JSON.stringify(previous) === JSON.stringify(node)) continue;
-                throw new Error(`节点 ID ${node.id} 已存在且内容不同，请使用草稿编辑工具`);
+                throw new Error(mcpText("节点 ID {0} 已存在且内容不同，请使用草稿编辑工具", node.id));
             }
             const copy = clone(node);
             candidate.push(copy);
             existing.set(copy.id, copy);
             appended++;
         }
-        if (candidate.length > MAX_DRAFT_NODES) throw new Error(`草稿最多允许 ${MAX_DRAFT_NODES} 个节点`);
-        if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error('规则草稿不能超过 2 MiB');
+        if (candidate.length > MAX_DRAFT_NODES) throw new Error(mcpText("草稿最多允许 {0} 个节点", MAX_DRAFT_NODES));
+        if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error(mcpText("规则草稿不能超过 2 MiB"));
         draft.nodes = candidate;
         this.touch(draft);
         return { nodeCount: draft.nodes.length, appended };
@@ -117,8 +118,8 @@ export class GraphDraftStore {
         for (const [nodeId, node] of upserts) {
             if (!knownIds.has(nodeId) || remove.has(nodeId)) candidate.push(node);
         }
-        if (candidate.length > MAX_DRAFT_NODES) throw new Error(`草稿最多允许 ${MAX_DRAFT_NODES} 个节点`);
-        if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error('规则草稿不能超过 2 MiB');
+        if (candidate.length > MAX_DRAFT_NODES) throw new Error(mcpText("草稿最多允许 {0} 个节点", MAX_DRAFT_NODES));
+        if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error(mcpText("规则草稿不能超过 2 MiB"));
         draft.nodes = candidate;
         this.touch(draft);
         return this.summary(id, draft);
@@ -132,8 +133,8 @@ export class GraphDraftStore {
     beginCommit(id: string): { input?: CreateGraphInput; committedGraphId?: string; commitToken?: string } {
         const draft = this.get(id);
         if (draft.status === 'committed') return { committedGraphId: draft.graphId };
-        if (this.activeCommits.has(id)) throw new Error('规则草稿正在提交，请稍后查询状态');
-        if (draft.nodes.length === 0) throw new Error('规则草稿没有节点');
+        if (this.activeCommits.has(id)) throw new Error(mcpText("规则草稿正在提交，请稍后查询状态"));
+        if (draft.nodes.length === 0) throw new Error(mcpText("规则草稿没有节点"));
         if (draft.status === 'building') {
             draft.status = 'committing';
             draft.graphId = String(randomInt(1_000_000_000_000, 10_000_000_000_000));
@@ -178,7 +179,7 @@ export class GraphDraftStore {
     private releaseCommit(id: string, commitToken?: string): void {
         const activeToken = this.activeCommits.get(id);
         if (!activeToken) return;
-        if (!commitToken || activeToken !== commitToken) throw new Error('提交令牌不匹配，不能修改草稿状态');
+        if (!commitToken || activeToken !== commitToken) throw new Error(mcpText("提交令牌不匹配，不能修改草稿状态"));
         this.activeCommits.delete(id);
     }
 
@@ -197,14 +198,14 @@ export class GraphDraftStore {
 
     private requireBuilding(id: string): GraphDraft {
         const draft = this.get(id);
-        if (draft.status !== 'building') throw new Error(`规则草稿当前状态为 ${draft.status}，不能修改`);
+        if (draft.status !== 'building') throw new Error(mcpText("规则草稿当前状态为 {0}，不能修改", draft.status));
         return draft;
     }
 
     private get(id: string): GraphDraft {
         this.prune();
         const draft = this.drafts.get(id);
-        if (!draft) throw new Error('规则草稿不存在或已过期');
+        if (!draft) throw new Error(mcpText("规则草稿不存在或已过期"));
         return draft;
     }
 
@@ -248,7 +249,7 @@ export class GraphDraftStore {
         try {
             parsed = JSON.parse(fs.readFileSync(this.storePath, 'utf8'));
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('[GraphDraft] 读取草稿失败', error);
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error(mcpText("[GraphDraft] 读取草稿失败"), error);
             return {};
         }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};

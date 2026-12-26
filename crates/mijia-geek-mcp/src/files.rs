@@ -1,3 +1,4 @@
+use mijia_service::language::msg;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -270,7 +271,9 @@ async fn targets(client: &dyn Tools, ids: &[String]) -> Result<Vec<String>> {
 
 impl Command {
     pub fn parse(args: &[String]) -> std::result::Result<Self, &'static str> {
-        let (command, rest) = args.split_first().ok_or("expected rules subcommand")?;
+        let (command, rest) = args
+            .split_first()
+            .ok_or(msg("请指定 rules 子命令", "expected rules subcommand"))?;
         let mut dir = None;
         let mut preview = false;
         let mut items = vec![];
@@ -282,10 +285,12 @@ impl Command {
                     dir = Some(PathBuf::from(
                         args.next()
                             .filter(|s| !s.is_empty() && !s.starts_with('-'))
-                            .ok_or("missing directory")?,
+                            .ok_or(msg("请指定目录", "missing directory"))?,
                     ))
                 }
-                other if other.starts_with('-') => return Err("invalid rules option"),
+                other if other.starts_with('-') => {
+                    return Err(msg("rules 选项无效", "invalid rules option"));
+                }
                 _ => items.push(arg.clone()),
             }
         }
@@ -301,22 +306,29 @@ impl Command {
             "call" if (1..=2).contains(&items.len()) => {
                 require_callable(&items[0])?;
                 let args = if let Some(text) = items.get(1) {
-                    serde_json::from_str(text).map_err(|_| "invalid argument JSON")?
+                    serde_json::from_str(text)
+                        .map_err(|_| msg("参数不是有效的 JSON", "invalid argument JSON"))?
                 } else {
                     json!({})
                 };
                 if !args.is_object() || !items[0].starts_with("mijia_") {
-                    return Err("expected a Mijia tool and object arguments");
+                    return Err(msg(
+                        "请使用米家工具名和 JSON 对象参数",
+                        "expected a Mijia tool and object arguments",
+                    ));
                 }
                 Ok(Self::Call(items[0].clone(), args))
             }
-            _ => Err("expected rules pull, status, push, call or check"),
+            _ => Err(msg(
+                "请使用 rules pull、status、push、call 或 check",
+                "expected rules pull, status, push, call or check",
+            )),
         }
     }
 
     pub async fn run(&self) -> Result<()> {
         let endpoint = std::env::var("OH_MY_SAGE_URL")
-            .map_err(|_| Error::Invalid("missing OH_MY_SAGE_URL"))?;
+            .map_err(|_| Error::Invalid(msg("缺少 OH_MY_SAGE_URL", "missing OH_MY_SAGE_URL")))?;
         let client = Client::connect(&endpoint, std::env::var("OH_MY_SAGE_TOKEN").ok()).await?;
         let result = self.execute(&client).await;
         client.close().await;
@@ -378,7 +390,11 @@ impl Command {
                     let same = rule.matches_status(&data)?;
                     println!(
                         "{} {}",
-                        if same { "unchanged" } else { "changed" },
+                        if same {
+                            msg("未变更", "unchanged")
+                        } else {
+                            msg("已修改", "changed")
+                        },
                         path.display()
                     );
                 }
@@ -400,7 +416,8 @@ impl Command {
                         return Err(Error::Protocol("incomplete or mismatched preview"));
                     }
                     if data["truncated"] == true {
-                        return Err(Error::Partial(format!(
+                        return Err(Error::Partial(mijia_service::localized_format!(
+                            "{}：回执被截断，保留本地文件，勿重复提交",
                             "{}: truncated receipt; local file retained, do not resubmit",
                             rule.id
                         )));
@@ -409,7 +426,8 @@ impl Command {
                         let updated = Rule::receipt(&data, &rule.id, Some(&rule))
                             .and_then(|next| save(&next, path, Some(&source)));
                         if updated.is_err() {
-                            return Err(Error::Partial(format!(
+                            return Err(Error::Partial(mijia_service::localized_format!(
+                                "{}：保留了本地文件，再次提交前请先核对中枢",
                                 "{}: local file retained; check the hub before resubmitting",
                                 rule.id
                             )));
@@ -439,7 +457,7 @@ impl Command {
                         return Err(Error::Conflict("mismatched graph ID"));
                     }
                     let count = check_round_trip(data["graph"].take(), devices)?;
-                    println!("{id}: {count} nodes");
+                    println!("{id}: {count} {}", msg("个节点", "nodes"));
                 }
             }
             Self::Call(name, args) => {

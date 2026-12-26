@@ -2,6 +2,7 @@
  * Core - 规则工具
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import { randomInt } from 'node:crypto';
 import type { Graph, GraphNode, GraphSummary, CreateGraphInput, UpdateGraphInput, ValidationError, DeviceUsageNode, DeviceUsageReport, DeviceUsage } from '../types/graph';
@@ -42,10 +43,10 @@ function isSetupShell(graph: Graph): boolean {
 function validateVariableDefinitions(variables: NonNullable<CreateGraphInput['variables']>): string | undefined {
     const ids = new Set<string>();
     for (const variable of variables) {
-        if (!/^[a-zA-Z0-9]+$/.test(variable.id)) return `变量 ID ${variable.id} 必须是纯字母数字`;
-        if (ids.has(variable.id)) return `变量 ID ${variable.id} 重复`;
-        if (typeof variable.value !== variable.type) return `变量 ${variable.id} 的初始值类型必须是 ${variable.type}`;
-        if (variable.name !== undefined && !variable.name.trim()) return `变量 ${variable.id} 的显示名称不能为空`;
+        if (!/^[a-zA-Z0-9]+$/.test(variable.id)) return mcpText("变量 ID {0} 必须是纯字母数字", variable.id);
+        if (ids.has(variable.id)) return mcpText("变量 ID {0} 重复", variable.id);
+        if (typeof variable.value !== variable.type) return mcpText("变量 {0} 的初始值类型必须是 {1}", variable.id, variable.type);
+        if (variable.name !== undefined && !variable.name.trim()) return mcpText("变量 {0} 的显示名称不能为空", variable.id);
         ids.add(variable.id);
     }
     return undefined;
@@ -75,7 +76,7 @@ export async function getGraphs(gateway: GatewayClient): Promise<ToolResponse<Gr
             })),
         };
     } catch (error) {
-        return { success: false, error: `获取规则列表失败: ${error}` };
+        return { success: false, error: mcpText("获取规则列表失败: {0}", error) };
     }
 }
 
@@ -105,7 +106,7 @@ export async function getGraph(gateway: GatewayClient, id: string): Promise<Tool
         }
         return { success: true, data: graph };
     } catch (error) {
-        return { success: false, error: `获取规则详情失败: ${error}` };
+        return { success: false, error: mcpText("获取规则详情失败: {0}", error) };
     }
 }
 
@@ -160,7 +161,7 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
         if (errorList.length > 0) {
             return {
                 success: false,
-                error: `规则校验失败（${errorList.length} 个错误）：${errorList.map((item) => `[${item.nodeId}] ${item.message}`).join('；')}`,
+                error: mcpText("规则校验失败（{0} 个错误）：{1}", errorList.length, errorList.map((item) => `[${item.nodeId}] ${item.message}`).join(mcpText("；"))),
             };
         }
         // 警告不阻止创建，随结果返回
@@ -168,7 +169,7 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
 
         // 设备能力与变量无关，先于任何写入校验：设备不对时不创建占位规则和变量
         const deviceReport = await validateGraphCapabilitiesWithGateway(gateway, graph, { skipVariables: true });
-        if (!deviceReport.valid) return { success: false, error: `创建规则失败: 规则能力校验失败: ${deviceReport.errors.map((item) => item.message).join('；')}` };
+        if (!deviceReport.valid) return { success: false, error: mcpText("创建规则失败: 规则能力校验失败: {0}", deviceReport.errors.map((item) => item.message).join(mcpText("；"))) };
 
         let resumedShell = false;
         if (input.graphId && existingIds.has(graphId)) {
@@ -177,11 +178,11 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
                 resumedExisting = true;
             } else {
                 resumedShell = isSetupShell(existing);
-                if (!resumedShell) return { success: false, error: `指定的规则 ID ${graphId} 已被其他规则占用` };
+                if (!resumedShell) return { success: false, error: mcpText("指定的规则 ID {0} 已被其他规则占用", graphId) };
                 resumedExisting = true;
             }
         } else if (input.graphId && existingScopes.has(variableScope)) {
-            return { success: false, error: `指定的规则作用域 ${variableScope} 已存在` };
+            return { success: false, error: mcpText("指定的规则作用域 {0} 已存在", variableScope) };
         }
 
         if (variables.length > 0) {
@@ -203,7 +204,7 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
             for (const variable of variables) {
                 const existingVariable = existingVariables.get(variable.id);
                 if (existingVariable) {
-                    if (existingVariable.type !== variable.type) throw new Error(`变量 ${variable.id} 类型与草稿不一致`);
+                    if (existingVariable.type !== variable.type) throw new Error(mcpText("变量 {0} 类型与草稿不一致", variable.id));
                     continue;
                 }
                 toCreate.push(variable);
@@ -222,13 +223,13 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
         }
         // 变量校验放在作用域与变量创建之后
         const variableErrors = await validateGraphVariablesWithGateway(gateway, graph.nodes);
-        if (variableErrors.length > 0) throw new Error(`规则能力校验失败: ${variableErrors.map((item) => item.message).join('；')}`);
+        if (variableErrors.length > 0) throw new Error(mcpText("规则能力校验失败: {0}", variableErrors.map((item) => item.message).join(mcpText("；"))));
 
         if (!resumedExisting) shellCreatedHere = true;
         await gateway.callApi('setGraph', graph, 10000);
         invalidateGraph(gateway, graphId);
 
-        return { success: true, data: { graphId, ...(warnings.length ? { warnings } : {}) }, message: `规则 "${input.name}" 创建成功` };
+        return { success: true, data: { graphId, ...(warnings.length ? { warnings } : {}) }, message: mcpText("规则 \"{0}\" 创建成功", input.name) };
     } catch (error) {
         const cleanupErrors: string[] = [];
         if (shellCreatedHere) {
@@ -236,18 +237,18 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
                 await deleteGraphConfirmed(gateway, graphId);
                 if (createdVariables.length > 0) await gateway.callApi('deleteVar', { scope: variableScope, all: true }, 10000);
             } catch (cleanupError) {
-                cleanupErrors.push(`自动清理失败，可能残留规则 ${graphId} 或作用域 ${variableScope}: ${cleanupError}`);
+                cleanupErrors.push(mcpText("自动清理失败，可能残留规则 {0} 或作用域 {1}: {2}", graphId, variableScope, cleanupError));
             }
         } else if (createdVariables.length > 0) {
             for (const id of createdVariables) {
                 try {
                     await gateway.callApi('deleteVar', { scope: variableScope, id }, 10000);
                 } catch (cleanupError) {
-                    cleanupErrors.push(`补建变量 ${variableScope}/${id} 清理失败: ${cleanupError}`);
+                    cleanupErrors.push(mcpText("补建变量 {0}/{1} 清理失败: {2}", variableScope, id, cleanupError));
                 }
             }
         }
-        return { success: false, error: `创建规则失败: ${error}${cleanupErrors.length ? `；${cleanupErrors.join('；')}` : ''}` };
+        return { success: false, error: mcpText("创建规则失败: {0}{1}", error, cleanupErrors.length ? mcpText("；") + cleanupErrors.join(mcpText("；")) : '') };
     }
 }
 
@@ -262,7 +263,7 @@ export async function updateGraph(gateway: GatewayClient, id: string, input: Upd
             : null;
         return await writeGraphNodes(gateway, id, existing, { ...input, graphInfo: graphInfo ?? null });
     } catch (error) {
-        return { success: false, error: `更新规则失败: ${error}` };
+        return { success: false, error: mcpText("更新规则失败: {0}", error) };
     }
 }
 
@@ -321,7 +322,7 @@ export async function writeGraphNodes(
             const placed = new Set(placedIds);
             const newOverlaps = layout.overlaps.filter(([a, b]) => placed.has(a) || placed.has(b));
             if (newOverlaps.length > 0) {
-                return { success: false, error: `布局失败：新摆放的卡片与已有卡片重叠：${newOverlaps.slice(0, 10).map(([a, b]) => `${a}↔${b}`).join('，')}` };
+                return { success: false, error: mcpText("布局失败：新摆放的卡片与已有卡片重叠：{0}", newOverlaps.slice(0, 10).map(([a, b]) => `${a}↔${b}`).join(mcpText("，"))) };
             }
         }
 
@@ -344,19 +345,19 @@ export async function writeGraphNodes(
             const errors = validateGraph(graph);
             const errorList = errors.filter((e: { level: string }) => e.level === 'error');
             if (errorList.length > 0) {
-                const details = errorList.slice(0, 10).map((item) => `[${item.nodeId}] ${item.message}`).join('；');
-                return { success: false, error: `规则校验失败（${errorList.length} 个错误）：${details}${errorList.length > 10 ? '；…' : ''}` };
+                const details = errorList.slice(0, 10).map((item) => `[${item.nodeId}] ${item.message}`).join(mcpText("；"));
+                return { success: false, error: mcpText("规则校验失败（{0} 个错误）：{1}{2}", errorList.length, details, errorList.length > 10 ? mcpText("；…") : '') };
             }
             const capabilityReport = await validateGraphCapabilitiesWithGateway(gateway, graph);
-            if (!capabilityReport.valid) return { success: false, error: `规则能力校验失败: ${capabilityReport.errors.map((item) => item.message).join('；')}` };
+            if (!capabilityReport.valid) return { success: false, error: mcpText("规则能力校验失败: {0}", capabilityReport.errors.map((item) => item.message).join(mcpText("；"))) };
         }
 
         await gateway.callApi('setGraph', graph, 10000);
         invalidateGraph(gateway, id);
 
-        return { success: true, message: `规则 ${id} 更新成功`, data: { nodes: graph.nodes, placedIds, ...(layout ? { layout } : {}) } };
+        return { success: true, message: mcpText("规则 {0} 更新成功", id), data: { nodes: graph.nodes, placedIds, ...(layout ? { layout } : {}) } };
     } catch (error) {
-        return { success: false, error: `更新规则失败: ${error}` };
+        return { success: false, error: mcpText("更新规则失败: {0}", error) };
     }
 }
 
@@ -368,15 +369,15 @@ export async function deleteGraph(gateway: GatewayClient, id: string): Promise<T
         const hasRuleVariables = scopes.includes(scope);
         await deleteGraphConfirmed(gateway, id);
         invalidateGraph(gateway, id);
-        if (!hasRuleVariables) return { success: true, message: `规则 ${id} 删除成功` };
+        if (!hasRuleVariables) return { success: true, message: mcpText("规则 {0} 删除成功", id) };
         try {
             await gateway.callApi('deleteVar', { scope, all: true }, 10000);
-            return { success: true, message: `规则 ${id} 及本规则变量已删除` };
+            return { success: true, message: mcpText("规则 {0} 及本规则变量已删除", id) };
         } catch (cleanupError) {
-            return { success: false, error: `规则 ${id} 已删除，但变量作用域 ${scope} 清理失败: ${cleanupError}` };
+            return { success: false, error: mcpText("规则 {0} 已删除，但变量作用域 {1} 清理失败: {2}", id, scope, cleanupError) };
         }
     } catch (error) {
-        return { success: false, error: `删除规则失败: ${error}` };
+        return { success: false, error: mcpText("删除规则失败: {0}", error) };
     }
 }
 
@@ -388,7 +389,7 @@ export async function toggleGraph(gateway: GatewayClient, id: string, enable: bo
             : null;
 
         if (!graphInfo) {
-            return { success: false, error: `规则 ${id} 不存在` };
+            return { success: false, error: mcpText("规则 {0} 不存在", id) };
         }
 
         await gateway.callApi('changeGraphConfig', {
@@ -401,9 +402,9 @@ export async function toggleGraph(gateway: GatewayClient, id: string, enable: bo
             },
         }, 10000);
 
-        return { success: true, message: `规则 ${id} 已${enable ? '启用' : '禁用'}` };
+        return { success: true, message: mcpText("规则 {0} 已{1}", id, enable ? mcpText("启用") : mcpText("禁用")) };
     } catch (error) {
-        return { success: false, error: `切换规则状态失败: ${error}` };
+        return { success: false, error: mcpText("切换规则状态失败: {0}", error) };
     }
 }
 
@@ -437,7 +438,7 @@ export async function findDeviceUsage(
     const explicitDids = (input.dids || []).map((did) => did.trim()).filter(Boolean);
     const query = input.query?.trim().toLowerCase() || '';
     if (explicitDids.length === 0 && !query) {
-        return { success: false, error: '必须提供 dids 或 query 之一' };
+        return { success: false, error: mcpText("必须提供 dids 或 query 之一") };
     }
 
     try {
@@ -447,7 +448,7 @@ export async function findDeviceUsage(
         const targets = new Map<string, { name: string; found: boolean }>();
         for (const did of explicitDids) {
             const device = devList[did];
-            targets.set(did, { name: device?.name || '(设备表中不存在)', found: Boolean(device) });
+            targets.set(did, { name: device?.name || mcpText("(设备表中不存在)"), found: Boolean(device) });
         }
         if (query) {
             for (const [did, device] of Object.entries(devList)) {
@@ -456,7 +457,7 @@ export async function findDeviceUsage(
             }
         }
         if (targets.size === 0) {
-            return { success: false, error: `没有匹配 "${input.query}" 的设备，请改用 mijia_get_devices 确认名称` };
+            return { success: false, error: mcpText("没有匹配 \"{0}\" 的设备，请改用 mijia_get_devices 确认名称", input.query) };
         }
 
         const summaries = scanned.map((item) => item.summary);
@@ -510,7 +511,7 @@ export async function findDeviceUsage(
             },
         };
     } catch (error) {
-        return { success: false, error: `扫描设备引用失败: ${error}` };
+        return { success: false, error: mcpText("扫描设备引用失败: {0}", error) };
     }
 }
 

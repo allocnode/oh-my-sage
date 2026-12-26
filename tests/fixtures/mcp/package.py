@@ -15,7 +15,7 @@ def source(file):
     return json.loads(Path(__file__).with_name(file).read_text(encoding="utf8"))
 
 
-def check(exchange, version, build, mode):
+def check(exchange, version, build, mode, english=False):
     index = 0
 
     def rpc(method, params, notification=False):
@@ -37,6 +37,28 @@ def check(exchange, version, build, mode):
     tools = rpc("tools/list", {})["tools"]
     reference = {item["name"]: item for item in source("catalog.json")["tools"]}
     assert len(tools) == len(reference) == len({item["name"] for item in tools}) == 32
+    if english:
+        # The English wire contract may only change natural-language labels.
+        def strip_descriptions(value):
+            if isinstance(value, list):
+                return [strip_descriptions(item) for item in value]
+            if isinstance(value, dict):
+                return {k: strip_descriptions(v) for k, v in value.items() if k not in ("description", "title")}
+            return value
+
+        for item in tools:
+            original = reference[item["name"]]
+            assert item["title"] != original["title"] and item["description"] != original["description"]
+            for key in ("name", "annotations", "inputSchema", "outputSchema"):
+                assert strip_descriptions(item[key]) == strip_descriptions(original[key]), (item["name"], key)
+            assert not re.search(r"[一-鿿]", json.dumps(item, ensure_ascii=False))
+        invalid = rpc("tools/call", dict(name="mijia_validate_graph",
+                                         arguments=dict(graph=dict(id="demo", nodes=[{}]))))
+        errors = invalid["structuredContent"]["errors"]
+        assert errors and all(issue["message"].isascii() for issue in errors)
+        print(f"{mode} {version}: English tools and diagnostics accepted")
+        return
+
     for item in tools:
         for key in ("title", "description", "annotations", "inputSchema", "outputSchema"):
             assert item[key] == reference[item["name"]][key], (item["name"], key)
@@ -73,7 +95,7 @@ def lines(stream):
     return lambda: inbox.get(timeout=15)
 
 
-def stdio(exe, env, version, build):
+def stdio(exe, env, version, build, english=False):
     with subprocess.Popen([exe], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         recv = lines(proc.stdout)
 
@@ -83,7 +105,7 @@ def stdio(exe, env, version, build):
             if "id" in frame:
                 return json.loads(recv())
         try:
-            check(exchange, version, build, "stdio")
+            check(exchange, version, build, "stdio", english)
             proc.stdin.close()
             assert proc.wait(timeout=10) == 0
         finally:
@@ -131,9 +153,14 @@ def main():
     versions = ["2025-03-26", "2025-06-18"]
     with tempfile.TemporaryDirectory(prefix="mijia-accept-") as state:
         env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR", "TEMP", "TMP") if k in os.environ}
-        env.update(MCP_HTTP_HOST="127.0.0.1", MCP_HTTP_PORT="0", OH_MY_SAGE_STATE_DIR=state)
+        env.update(OH_MY_SAGE_LANG="zh", MCP_HTTP_HOST="127.0.0.1", MCP_HTTP_PORT="0", OH_MY_SAGE_STATE_DIR=state)
         for version in versions:
             stdio(exe, env, version, build)
+        english_env = dict(env, OH_MY_SAGE_LANG="en", LANG="zh_CN.UTF-8")
+        stdio(exe, english_env, versions[-1], build, english=True)
+        for settings, label in ((env, "默认使用 stdio"), (english_env, "Default: stdio")):
+            text = subprocess.check_output([exe, "--help"], env=settings, timeout=10)
+            assert label in text.decode("utf-8")
         with subprocess.Popen([exe, "--http"], env=env, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
             try:
                 first = lines(proc.stderr)()

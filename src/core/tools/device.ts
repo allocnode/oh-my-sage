@@ -2,6 +2,7 @@
  * Core - 设备工具
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import { getDeviceList, getDeviceListFor } from './gatewayCache';
 import type {
@@ -201,7 +202,7 @@ export async function getDevices(gateway: GatewayClient): Promise<ToolResponse<D
         }));
         return { success: true, data: devices };
     } catch (error) {
-        return { success: false, error: `获取设备列表失败: ${error}` };
+        return { success: false, error: mcpText("获取设备列表失败: {0}", error) };
     }
 }
 
@@ -251,6 +252,6 @@ export async function getDevice(gateway: GatewayClient, dids: string[]): Promise
 
         return { success: true, data: results };
     } catch (error) {
-        return { success: false, error: `获取设备信息失败: ${error}` };
+        return { success: false, error: mcpText("获取设备信息失败: {0}", error) };
     }
 }

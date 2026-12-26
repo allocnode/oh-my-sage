@@ -124,6 +124,7 @@ impl Fixture {
             .args(args)
             .current_dir(root)
             .env_clear()
+            .env("OH_MY_SAGE_LANG", "en")
             .env("OH_MY_SAGE_URL", format!("http://{address}/mcp"))
             .env("OH_MY_SAGE_STATE_DIR", root.join("state"))
             .env("OH_MY_SAGE_TOKEN", "cli-fixture-only")

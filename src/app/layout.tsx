@@ -1,12 +1,21 @@
 import React from 'react';
 import type {Metadata, Viewport} from 'next';
+import {headers} from 'next/headers';
+import {resolveLocale, type Locale} from '@/i18n/locale';
+import {uiMessages} from '@/i18n/ui-messages';
 import Providers from './providers';
 import './globals.css';
 
-export const metadata: Metadata = {
-    title: 'Oh My Sage',
-    description: '米家自动化极客版 AI Agent',
-};
+function requestLocale(): Locale {
+    return resolveLocale(headers().get('accept-language'));
+}
+
+export function generateMetadata(): Metadata {
+    return {
+        title: 'Oh My Sage',
+        description: uiMessages[requestLocale()].description,
+    };
+}
 
 export const viewport: Viewport = {
     width: 'device-width',
@@ -14,15 +23,12 @@ export const viewport: Viewport = {
     themeColor: '#0a0a14',
 };
 
-export default function RootLayout({
-                                       children,
-                                   }: {
-    children: React.ReactNode;
-}) {
+export default function RootLayout({children}: {children: React.ReactNode}) {
+    const locale = requestLocale();
     return (
-        <html lang="zh-CN">
+        <html lang={uiMessages[locale].lang}>
         <body>
-        <Providers>{children}</Providers>
+        <Providers locale={locale}>{children}</Providers>
         </body>
         </html>
     );

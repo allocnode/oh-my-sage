@@ -7,12 +7,30 @@
  * 编程使用请导入 index.js，导入它不会启动服务。
  */
 
+import { systemLocale } from "../i18n/system.js";
+import { mcpText } from "../i18n/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ConfigError, getConfig, type Config } from "./config.js";
 import { resolveHttpOptions, startHttpServer } from "./http.js";
 import { createServer, SERVER_VERSION } from "./server.js";
 
-const HELP = `oh-my-sage-mcp ${SERVER_VERSION}
+const HELP = systemLocale() === "en" ? `oh-my-sage-mcp ${SERVER_VERSION}
+MCP server for Xiaomi Home Geek Mode automations
+
+Usage:
+  oh-my-sage-mcp              Use stdio (launched by your agent)
+  oh-my-sage-mcp --http       Serve Streamable HTTP at http://127.0.0.1:3790/mcp
+  oh-my-sage-mcp --version    Print the version
+  oh-my-sage-mcp --help       Show this help
+
+Environment:
+  GATEWAY_URL                 Xiaomi Home hub URL, e.g. http://<hub IP>. Bare IPv4 addresses use HTTP.
+  MCP_TRANSPORT=http          Same as --http
+  MCP_HTTP_HOST / MCP_HTTP_PORT / MCP_AUTH_TOKEN / MCP_ALLOWED_HOSTS  HTTP options
+  MCP_SESSION_TTL_MINUTES     Idle client session lifetime in minutes (default 30)
+  OH_MY_SAGE_LANG             zh or en (default: system language)
+
+Documentation: https://github.com/allocnode/oh-my-sage/blob/main/README.en.md` : `oh-my-sage-mcp ${SERVER_VERSION}
 米家自动化极客版 MCP Server
 
 用法：
@@ -26,6 +44,8 @@ const HELP = `oh-my-sage-mcp ${SERVER_VERSION}
   MCP_TRANSPORT=http          等同于 --http
   MCP_HTTP_HOST / MCP_HTTP_PORT / MCP_AUTH_TOKEN / MCP_ALLOWED_HOSTS  HTTP 模式参数
   MCP_SESSION_TTL_MINUTES     HTTP 模式下客户端会话空闲多少分钟后回收，默认 30
+
+  OH_MY_SAGE_LANG             zh 或 en，默认跟随系统语言
 
 文档：https://github.com/allocnode/oh-my-sage`;
 
@@ -54,7 +74,7 @@ async function main(): Promise<void> {
     userConfig = config.gatewayUrl ? { gatewayUrl: config.gatewayUrl } : undefined;
   } catch (error) {
     if (error instanceof ConfigError) {
-      console.error(`配置错误：${error.message}`);
+      console.error(mcpText("配置错误：{0}", error.message));
       // 不用 process.exit：让 stderr 在 macOS 管道上也能写完；此时还没有启动任何服务，进程会自然退出
       process.exitCode = 1;
       return;
@@ -71,13 +91,13 @@ async function main(): Promise<void> {
     const shutdown = (signal: string): void => {
       if (stopping) return;
       stopping = true;
-      console.error(`收到 ${signal}，正在关闭 MCP Server`);
+      console.error(mcpText("收到 {0}，正在关闭 MCP Server", signal));
       const force = setTimeout(() => process.exit(1), 5000);
       force.unref();
       running.close().then(
         () => process.exit(0),
         (error: unknown) => {
-          console.error("关闭失败:", error);
+          console.error(mcpText("关闭失败:"), error);
           process.exit(1);
         }
       );

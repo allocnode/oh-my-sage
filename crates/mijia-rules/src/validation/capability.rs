@@ -1,4 +1,6 @@
 use super::{Issue, error, warn};
+use crate::language::msg;
+use crate::localized_format;
 use crate::same_value;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -94,19 +96,24 @@ fn known_property(node: &Value, property: &Value, issues: &mut Vec<Issue>) -> bo
     }
     let reason = property["typeError"].as_str().unwrap_or_else(|| {
         if dtype.is_empty() || dtype == "unknown" {
-            "规格未声明数据格式"
+            msg("规格未声明数据格式", "No data format declared")
         } else {
-            "暂不支持此数据格式"
+            msg("暂不支持此数据格式", "Unsupported data format")
         }
     });
     issues.push(error(
         node,
         "unknown_property_type",
-        format!(
+        localized_format!(
             "服务 {} 的属性 {}（{}）{reason}，无法确认取值或绑定变量",
+            "Service {}, property {} ({}): {reason}. Cannot validate a value or bind a variable.",
             node["props"]["siid"],
             property["piid"],
-            if dtype.is_empty() { "未提供" } else { dtype }
+            if dtype.is_empty() {
+                msg("未提供", "not provided")
+            } else {
+                dtype
+            }
         ),
     ));
     false
@@ -125,7 +132,11 @@ fn check_scalar(node: &Value, property: &Value, value: &Value, issues: &mut Vec<
     issues.push(error(
         node,
         code,
-        format!("属性 {} 不接受该值", property["piid"]),
+        localized_format!(
+            "属性 {} 不接受该值",
+            "Property {} does not accept this value",
+            property["piid"]
+        ),
     ));
 }
 
@@ -138,22 +149,44 @@ fn check_comparison(node: &Value, property: &Value, issues: &mut Vec<Issue>) {
         issues.push(error(
             node,
             "enum_filter",
-            "枚举字段比较需要 include 和数组",
+            msg(
+                "枚举字段比较需要 include 和数组",
+                "Use include and an array for an enumeration",
+            ),
         ));
         return;
     }
     if op == "include" {
         let Some(values) = v.as_array().filter(|_| integer(dtype)) else {
-            issues.push(error(node, "invalid_operator", "include 需要整数数组"));
+            issues.push(error(
+                node,
+                "invalid_operator",
+                msg(
+                    "include 需要整数数组",
+                    "include expects an array of integers",
+                ),
+            ));
             return;
         };
         for value in values {
             if property["list"].is_array() && (!valid(value, dtype) || !member(value, property)) {
-                issues.push(error(node, "enum_value", "不支持的枚举值"));
+                issues.push(error(
+                    node,
+                    "enum_value",
+                    msg("不支持的枚举值", "Unsupported enumeration value"),
+                ));
             } else if !valid(value, dtype) {
-                issues.push(error(node, "value_type", "需要整数"));
+                issues.push(error(
+                    node,
+                    "value_type",
+                    msg("需要整数", "Expected an integer"),
+                ));
             } else if !in_range(value, property) {
-                issues.push(error(node, "range_value", "值超出范围或不符合步长"));
+                issues.push(error(
+                    node,
+                    "range_value",
+                    msg("值超出范围或不符合步长", "Value out of range or off step"),
+                ));
             }
         }
         return;
@@ -164,25 +197,48 @@ fn check_comparison(node: &Value, property: &Value, issues: &mut Vec<Issue>) {
         _ => op == "=",
     };
     if !allowed {
-        issues.push(error(node, "invalid_operator", "不支持的比较符"));
+        issues.push(error(
+            node,
+            "invalid_operator",
+            msg("不支持的比较符", "Unsupported comparison operator"),
+        ));
         return;
     }
     if op == "between" && p.get("v2").is_none() {
-        issues.push(error(node, "range_between", "缺少上限"));
+        issues.push(error(
+            node,
+            "range_between",
+            msg("缺少上限", "Missing upper bound"),
+        ));
         return;
     }
     for value in std::iter::once(v).chain((op == "between").then_some(&p["v2"])) {
         if !valid(value, dtype) {
-            issues.push(error(node, "value_type", "值的类型与设备属性不一致"));
+            issues.push(error(
+                node,
+                "value_type",
+                msg(
+                    "值的类型与设备属性不一致",
+                    "Value type does not match the device property",
+                ),
+            ));
         } else if !in_range(value, property) {
-            issues.push(error(node, "range_value", "值超出范围或不符合步长"));
+            issues.push(error(
+                node,
+                "range_value",
+                msg("值超出范围或不符合步长", "Value out of range or off step"),
+            ));
         }
     }
     if op == "between"
         && let (Some(low), Some(high)) = (v.as_f64(), p["v2"].as_f64())
         && low > high
     {
-        issues.push(error(node, "range_order", "下限不能大于上限"));
+        issues.push(error(
+            node,
+            "range_order",
+            msg("下限不能大于上限", "Lower bound cannot exceed upper bound"),
+        ));
     }
 }
 
@@ -205,7 +261,7 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
                 } else {
                     "missing_action_input"
                 },
-                "缺少参数",
+                msg("缺少参数", "Missing argument"),
             ));
         }
         return;
@@ -221,7 +277,7 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
                 } else {
                     "invalid_action_input"
                 },
-                "参数格式错误",
+                msg("参数格式错误", "Invalid argument format"),
             ));
             continue;
         }
@@ -236,7 +292,7 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
                 } else {
                     "unknown_action_input"
                 },
-                "不支持的参数",
+                msg("不支持的参数", "Unsupported argument"),
             ));
             continue;
         };
@@ -248,7 +304,7 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
                 } else {
                     "duplicate_action_input"
                 },
-                "参数重复",
+                msg("参数重复", "Duplicate argument"),
             ));
             continue;
         }
@@ -260,7 +316,7 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
             issues.push(error(
                 node,
                 "missing_event_argument_variable",
-                "缺少变量 ID 或作用域",
+                msg("缺少变量 ID 或作用域", "Missing variable ID or scope"),
             ));
         }
         if event || reference {
@@ -272,7 +328,10 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
                     } else {
                         "action_input_type"
                     },
-                    "变量类型与参数不兼容",
+                    msg(
+                        "变量类型与参数不兼容",
+                        "Variable type does not match the argument",
+                    ),
                 ));
             }
         } else {
@@ -285,7 +344,7 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
                 issues.push(error(
                     node,
                     "missing_action_input",
-                    format!("缺少参数 {}", property["piid"]),
+                    localized_format!("缺少参数 {}", "Missing argument {}", property["piid"]),
                 ));
             }
         }
@@ -315,21 +374,26 @@ fn differs_only_in_revision(saved: &str, current: &str) -> bool {
 fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue>) {
     let p = &node["props"];
     if node["cfg"]["urn"] != device["urn"] {
-        let saved = node["cfg"]["urn"].as_str().unwrap_or("缺失");
-        let current = device["urn"].as_str().unwrap_or("缺失");
+        let saved = node["cfg"]["urn"]
+            .as_str()
+            .unwrap_or(msg("缺失", "missing"));
+        let current = device["urn"].as_str().unwrap_or(msg("缺失", "missing"));
         let did = p["did"].as_str().unwrap_or_default();
         if !differs_only_in_revision(saved, current) {
             issues.push(error(
                 node,
                 "urn_mismatch",
-                format!("节点 URN ({saved}) 与设备 {did} 的 URN ({current}) 不一致"),
+                localized_format!(
+                    "节点 URN ({saved}) 与设备 {did} 的 URN ({current}) 不一致",
+                    "Node URN ({saved}) does not match device {did} URN ({current})"
+                ),
             ));
             return;
         }
         issues.push(warn(
             node,
             "urn_mismatch",
-            format!("节点 URN ({saved}) 与设备 {did} 当前 URN ({current}) 版本不同，按当前设备能力继续校验"),
+            localized_format!("节点 URN ({saved}) 与设备 {did} 当前 URN ({current}) 版本不同，按当前设备能力继续校验", "Node URN ({saved}) differs in version from device {did} URN ({current}). Checking current capabilities."),
         ));
     }
     if !p["siid"].is_number() {
@@ -340,7 +404,7 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
             } else {
                 "missing_siid"
             },
-            "缺少服务 ID",
+            msg("缺少服务 ID", "Missing service ID"),
         ));
         return;
     }
@@ -357,7 +421,11 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
                 arguments(node, event, true, issues);
             }
         } else {
-            issues.push(error(node, "unknown_event", "找不到该事件"));
+            issues.push(error(
+                node,
+                "unknown_event",
+                msg("找不到该事件", "Event not found"),
+            ));
         }
         return;
     }
@@ -365,12 +433,20 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
         if let Some(action) = lookup("actions", "aiid") {
             arguments(node, action, false, issues);
         } else {
-            issues.push(error(node, "unknown_action", "找不到该动作"));
+            issues.push(error(
+                node,
+                "unknown_action",
+                msg("找不到该动作", "Action not found"),
+            ));
         }
         return;
     }
     let Some(property) = lookup("properties", "piid") else {
-        issues.push(error(node, "unknown_property", "找不到该属性"));
+        issues.push(error(
+            node,
+            "unknown_property",
+            msg("找不到该属性", "Property not found"),
+        ));
         return;
     };
     if !known_property(node, property, issues) {
@@ -388,7 +464,10 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
         issues.push(error(
             node,
             "access_denied",
-            format!("该属性不支持 {access}"),
+            localized_format!(
+                "该属性不支持 {access}",
+                "This property does not support {access}"
+            ),
         ));
     }
     let capture = matches!(kind, "deviceInputSetVar" | "deviceGetSetVar");
@@ -400,14 +479,18 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
         issues.push(error(
             node,
             "dtype_mismatch",
-            "hex 属性需要明确的十六进制字符串，无法验证动态变量",
+            msg("hex 属性需要明确的十六进制字符串，无法验证动态变量", "Hex properties require a literal hexadecimal string. Dynamic variables cannot be validated."),
         ));
         return;
     }
     if let Some(dtype) = p.get("dtype")
         && !compatible(property, dtype, capture || dynamic)
     {
-        issues.push(error(node, "dtype_mismatch", "属性类型不匹配"));
+        issues.push(error(
+            node,
+            "dtype_mismatch",
+            msg("属性类型不匹配", "Property type mismatch"),
+        ));
     }
     if dynamic {
         if !["id", "scope", "dtype"]
@@ -417,14 +500,21 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
             issues.push(error(
                 node,
                 "incomplete_variable_reference",
-                "变量引用不完整",
+                msg("变量引用不完整", "Incomplete variable reference"),
             ));
         } else if let Some(range) = property.get("range")
             && ["min", "max", "step"]
                 .iter()
                 .any(|k| !same_value(&range[k], &p[k]))
         {
-            issues.push(error(node, "range_mismatch", "变量范围与设备属性不符"));
+            issues.push(error(
+                node,
+                "range_mismatch",
+                msg(
+                    "变量范围与设备属性不符",
+                    "Variable range does not match the device property",
+                ),
+            ));
         }
     } else if kind == "deviceOutput" {
         check_scalar(node, property, &p["value"], issues);
@@ -439,14 +529,32 @@ pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue>
     for did in nodes.iter().filter_map(|n| n["props"]["did"].as_str()) {
         let device = devices.get(did);
         let reason = match device {
-            None => Some(("unknown_device", "网关设备列表中没有该设备")),
-            Some(d) if d["found"] == false => Some(("unknown_device", "网关设备列表中没有该设备")),
-            Some(d) if d["urn"].as_str().is_none_or(|s| s.trim().is_empty()) => {
-                Some(("spec_unavailable", "网关未提供设备规格 URN"))
-            }
+            None => Some((
+                "unknown_device",
+                msg(
+                    "网关设备列表中没有该设备",
+                    "Device not found in the hub inventory",
+                ),
+            )),
+            Some(d) if d["found"] == false => Some((
+                "unknown_device",
+                msg(
+                    "网关设备列表中没有该设备",
+                    "Device not found in the hub inventory",
+                ),
+            )),
+            Some(d) if d["urn"].as_str().is_none_or(|s| s.trim().is_empty()) => Some((
+                "spec_unavailable",
+                msg(
+                    "网关未提供设备规格 URN",
+                    "The hub did not provide a specification URN",
+                ),
+            )),
             Some(d) if d.get("specError").is_some() => Some((
                 "spec_unavailable",
-                d["specError"].as_str().unwrap_or("设备规格不可用"),
+                d["specError"]
+                    .as_str()
+                    .unwrap_or(msg("设备规格不可用", "Device specification unavailable")),
             )),
             _ => None,
         };
@@ -456,14 +564,18 @@ pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue>
             issues.push(Issue {
                 node_id: "(graph)".into(),
                 kind,
-                message: format!("设备 {did}：{reason}"),
+                message: localized_format!("设备 {did}：{reason}", "Device {did}: {reason}"),
                 warning: false,
             });
         }
     }
     for node in nodes {
         if !node["props"].is_object() {
-            issues.push(error(node, "missing_props", "缺少属性对象"));
+            issues.push(error(
+                node,
+                "missing_props",
+                msg("缺少属性对象", "Missing properties object"),
+            ));
             continue;
         }
         let Some(
@@ -474,7 +586,11 @@ pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue>
             continue;
         };
         let Some(did) = node["props"]["did"].as_str() else {
-            issues.push(error(node, "unknown_device", "缺少设备 ID"));
+            issues.push(error(
+                node,
+                "unknown_device",
+                msg("缺少设备 ID", "Missing device ID"),
+            ));
             continue;
         };
         if !unavailable.contains(did)

@@ -2,6 +2,7 @@
 
 pub mod diff;
 mod ids;
+pub mod language;
 pub mod layout;
 pub mod model;
 pub mod nodes;

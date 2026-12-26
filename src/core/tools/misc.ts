@@ -2,6 +2,7 @@
  * Core - maintenance/debug tools.
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import type { ToolResponse } from '../types';
 
@@ -29,7 +30,7 @@ export async function callGatewayApi(
     if (!READ_ONLY_GATEWAY_METHODS.has(method)) {
         return {
             success: false,
-            error: `方法 ${method} 不在已验证的只读 API 白名单中`,
+            error: mcpText("方法 {0} 不在已验证的只读 API 白名单中", method),
         };
     }
 
@@ -37,6 +38,6 @@ export async function callGatewayApi(
         const data = await gateway.callApi(method, params, timeout);
         return { success: true, data };
     } catch (error) {
-        return { success: false, error: `调用网关 API 失败: ${error}` };
+        return { success: false, error: mcpText("调用网关 API 失败: {0}", error) };
     }
 }

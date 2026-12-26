@@ -2,6 +2,7 @@
  * MCP Server - 工具函数
  */
 
+import { mcpText } from "../i18n/mcp.js";
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { DeviceInfo, MiotActionCapability, MiotEventCapability, MiotPropertyCapability, MiotValueListItem, MiotValueRange } from "../core/types/device.js";
@@ -18,7 +19,7 @@ export const MAX_RESULT_BYTES = 40_000;
 /** Maximum serialized size of structuredContent, in UTF-8 bytes. */
 export const MAX_STRUCTURED_BYTES = 1_000_000;
 /** 默认截断提示 */
-export const DEFAULT_TRUNCATION_HINT = "请缩小查询范围后重试";
+export const DEFAULT_TRUNCATION_HINT = mcpText("请缩小查询范围后重试");
 
 /**
  * 格式化 JSON 输出（紧凑，无缩进）
@@ -40,7 +41,7 @@ export function capText(text: string, hint: string = DEFAULT_TRUNCATION_HINT, ma
   const total = byteLength(text);
   if (total <= limit) return text;
 
-  const buildNote = (shown: number): string => `\n[已截断：原始 ${total} 字节，仅显示前 ${shown} 字节。${hint}]`;
+  const buildNote = (shown: number): string => mcpText("\n[已截断：原始 {0} 字节，仅显示前 {1} 字节。{2}]", total, shown, hint);
   // 用上限值估算说明行长度（位数只会更少），保证总长不超限
   const budget = Math.max(0, limit - byteLength(buildNote(limit)));
 
@@ -78,7 +79,7 @@ export function textResult(
   options: TextResultOptions = {}
 ): CallToolResult {
   if (!isError && structured !== undefined && byteLength(formatJson(structured)) > MAX_STRUCTURED_BYTES) {
-    const message = `Error: 结构化结果超过 ${MAX_STRUCTURED_BYTES} 字节。${options.hint ?? DEFAULT_TRUNCATION_HINT}`;
+    const message = mcpText("Error: 结构化结果超过 {0} 字节。{1}", MAX_STRUCTURED_BYTES, options.hint ?? DEFAULT_TRUNCATION_HINT);
     return { isError: true, content: [{ type: "text", text: capText(message, options.hint, options.maxBytes) }] };
   }
   const content = [{ type: "text" as const, text: capText(text, options.hint, options.maxBytes) }];
@@ -93,7 +94,7 @@ export function jsonResult(data: Record<string, unknown>, options: TextResultOpt
 
 // A write may already have taken effect. Never turn a large diff, rule text or
 // variable value into an apparent failure that invites a duplicate submission.
-const WRITE_HINT = "结果过大，请先查询状态，不要重复提交";
+const WRITE_HINT = mcpText("结果过大，请先查询状态，不要重复提交");
 export const WriteReceiptSchema = z.object({ truncated: z.literal(true).optional().describe(WRITE_HINT) });
 
 export function writeResult(data: Record<string, unknown>, text?: string): CallToolResult {
@@ -108,7 +109,7 @@ export function writeResult(data: Record<string, unknown>, text?: string): CallT
       receipt[key] = value;
     }
   }
-  if (typeof data.message === "string") receipt.message = `${capText(data.message, WRITE_HINT, 1024)}。${WRITE_HINT}`;
+  if (typeof data.message === "string") receipt.message = `${capText(data.message, WRITE_HINT, 1024)}${mcpText("。")}${WRITE_HINT}`;
   return jsonResult(receipt);
 }
 
@@ -123,16 +124,16 @@ export function errorResult(error: unknown, context: string): CallToolResult {
 export function handleError(error: unknown, context: string): string {
   const msg = error instanceof Error ? error.message : String(error);
   if (msg.includes("timeout")) {
-    return `Error: 请求超时。请检查网关连接或网络状态。原始错误: ${msg} (${context})`;
+    return mcpText("Error: 请求超时。请检查网关连接或网络状态。原始错误: {0} ({1})", msg, context);
   }
   if (msg.includes("not connected") || msg.includes("未连接")) {
-    return `Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: ${msg} (${context})`;
+    return mcpText("Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: {0} ({1})", msg, context);
   }
   return `Error: ${msg} (${context})`;
 }
 
-const onlineTag = (online?: boolean): string => (online ? "[在线]" : "[离线]");
-const enableTag = (enable?: boolean): string => (enable ? "[启用]" : "[禁用]");
+const onlineTag = (online?: boolean): string => (online ? mcpText("[在线]") : mcpText("[离线]"));
+const enableTag = (enable?: boolean): string => (enable ? mcpText("[启用]") : mcpText("[禁用]"));
 
 // ==================== 设备 ====================
 
@@ -146,9 +147,9 @@ export function formatDeviceListMarkdown(devices: Array<{
   online?: boolean;
   roomName?: string;
 }>, count: number): string {
-  const lines = [`## 设备列表（${count} 台）`];
+  const lines = [mcpText("## 设备列表（{0} 台）", count)];
   for (const device of devices) {
-    lines.push(`- ${device.name} (${device.did}) | ${device.roomName || "未分组"} | ${device.modelName || "未知"} | ${onlineTag(device.online)}`);
+    lines.push(`- ${device.name} (${device.did}) | ${device.roomName || mcpText("未分组")} | ${device.modelName || mcpText("未知")} | ${onlineTag(device.online)}`);
   }
   return lines.join("\n");
 }
@@ -262,14 +263,14 @@ export function formatDeviceSummaryMarkdown(devices: DeviceSummary[]): string {
   const lines: string[] = [];
   for (const device of devices) {
     if (!device.found) {
-      lines.push(`## ${device.did} [注意] 网关设备表中不存在该设备ID（不是设备离线），请核对设备ID`);
+      lines.push(mcpText("## {0} [注意] 网关设备表中不存在该设备ID（不是设备离线），请核对设备ID", device.did));
       continue;
     }
-    lines.push(`## ${device.name} (${device.did}) | ${device.model || "未知"} | ${device.modelName || "未知"} | ${device.roomName || "未分组"} | ${onlineTag(device.online)}`);
-    lines.push(`urn: ${device.urn || "未知"}`);
-    if (device.specError) lines.push(`[注意] Spec 读取失败: ${device.specError}`);
+    lines.push(`## ${device.name} (${device.did}) | ${device.model || mcpText("未知")} | ${device.modelName || mcpText("未知")} | ${device.roomName || mcpText("未分组")} | ${onlineTag(device.online)}`);
+    lines.push(`urn: ${device.urn || mcpText("未知")}`);
+    if (device.specError) lines.push(mcpText("[注意] Spec 读取失败: {0}", device.specError));
     if (device.properties && device.properties.length > 0) {
-      lines.push("属性 (siid.piid 描述 | dtype | access r/w/n | 单位/范围/取值):");
+      lines.push(mcpText("属性 (siid.piid 描述 | dtype | access r/w/n | 单位/范围/取值):"));
       for (const p of device.properties) {
         const extra = [
           p.unit && `unit=${p.unit}`,
@@ -280,11 +281,11 @@ export function formatDeviceSummaryMarkdown(devices: DeviceSummary[]): string {
       }
     }
     if (device.events && device.events.length > 0) {
-      lines.push("事件 (siid.eiid 描述 args=参数piid):");
+      lines.push(mcpText("事件 (siid.eiid 描述 args=参数piid):"));
       for (const e of device.events) lines.push(`- ${e.siid}.${e.eiid} ${e.desc}${e.args.length ? ` args=${e.args.join(",")}` : ""}`);
     }
     if (device.actions && device.actions.length > 0) {
-      lines.push("动作 (siid.aiid 描述 in=输入piid):");
+      lines.push(mcpText("动作 (siid.aiid 描述 in=输入piid):"));
       for (const a of device.actions) lines.push(`- ${a.siid}.${a.aiid} ${a.desc}${a.in.length ? ` in=${a.in.join(",")}` : ""}`);
     }
     lines.push("");
@@ -316,27 +317,27 @@ export function formatDeviceDetailsMarkdown(devices: Array<{
   }>;
   actions?: Array<{ desc: string; type: string; siid?: number; piid?: number; aiid?: number; in?: MiotActionCapability["in"] }>;
 }>): string {
-  const lines = ["## 设备详情", ""];
+  const lines = [mcpText("## 设备详情"), ""];
 
   for (const device of devices) {
     if (device.found === false) {
       lines.push(`### ${device.did}`);
-      lines.push("- [注意] 网关设备表中不存在该设备ID，无法读取任何能力");
-      lines.push("- 这不是「设备离线」：离线设备仍会返回名称、型号和 MIOT 能力");
-      lines.push("- 请核对设备ID是否正确，或该设备是否已从网关移除");
+      lines.push(mcpText("- [注意] 网关设备表中不存在该设备ID，无法读取任何能力"));
+      lines.push(mcpText("- 这不是「设备离线」：离线设备仍会返回名称、型号和 MIOT 能力"));
+      lines.push(mcpText("- 请核对设备ID是否正确，或该设备是否已从网关移除"));
       lines.push("");
       continue;
     }
 
     lines.push(`### ${device.name} (${device.did})`);
-    lines.push(`- 型号: ${device.model || "未知"} - ${device.modelName || "未知"}`);
-    lines.push(`- 状态: ${onlineTag(device.online)}`);
-    lines.push(`- 房间: ${device.roomName || "未分组"}`);
-    lines.push(`- URN: ${device.urn || "未知"}`);
+    lines.push(mcpText("- 型号: {0} - {1}", device.model || mcpText("未知"), device.modelName || mcpText("未知")));
+    lines.push(mcpText("- 状态: {0}", onlineTag(device.online)));
+    lines.push(mcpText("- 房间: {0}", device.roomName || mcpText("未分组")));
+    lines.push(`- URN: ${device.urn || mcpText("未知")}`);
     lines.push("");
 
     if (device.properties && device.properties.length > 0) {
-      lines.push("**属性能力（所有字段）:**");
+      lines.push(mcpText("**属性能力（所有字段）:**"));
       for (const property of device.properties) {
         const details = [
           `siid=${property.siid}`,
@@ -353,7 +354,7 @@ export function formatDeviceDetailsMarkdown(devices: Array<{
     }
 
     if (device.events && device.events.length > 0) {
-      lines.push("**事件能力:**");
+      lines.push(mcpText("**事件能力:**"));
       for (const event of device.events) {
         lines.push(`  - ${event.desc} (siid=${event.siid}, eiid=${event.eiid})`);
         for (const arg of event.arguments) {
@@ -363,26 +364,26 @@ export function formatDeviceDetailsMarkdown(devices: Array<{
             arg.list && `values=${JSON.stringify(arg.list)}`,
             arg.range && `range=${JSON.stringify(arg.range)}`,
           ].filter(Boolean).join(", ");
-          lines.push(`    - 参数 piid=${arg.piid}: ${arg.desc} (${details})`);
+          lines.push(mcpText("    - 参数 piid={0}: {1} ({2})", arg.piid, arg.desc, details));
         }
       }
       lines.push("");
     }
 
     if (device.triggers && device.triggers.length > 0) {
-      lines.push("**可触发能力:**");
+      lines.push(mcpText("**可触发能力:**"));
       for (const t of device.triggers) {
         const ids = [t.siid && `siid=${t.siid}`, t.piid && `piid=${t.piid}`, t.eiid && `eiid=${t.eiid}`].filter(Boolean).join(", ");
         lines.push(`  - ${t.desc} (${t.type}${ids ? `; ${ids}` : ""})`);
         for (const arg of (t.arguments || [])) {
-          lines.push(`    - 参数 piid=${arg.piid}: ${arg.desc}, ${arg.dtype}${arg.list ? `, values=${JSON.stringify(arg.list)}` : ""}${arg.range ? `, range=${JSON.stringify(arg.range)}` : ""}`);
+          lines.push(mcpText("    - 参数 piid={0}: {1}, {2}{3}{4}", arg.piid, arg.desc, arg.dtype, arg.list ? `, values=${JSON.stringify(arg.list)}` : "", arg.range ? `, range=${JSON.stringify(arg.range)}` : ""));
         }
       }
       lines.push("");
     }
 
     if (device.actions && device.actions.length > 0) {
-      lines.push("**可执行动作:**");
+      lines.push(mcpText("**可执行动作:**"));
       for (const a of device.actions) {
         const ids = [a.siid && `siid=${a.siid}`, a.piid && `piid=${a.piid}`, a.aiid && `aiid=${a.aiid}`].filter(Boolean).join(", ");
         lines.push(`  - ${a.desc} (${a.type}${ids ? `; ${ids}` : ""})`);
@@ -393,7 +394,7 @@ export function formatDeviceDetailsMarkdown(devices: Array<{
             input.list && `values=${JSON.stringify(input.list)}`,
             input.range && `range=${JSON.stringify(input.range)}`,
           ].filter(Boolean).join(", ");
-          lines.push(`    - 参数 piid=${input.piid}: ${input.desc} (${details})`);
+          lines.push(mcpText("    - 参数 piid={0}: {1} ({2})", input.piid, input.desc, details));
         }
       }
       lines.push("");
@@ -413,7 +414,7 @@ export function formatGraphListMarkdown(graphs: Array<{
   id: string;
   enable?: boolean;
 }>): string {
-  const lines = [`## 自动化规则列表（${graphs.length} 条）`];
+  const lines = [mcpText("## 自动化规则列表（{0} 条）", graphs.length)];
   for (const g of graphs) lines.push(`- ${g.name} (${g.id}) ${enableTag(g.enable)}`);
   return lines.join("\n");
 }
@@ -466,16 +467,16 @@ export function formatDeviceUsageMarkdown(report: {
   scannedGraphs: number;
   unreadableGraphs: string[];
 }): string {
-  const ROLE_LABEL: Record<string, string> = { trigger: "触发", read: "读取", write: "控制" };
-  const lines = [`## 设备引用扫描（扫描规则 ${report.scannedGraphs} 条）`];
+  const ROLE_LABEL: Record<string, string> = { trigger: mcpText("触发"), read: mcpText("读取"), write: mcpText("控制") };
+  const lines = [mcpText("## 设备引用扫描（扫描规则 {0} 条）", report.scannedGraphs)];
 
   for (const device of report.devices) {
-    lines.push(`### ${device.name} (${device.did})${device.found ? "" : " [注意] 该设备已不在网关设备表中"}`);
+    lines.push(`### ${device.name} (${device.did})${device.found ? "" : mcpText(" [注意] 该设备已不在网关设备表中")}`);
     if (device.graphs.length === 0) {
-      lines.push("- 没有任何规则引用此设备");
+      lines.push(mcpText("- 没有任何规则引用此设备"));
       continue;
     }
-    lines.push(`- 命中 ${device.graphs.length} 条规则，共 ${device.nodeCount} 个节点`);
+    lines.push(mcpText("- 命中 {0} 条规则，共 {1} 个节点", device.graphs.length, device.nodeCount));
     for (const graph of device.graphs) {
       lines.push(`- ${graph.name} (${graph.graphId}) ${enableTag(graph.enable)}`);
       for (const node of graph.nodes) {
@@ -485,14 +486,14 @@ export function formatDeviceUsageMarkdown(report: {
   }
 
   if (report.orphans.length > 0) {
-    lines.push("### [注意] 残留引用（设备已删除但规则仍在引用）");
+    lines.push(mcpText("### [注意] 残留引用（设备已删除但规则仍在引用）"));
     for (const orphan of report.orphans) {
       lines.push(`- ${orphan.did} -> ${orphan.graphs.join(", ")}`);
     }
   }
 
   if (report.unreadableGraphs.length > 0) {
-    lines.push("### [注意] 读取失败的规则（引用情况未知）", `- ${report.unreadableGraphs.join(", ")}`);
+    lines.push(mcpText("### [注意] 读取失败的规则（引用情况未知）"), `- ${report.unreadableGraphs.join(", ")}`);
   }
 
   return lines.join("\n");
@@ -507,10 +508,10 @@ export function formatVariableListMarkdown(
   variables: Array<{ id?: string; userData?: { name?: string }; type?: string; value?: unknown }>,
   scope: string
 ): string {
-  const lines = [`## 变量列表（作用域 ${scope}，${variables.length} 个）`];
+  const lines = [mcpText("## 变量列表（作用域 {0}，{1} 个）", scope, variables.length)];
   for (const v of variables) {
-    const name = v.userData?.name || "未命名";
-    lines.push(`- ${name}${v.id ? ` (${v.id})` : ""} | ${v.type || "未知"} | 值: ${typeof v.value === "string" ? v.value : JSON.stringify(v.value)}`);
+    const name = v.userData?.name || mcpText("未命名");
+    lines.push(mcpText("- {0}{1} | {2} | 值: {3}", name, v.id ? ` (${v.id})` : "", v.type || mcpText("未知"), typeof v.value === "string" ? v.value : JSON.stringify(v.value)));
   }
   return lines.join("\n");
 }

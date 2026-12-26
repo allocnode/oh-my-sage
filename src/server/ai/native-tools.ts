@@ -2,7 +2,9 @@ import {tool} from 'ai';
 import {jsonSchema} from '@ai-sdk/ui-utils';
 import {READ_ONLY_GATEWAY_METHODS} from '@/core/tools/misc';
 import type {NativeGateway} from '../gateway/native';
-import {tools} from '../../../tests/fixtures/mcp/catalog.json';
+import contractData from '../../../tests/fixtures/mcp/catalog.json';
+
+const {tools} = contractData;
 
 // 只开放网页版原有工具。认证、断开连接和未审核的新工具不交给模型。
 const allowed = new Set([

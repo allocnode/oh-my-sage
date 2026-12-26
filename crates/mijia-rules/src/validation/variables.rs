@@ -1,4 +1,6 @@
 use super::{Issue, error};
+use crate::language::msg;
+use crate::localized_format;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -115,17 +117,20 @@ pub fn variable_issues(nodes: &[Value], variables: &Variables) -> Vec<Issue> {
             issues.push(error(
                 node,
                 "incomplete_variable_reference",
-                "缺少变量 ID 或作用域",
+                msg("缺少变量 ID 或作用域", "Missing variable ID or scope"),
             ));
         }
     }
     for r in references(nodes) {
-        let message = format!("变量 {}/{}", r.scope, r.id);
+        let message = localized_format!("变量 {}/{}", "Variable {}/{}", r.scope, r.id);
         let Some(scope) = variables.get(r.scope) else {
             issues.push(error(
                 r.node,
                 "variable_scope_unavailable",
-                format!("{message} 的作用域不可用"),
+                localized_format!(
+                    "{message} 的作用域不可用",
+                    "Scope unavailable for {message}"
+                ),
             ));
             continue;
         };
@@ -133,12 +138,12 @@ pub fn variable_issues(nodes: &[Value], variables: &Variables) -> Vec<Issue> {
             None => issues.push(error(
                 r.node,
                 "unknown_variable",
-                format!("{message} 不存在"),
+                localized_format!("{message} 不存在", "{message} does not exist"),
             )),
             Some(kind) if r.expected.is_some_and(|t| t != kind) => issues.push(error(
                 r.node,
                 "variable_type_mismatch",
-                format!("{message} 类型不一致"),
+                localized_format!("{message} 类型不一致", "Type mismatch for {message}"),
             )),
             _ => (),
         }

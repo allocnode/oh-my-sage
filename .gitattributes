@@ -2,3 +2,5 @@ tests/fixtures/** text eol=lf
 *.rs text eol=lf
 *.toml text eol=lf
 Cargo.lock text eol=lf
+deploy/install-local.sh text eol=lf
+deploy/install-local.ps1 text eol=crlf

@@ -1,4 +1,5 @@
 use jiff::{Timestamp, tz::Offset};
+use mijia_rules::language::msg;
 use mijia_rules::{
     GraphId,
     model::Graph,
@@ -318,7 +319,7 @@ pub async fn usage(inventory: &Inventory, ids: &[String], query: &str) -> Result
         let name = device
             .and_then(|v| v["name"].as_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or("(设备表中不存在)");
+            .unwrap_or(msg("(设备表中不存在)", "(not in the device inventory)"));
         report.insert(
             did.clone(),
             json!({"did":did,"found":device.is_some(),"name":name,"nodeCount":0,"graphs":[]}),

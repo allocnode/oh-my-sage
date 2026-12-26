@@ -2,6 +2,7 @@
  * MCP Server - 配置管理
  */
 
+import { mcpText } from "../i18n/mcp.js";
 import { z } from "zod";
 import { DEFAULT_CONNECT_TIMEOUT_MS } from "../core/gateway/client.js";
 
@@ -39,25 +40,25 @@ const IPV4_WITH_PORT = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::(\d{1,5})
 export function normalizeGatewayUrl(raw: string | undefined, source = "GATEWAY_URL"): string {
   const value = (raw ?? "").trim();
   if (!value) return "";
-  const example = `请写成 http://<网关 IP>，例如 http://192.168.0.5`;
+  const example = mcpText("请写成 http://<网关 IP>，例如 http://192.168.0.5");
   const ipv4 = IPV4_WITH_PORT.exec(value);
   if (ipv4) {
     const octetsValid = ipv4.slice(1, 5).every((octet) => Number(octet) <= 255);
     const portValid = ipv4[5] === undefined || (Number(ipv4[5]) >= 1 && Number(ipv4[5]) <= 65535);
-    if (!octetsValid || !portValid) throw new ConfigError(`${source} 无效：「${value}」不是有效的 IP 地址。${example}`);
+    if (!octetsValid || !portValid) throw new ConfigError(mcpText("{0} 无效：「{1}」不是有效的 IP 地址。{2}", source, value, example));
     return `http://${value.replace(/\/$/, "")}`;
   }
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    throw new ConfigError(`${source} 无效：「${value}」缺少 http:// 或格式错误。${example}`);
+    throw new ConfigError(mcpText("{0} 无效：「{1}」缺少 http:// 或格式错误。{2}", source, value, example));
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ConfigError(`${source} 无效：「${value}」必须以 http:// 或 https:// 开头。${example}`);
+    throw new ConfigError(mcpText("{0} 无效：「{1}」必须以 http:// 或 https:// 开头。{2}", source, value, example));
   }
   if (!parsed.hostname || !/^https?:\/\/[^/?#]/i.test(value)) {
-    throw new ConfigError(`${source} 无效：「${value}」缺少主机地址。${example}`);
+    throw new ConfigError(mcpText("{0} 无效：「{1}」缺少主机地址。{2}", source, value, example));
   }
   return value;
 }

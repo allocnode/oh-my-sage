@@ -1,3 +1,4 @@
+use mijia_rules::language::msg;
 use mijia_rules::{
     GraphId, Scope, VariableId,
     revision::Base,
@@ -87,7 +88,9 @@ impl Operations {
                     array(args, "variables"),
                 )
                 .await?;
-            return Ok(json!({"draftId":id,"nodeCount":0,"message":"草稿已创建，请分块追加节点"}));
+            return Ok(
+                json!({"draftId":id,"nodeCount":0,"message":msg("草稿已创建，请分块追加节点", "Draft created. Append nodes in batches.")}),
+            );
         }
         let id = string(args, "draftId")?
             .parse::<Uuid>()
@@ -173,7 +176,9 @@ impl Operations {
             }
         }
         let mut short = match name {
-            "mijia_create_graph" => json!({"graphId":id,"message":"规则已创建"}),
+            "mijia_create_graph" => {
+                json!({"graphId":id,"message":msg("规则已创建", "Rule created")})
+            }
             "mijia_update_graph" => json!({"success":true}),
             "mijia_toggle_graph" => json!({"success":true,"id":id,"enable":result["enable"]}),
             _ => return Ok(result),

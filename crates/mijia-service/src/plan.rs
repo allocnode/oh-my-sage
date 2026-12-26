@@ -1,4 +1,5 @@
 //! Pure edit planning. No socket, clock, storage, credential or mutation API.
+use mijia_rules::language::msg;
 use std::collections::{HashMap, HashSet};
 
 use mijia_rules::{
@@ -443,7 +444,7 @@ pub struct Plan {
 impl Plan {
     pub fn preview(&self) -> Value {
         let mut value = self.receipt.clone();
-        value["message"] = json!("预览，未写入");
+        value["message"] = json!(msg("预览，未写入", "Preview only. Nothing written."));
         value["createdVariables"] = json!([]);
         if let Some(map) = value.as_object_mut() {
             map.shift_remove("text");
@@ -517,7 +518,7 @@ pub fn validate(mut candidate: Candidate, ctx: &Context, mut vars: Variables) ->
     let Revisions { hash, layout_hash } = graph.revisions()?;
     let mut receipt = json!({"graphId":graph.id(),"hash":hash,"layoutHash":layout_hash,"name":graph.name(),"enable":graph.enabled(),"nodeCount":nodes.len(),
         "added":change.added,"removed":change.removed,"changed":change.changed,"moved":change.moved,"placed":candidate.placed,"noteChanged":change.note_changed,
-        "message":if candidate.mode==Action::None && create.is_empty(){"无变化"}else if change.reordered{"节点顺序已调整"}else{"操作已确认"},
+        "message":if candidate.mode==Action::None && create.is_empty(){msg("无变化", "No changes")}else if change.reordered{msg("节点顺序已调整", "Nodes reordered")}else{msg("操作已确认", "Operation confirmed")},
         "createdVariables":create.iter().map(|v|format!("{}/{}",v["scope"].as_str().unwrap(),v["id"].as_str().unwrap())).collect::<Vec<_>>()});
     let changed: HashSet<_> = change
         .added
@@ -539,7 +540,7 @@ pub fn validate(mut candidate: Candidate, ctx: &Context, mut vars: Variables) ->
     }
     if let Some(layout) = &candidate.report {
         receipt["layout"] = json!({"overlaps":layout.overlaps.iter().take(20).collect::<Vec<_>>(),"possibleOverlaps":layout.possible_overlaps.len(),
-            "edgesThroughCards":layout.edges_through_cards.len(),"crossings":layout.crossings,"regions":layout.regions.len(),"note":"穿卡和交叉为估计值"});
+            "edgesThroughCards":layout.edges_through_cards.len(),"crossings":layout.crossings,"regions":layout.regions.len(),"note":msg("穿卡和交叉为估计值", "Links through cards and crossings are estimates")});
     }
     Ok(Plan {
         candidate,

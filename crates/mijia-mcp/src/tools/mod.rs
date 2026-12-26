@@ -1,4 +1,6 @@
 //! Tool implementations shared by stdio and HTTP with injected adapters.
+use mijia_rules::language::msg;
+use mijia_rules::localized_format;
 mod display;
 mod read;
 mod write;
@@ -80,7 +82,7 @@ async fn status(connections: &dyn Connections, verify: bool) -> Value {
         .await;
     let mut value = json!({"connected":lease.hub.is_connected(),"responsive":result.is_ok(),"latencyMs":now.elapsed().as_millis()});
     if let Err(error) = result {
-        value["error"] = json!(error.to_string());
+        value["error"] = json!(error.user_message());
     }
     value
 }
@@ -147,7 +149,10 @@ impl Operations {
         let code = LoginCode::parse(input)?;
         let replace = args["reconnect"] == true;
         if self.connections.active().is_some() && !replace {
-            return Err(Error::Conflict("网关已连接且可直接使用"));
+            return Err(Error::Conflict(msg(
+                "网关已连接且可直接使用",
+                "The hub is already connected and ready",
+            )));
         }
         let address = args["gateway_url"]
             .as_str()
@@ -164,7 +169,7 @@ impl Operations {
     /// This method does not register additional names with either transport.
     pub async fn invoke(&self, name: &str, mut args: Value) -> CallToolResult {
         let Ok(contract) = catalog::contract(name) else {
-            return result::error("Error: 未知工具");
+            return result::error(msg("Error: 未知工具", "Error: unknown tool"));
         };
         if !contract.input.is_valid(&args) {
             if name == "mijia_auth"
@@ -180,9 +185,12 @@ impl Operations {
                 .and_then(Value::as_array)
                 .is_some_and(|keys| keys.iter().any(|key| key == "baseHash"));
             return result::error(if revision {
-                "Error: 请核对参数，必须传入读取规则时的 baseHash，挪动卡片还需 baseLayoutHash"
+                msg(
+                    "Error: 请核对参数，必须传入读取规则时的 baseHash，挪动卡片还需 baseLayoutHash",
+                    "Error: check arguments. Pass baseHash from the last read and baseLayoutHash when moving cards.",
+                )
             } else {
-                "Error: 工具参数无效"
+                msg("Error: 工具参数无效", "Error: invalid tool arguments")
             });
         }
         if let Some(fields) = contract.definition.input_schema["properties"].as_object() {
@@ -243,7 +251,10 @@ impl Operations {
         };
         if !contract.output.is_valid(&value) {
             if !mutating {
-                return result::error("Error: 网关返回的数据不完整");
+                return result::error(msg(
+                    "Error: 网关返回的数据不完整",
+                    "Error: incomplete response from the hub",
+                ));
             }
             return result::confirmed_receipt(&value);
         }
@@ -257,31 +268,26 @@ impl Operations {
         if name == "mijia_auth" {
             let detail = json!({
                 "success": false, "connected": self.connections.active().is_some(),
-                "error": error.to_string()
+                "error": error.user_message()
             });
             return result::error(&detail.to_string());
         }
         let tool = name.trim_start_matches("mijia_");
         let message = match error {
-            Error::Invalid(message @ "必须提供 id 或 graph 之一") => {
+            Error::Invalid(message)
+                if message == msg("必须提供 id 或 graph 之一", "Provide either id or graph") =>
+            {
                 format!("Error: {message} ({tool})")
             }
-            Error::Disconnected => format!(
-                "Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: 网关未连接，请先调用 mijia_auth ({tool})"
+            Error::Disconnected => localized_format!(
+                "Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: 网关未连接，请先调用 mijia_auth ({tool})",
+                "Error: hub disconnected. Check mijia_status. Use mijia_auth for manual sign-in ({tool})."
             ),
-            Error::Reconciled(prior) => {
-                format!("回读已确认上次操作：{prior}。本次未写入，请先核对规则和变量")
-            }
-            Error::Blocked(prior) => {
-                format!("本次未写入，请先核对上次未完成的操作：{prior}")
-            }
-            Error::Unknown(prior) => format!(
-                "操作结果未知，相关写入已暂停：{prior}。请只读核对原网关，不要重复提交或清理"
-            ),
-            Error::Partial(detail) => {
-                format!("操作部分完成：{detail}。先通过只读查询核对当前状态，不要重复提交")
-            }
-            other => format!("Error: {other} ({tool})"),
+            failed @ (Error::Reconciled(_)
+            | Error::Blocked(_)
+            | Error::Unknown(_)
+            | Error::Partial(_)) => failed.user_message(),
+            other => format!("Error: {} ({tool})", other.user_message()),
         };
         result::error(&message)
     }

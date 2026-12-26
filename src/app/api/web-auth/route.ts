@@ -1,10 +1,11 @@
+import {webJson} from '@/server/locale';
 /**
  * 访问令牌 API
  * 只在服务端设置了 WEB_AUTH_TOKEN 时起作用：校验令牌后写入 httpOnly Cookie，之后的 /api/* 请求凭 Cookie 放行
  * Middleware 对本路径不要求令牌，但仍校验 Host / Origin / Content-Type
  */
 
-import {NextRequest, NextResponse} from 'next/server';
+import {NextRequest} from 'next/server';
 import {AUTH_COOKIE_NAME, hasValidToken, safeEqual} from '@/server/security/requestGuard';
 
 export const runtime = 'nodejs';
@@ -27,7 +28,7 @@ export async function GET(request: NextRequest) {
         authorization: request.headers.get('authorization'),
         cookieToken: request.cookies.get(AUTH_COOKIE_NAME)?.value ?? null,
     }, token);
-    return NextResponse.json({success: true, authRequired: Boolean(token), authenticated});
+    return webJson({success: true, authRequired: Boolean(token), authenticated});
 }
 
 /**
@@ -36,15 +37,15 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
     const token = configuredToken();
-    if (!token) return NextResponse.json({success: true, authRequired: false});
+    if (!token) return webJson({success: true, authRequired: false});
 
     const body = await request.json().catch(() => null) as { token?: unknown } | null;
     const supplied = typeof body?.token === 'string' ? body.token.trim() : '';
     if (!supplied || !safeEqual(supplied, token)) {
-        return NextResponse.json({success: false, error: '访问令牌错误', authRequired: true}, {status: 401});
+        return webJson({success: false, error: '访问令牌错误', authRequired: true}, {status: 401});
     }
 
-    const response = NextResponse.json({success: true, authRequired: true});
+    const response = webJson({success: true, authRequired: true});
     response.cookies.set(AUTH_COOKIE_NAME, token, {
         httpOnly: true,
         sameSite: 'strict',
@@ -60,7 +61,7 @@ export async function POST(request: NextRequest) {
  * 清除 Cookie
  */
 export async function DELETE() {
-    const response = NextResponse.json({success: true});
+    const response = webJson({success: true});
     response.cookies.set(AUTH_COOKIE_NAME, '', {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 0});
     return response;
 }

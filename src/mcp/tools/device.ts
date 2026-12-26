@@ -2,6 +2,7 @@
  * MCP Server - 设备管理工具
  */
 
+import { mcpText, toolText } from "../../i18n/mcp.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { GatewayManager } from "../../core/gateway/manager.js";
@@ -19,7 +20,7 @@ import {
   filterDeviceBySiids,
 } from "../utils.js";
 
-const DEVICE_HINT = "可用 siids 只看指定服务，或减少 dids 数量";
+const DEVICE_HINT = mcpText("可用 siids 只看指定服务，或减少 dids 数量");
 
 const DeviceListItem = z.object({
   did: z.string(), name: z.string().optional(), modelName: z.string().optional(),
@@ -44,18 +45,18 @@ export function registerDeviceTools(
   server.registerTool(
     "mijia_get_devices",
     {
-      title: "获取设备列表",
+      title: toolText("mijia_get_devices", "title", "获取设备列表"),
       outputSchema: z.object({ count: z.number(), devices: z.array(DeviceListItem) }),
-      description: `获取已连接网关下的所有设备列表。
+      description: toolText("mijia_get_devices", "description", `获取已连接网关下的所有设备列表。
 
 Returns（紧凑）：
   - markdown: 每台设备一行「名称 (did) | 房间 | 型号 | [在线]/[离线]」
   - json: {count, devices:[{did,name,modelName,online,roomName}]}
 
 Error Handling:
-  - "网关未连接" - 请先调用 mijia_auth`,
+  - "网关未连接" - 请先调用 mijia_auth`),
       inputSchema: z.object({
-        response_format: ResponseFormatSchema.optional().default("markdown").describe("输出格式"),
+        response_format: ResponseFormatSchema.optional().default("markdown").describe(mcpText("输出格式")),
       }),
       annotations: {
         readOnlyHint: true,
@@ -72,7 +73,7 @@ Error Handling:
 
         const devices = (result.data ?? []).map(({ did, name, modelName, online, roomName }) => ({ did, name, modelName, online, roomName }));
         const output = { count: devices.length, devices };
-        const hint = "设备过多，可用 mijia_find_device_usage 的 query 或 mijia_get_device 精确查询";
+        const hint = mcpText("设备过多，可用 mijia_find_device_usage 的 query 或 mijia_get_device 精确查询");
 
         if (response_format === "json") return jsonResult(output, { hint });
         return textResult(formatDeviceListMarkdown(devices, devices.length), output, false, { hint });
@@ -86,9 +87,9 @@ Error Handling:
   server.registerTool(
     "mijia_get_device",
     {
-      title: "获取设备详情",
+      title: toolText("mijia_get_device", "title", "获取设备详情"),
       outputSchema: z.object({ count: z.number(), notFound: z.array(z.string()), devices: z.array(DeviceDetail) }),
-      description: `获取指定设备的详细信息，包括 MIOT Spec 能力定义。
+      description: toolText("mijia_get_device", "description", `获取指定设备的详细信息，包括 MIOT Spec 能力定义。
 
 默认 detail="summary"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。
 detail="full" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。
@@ -105,12 +106,12 @@ Returns:
   - found=false 表示该ID在网关设备表中不存在，不是「设备离线」
 
 Error Handling:
-  - "网关未连接" - 请先调用 mijia_auth`,
+  - "网关未连接" - 请先调用 mijia_auth`),
       inputSchema: z.object({
-        dids: z.array(z.string()).min(1).describe("设备ID数组"),
-        detail: z.enum(["summary", "full"]).optional().default("summary").describe("summary=精简能力（默认），full=完整原始对象"),
-        siids: z.array(z.number().int()).optional().describe("只返回这些服务 siid 的能力"),
-        response_format: ResponseFormatSchema.optional().default("markdown").describe("输出格式"),
+        dids: z.array(z.string()).min(1).describe(mcpText("设备ID数组")),
+        detail: z.enum(["summary", "full"]).optional().default("summary").describe(mcpText("summary=精简能力（默认），full=完整原始对象")),
+        siids: z.array(z.number().int()).optional().describe(mcpText("只返回这些服务 siid 的能力")),
+        response_format: ResponseFormatSchema.optional().default("markdown").describe(mcpText("输出格式")),
       }),
       annotations: {
         readOnlyHint: true,
@@ -150,7 +151,7 @@ Error Handling:
   server.registerTool(
     "mijia_find_device_usage",
     {
-      title: "查询设备被哪些自动化规则引用",
+      title: toolText("mijia_find_device_usage", "title", "查询设备被哪些自动化规则引用"),
       outputSchema: z.object({
         devices: z.array(z.object({
           did: z.string(), name: z.string(), found: z.boolean(), nodeCount: z.number(),
@@ -164,7 +165,7 @@ Error Handling:
         orphans: z.array(z.object({ did: z.string(), graphs: z.array(z.string()) })),
         scannedGraphs: z.number(), unreadableGraphs: z.array(z.string()),
       }),
-      description: `一次扫描全部自动化规则，找出引用了指定设备的规则和节点。
+      description: toolText("mijia_find_device_usage", "description", `一次扫描全部自动化规则，找出引用了指定设备的规则和节点。
 
 替代逐条 mijia_get_graph 翻查。更换、拆除、排查设备前先用本工具确认影响范围。
 
@@ -185,11 +186,11 @@ Error Handling:
   - "必须提供 dids 或 query 之一"
   - query 无匹配时返回错误，请先用 mijia_get_devices 确认名称
 
-Note: 需要逐条拉取规则，规则较多时耗时数秒。`,
+Note: 需要逐条拉取规则，规则较多时耗时数秒。`),
       inputSchema: z.object({
-        dids: z.array(z.string()).optional().describe("设备ID数组"),
-        query: z.string().optional().describe("名称/型号/房间/设备ID模糊匹配"),
-        response_format: ResponseFormatSchema.optional().default("markdown").describe("输出格式"),
+        dids: z.array(z.string()).optional().describe(mcpText("设备ID数组")),
+        query: z.string().optional().describe(mcpText("名称/型号/房间/设备ID模糊匹配")),
+        response_format: ResponseFormatSchema.optional().default("markdown").describe(mcpText("输出格式")),
       }),
       annotations: {
         readOnlyHint: true,
@@ -206,7 +207,7 @@ Note: 需要逐条拉取规则，规则较多时耗时数秒。`,
 
         const report = result.data ?? { devices: [], orphans: [], scannedGraphs: 0, unreadableGraphs: [] };
         const output = { ...report };
-        const hint = "请用更精确的 dids 或 query 缩小范围";
+        const hint = mcpText("请用更精确的 dids 或 query 缩小范围");
 
         if (response_format === "json") return jsonResult(output, { hint });
         return textResult(formatDeviceUsageMarkdown(report), output, false, { hint });

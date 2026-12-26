@@ -46,22 +46,24 @@ pub fn configured(
     if env("MIJIA_AUTO_LOGIN").as_deref() != Some("1") {
         return Ok(None);
     }
-    const INVALID: &str =
-        "MIJIA_AUTO_LOGIN requires a live, pinned private IPv4 hub and absolute MIJIA_ACCOUNT_FILE";
+    let invalid = mijia_service::language::msg(
+        "MIJIA_AUTO_LOGIN 需要启用真实中枢、指定设备 ID 和局域网 IPv4 地址，并把 MIJIA_ACCOUNT_FILE 设为绝对路径",
+        "MIJIA_AUTO_LOGIN requires a live, pinned private IPv4 hub and absolute MIJIA_ACCOUNT_FILE",
+    );
     let path = env("MIJIA_ACCOUNT_FILE")
         .filter(|s| Path::new(s).is_absolute() && !s.chars().any(char::is_control))
-        .ok_or(INVALID)?;
-    let did = env("MIJIA_TRUSTED_HUB_DID").ok_or(INVALID)?;
+        .ok_or(invalid)?;
+    let did = env("MIJIA_TRUSTED_HUB_DID").ok_or(invalid)?;
     if !live || !(5..=18).contains(&did.len()) || !did.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(INVALID);
+        return Err(invalid);
     }
     let (_, url) =
-        mijia_service::gateway_url::parse(address.ok_or(INVALID)?).map_err(|_| INVALID)?;
+        mijia_service::gateway_url::parse(address.ok_or(invalid)?).map_err(|_| invalid)?;
     let ip = url
         .host_str()
         .and_then(|v| v.parse::<Ipv4Addr>().ok())
         .filter(Ipv4Addr::is_private)
-        .ok_or(INVALID)?;
+        .ok_or(invalid)?;
     Ok(Some(Automatic {
         path: PathBuf::from(path),
         did,

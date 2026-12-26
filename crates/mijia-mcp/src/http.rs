@@ -1,3 +1,4 @@
+use mijia_rules::language::msg;
 use std::{
     net::{IpAddr, Ipv6Addr},
     sync::Arc,
@@ -103,25 +104,35 @@ impl Options {
         let bind = env("MCP_HTTP_HOST")
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "127.0.0.1".into());
-        let host = normalized_host(bind.trim()).ok_or("invalid MCP_HTTP_HOST")?;
+        let host = normalized_host(bind.trim())
+            .ok_or(msg("MCP_HTTP_HOST 无效", "invalid MCP_HTTP_HOST"))?;
         let port = match env("MCP_HTTP_PORT").filter(|v| !v.trim().is_empty()) {
             Some(port) => port
                 .trim()
                 .parse::<u16>()
-                .map_err(|_| "invalid MCP_HTTP_PORT")?,
+                .map_err(|_| msg("MCP_HTTP_PORT 无效", "invalid MCP_HTTP_PORT"))?,
             None => 3790,
         };
         let minutes = match env("MCP_SESSION_TTL_MINUTES").filter(|v| !v.trim().is_empty()) {
-            Some(ttl) => ttl
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| "invalid MCP_SESSION_TTL_MINUTES")?,
+            Some(ttl) => ttl.trim().parse::<f64>().map_err(|_| {
+                msg(
+                    "MCP_SESSION_TTL_MINUTES 无效",
+                    "invalid MCP_SESSION_TTL_MINUTES",
+                )
+            })?,
             None => 30.0,
         };
-        let idle = Duration::try_from_secs_f64(minutes * 60.0)
-            .map_err(|_| "invalid MCP_SESSION_TTL_MINUTES")?;
+        let idle = Duration::try_from_secs_f64(minutes * 60.0).map_err(|_| {
+            msg(
+                "MCP_SESSION_TTL_MINUTES 无效",
+                "invalid MCP_SESSION_TTL_MINUTES",
+            )
+        })?;
         if idle.is_zero() || std::time::Instant::now().checked_add(idle).is_none() {
-            return Err("invalid MCP_SESSION_TTL_MINUTES");
+            return Err(msg(
+                "MCP_SESSION_TTL_MINUTES 无效",
+                "invalid MCP_SESSION_TTL_MINUTES",
+            ));
         }
         let loopback =
             host == "localhost" || host.parse::<IpAddr>().is_ok_and(|addr| addr.is_loopback());
@@ -134,13 +145,16 @@ impl Options {
                     .bytes()
                     .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t'))
         }) {
-            return Err("invalid MCP_AUTH_TOKEN");
+            return Err(msg("MCP_AUTH_TOKEN 无效", "invalid MCP_AUTH_TOKEN"));
         }
         let digest = token
             .filter(|value| !value.is_empty())
             .map(|secret| Zeroizing::new(Sha256::digest(secret.as_bytes()).into()));
         if !loopback && digest.is_none() {
-            return Err("MCP_AUTH_TOKEN is required off loopback");
+            return Err(msg(
+                "监听非本机地址时必须设置 MCP_AUTH_TOKEN",
+                "MCP_AUTH_TOKEN is required off loopback",
+            ));
         }
         let mut hosts = vec![
             "127.0.0.1".to_owned(),
@@ -164,7 +178,8 @@ impl Options {
             let entry = if value.parse::<Ipv6Addr>().is_ok() {
                 value.to_ascii_lowercase()
             } else {
-                authority_host(value).ok_or("invalid MCP_ALLOWED_HOSTS")?
+                authority_host(value)
+                    .ok_or(msg("MCP_ALLOWED_HOSTS 无效", "invalid MCP_ALLOWED_HOSTS"))?
             };
             if !hosts.contains(&entry) {
                 hosts.push(entry);
@@ -245,17 +260,28 @@ fn oversized(version: Version, unread: Body) -> Response {
         rpc_error(
             StatusCode::PAYLOAD_TOO_LARGE,
             -32000,
-            "请求体过大（上限 8 MiB）",
+            msg(
+                "请求体过大（上限 8 MiB）",
+                "Request exceeds the 8 MiB limit",
+            ),
         ),
     )
 }
 
 async fn dispatch(State(shared): State<Arc<Shared>>, req: Request) -> Response {
     if !shared.options.allowed(req.headers()) {
-        return rpc_error(StatusCode::FORBIDDEN, -32000, "Host 不在允许列表中");
+        return rpc_error(
+            StatusCode::FORBIDDEN,
+            -32000,
+            msg("Host 不在允许列表中", "Host is not allowed"),
+        );
     }
     if !shared.options.authorized(req.headers()) {
-        let mut response = rpc_error(StatusCode::UNAUTHORIZED, -32001, "未授权");
+        let mut response = rpc_error(
+            StatusCode::UNAUTHORIZED,
+            -32001,
+            msg("未授权", "Unauthorized"),
+        );
         response.headers_mut().insert(
             header::WWW_AUTHENTICATE,
             HeaderValue::from_static("Bearer realm=\"mijia-geek\""),
@@ -288,13 +314,17 @@ async fn dispatch(State(shared): State<Arc<Shared>>, req: Request) -> Response {
                 biased;
                 _ = shared.stop.cancelled() => return reject_upload(
                     parts.version, body,
-                    rpc_error(StatusCode::SERVICE_UNAVAILABLE, -32000, "服务正在关闭"),
+                    rpc_error(StatusCode::SERVICE_UNAVAILABLE, -32000, msg("服务正在关闭", "Service shutting down")),
                 ),
                 frame = body.frame() => frame,
             };
             let Some(frame) = frame else { break };
             let Ok(frame) = frame else {
-                return rpc_error(StatusCode::BAD_REQUEST, -32000, "读取请求体失败");
+                return rpc_error(
+                    StatusCode::BAD_REQUEST,
+                    -32000,
+                    msg("读取请求体失败", "Cannot read the request body"),
+                );
             };
             if let Ok(chunk) = frame.into_data() {
                 if chunk.len() > MAX_BODY - data.len() {

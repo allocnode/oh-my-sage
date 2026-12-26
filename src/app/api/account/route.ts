@@ -1,6 +1,7 @@
+import {webJson} from '@/server/locale';
 import {randomBytes} from 'node:crypto';
 import {isAbsolute} from 'node:path';
-import {NextRequest, NextResponse} from 'next/server';
+import {NextRequest} from 'next/server';
 import {Enrollment} from '@/server/account/qr';
 import {nativeGateway} from '@/server/gateway/native';
 import {AUTH_COOKIE_NAME, hasValidToken} from '@/server/security/requestGuard';
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
 const globalState = globalThis as typeof globalThis & {__sageEnrollment?: Enrollment};
 const pairing = globalState.__sageEnrollment ??= new Enrollment();
 const cookie = 'sage-qr-owner';
-const reply = (body: object, status = 200) => NextResponse.json(body, {
+const reply = (body: object, status = 200) => webJson(body, {
     status, headers: {'Cache-Control':'private, no-store', 'Referrer-Policy':'no-referrer'},
 });
 

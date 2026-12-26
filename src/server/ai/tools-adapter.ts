@@ -1,3 +1,5 @@
+import type {Locale} from '@/i18n/locale';
+import {localizedTools} from './language';
 /**
  * Web Agent - 工具适配器
  * 将 Core 工具函数适配为 Vercel AI SDK 格式
@@ -237,7 +239,11 @@ function assistantTools() {
     };
 }
 
-export function createCoreTools(gateway: GatewayClient | NativeGateway) {
+export function createCoreTools(gateway: GatewayClient | NativeGateway, locale: Locale = 'zh') {
+    return localizedTools(buildTools(gateway), locale);
+}
+
+function buildTools(gateway: GatewayClient | NativeGateway) {
     const assistant = assistantTools();
     if (gateway instanceof NativeGateway) return {...assistant, ...nativeAgentTools(gateway)};
     return {

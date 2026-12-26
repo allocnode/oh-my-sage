@@ -1,0 +1,206 @@
+{
+  "tools": {
+    "mijia_auth": {
+      "title": "Connect to the Xiaomi Home hub",
+      "description": "Check mijia_status first and reuse an active session. For manual sign-in, obtain a fresh six-digit hub code. Each attempt consumes the code even on failure. If automatic sign-in is enabled, wait for it to connect. To change hubs or sign in again, set reconnect=true without disconnecting first. A failed replacement leaves the existing session intact."
+    },
+    "mijia_disconnect": {
+      "title": "Disconnect from the hub",
+      "description": "Disconnect only when the user expressly asks. Do not disconnect at the end of a task. This closes the shared hub connection for all HTTP clients. To sign in again or change hubs, use mijia_auth with reconnect=true instead."
+    },
+    "mijia_status": {
+      "title": "Check hub connection",
+      "description": "Check the session before using other tools. Set verify=true to check that the hub actually responds. Reuse a working session. Do not authenticate repeatedly while automatic sign-in is pending."
+    },
+    "mijia_get_devices": {
+      "title": "List devices",
+      "description": "List devices known to the connected hub, with names, IDs, rooms, models and online status. Choose one line per device or compact JSON."
+    },
+    "mijia_get_device": {
+      "title": "Inspect device capabilities",
+      "description": "Look up the device URN, MIOT properties (siid, piid, data type, read/write/notify access, units, range and values), events and actions. A summary shows up to 30 values per enumeration. Check valuesTruncated or request full details. Limit services using siids. Copy the exact returned URN to cfg.urn. Never infer a version from the model."
+    },
+    "mijia_find_device_usage": {
+      "title": "Find device references",
+      "description": "Scan all rules for nodes referencing the specified devices. Check references before replacing or removing a device. Use this instead of fetching each rule individually."
+    },
+    "mijia_validate_graph_capabilities": {
+      "title": "Validate device capabilities",
+      "description": "Check device IDs, URNs, permissions, types, enum values, ranges and variable references against MIOT specifications. Supply a saved rule ID or a proposed graph, optionally with rule-local variables. Run this and mijia_validate_graph before writing device nodes."
+    },
+    "mijia_get_graphs": {
+      "title": "List rules",
+      "description": "List automation rules with ID, name and enabled state as compact JSON or one line per rule."
+    },
+    "mijia_get_graph": {
+      "title": "Read a rule",
+      "description": "Read a rule and its hash. Keep the hash for baseHash on edits. Prefer format=text for compact lines compatible with mijia_patch_graph and mijia_put_graph_text. Use focus and depth for a subgraph, ifNoneMatch for unchanged checks, detail=full for complete JSON, or node_ids to fetch selected nodes in full."
+    },
+    "mijia_patch_graph": {
+      "title": "Patch a rule",
+      "description": "Prefer this for incremental changes. Pass the latest hash as baseHash, and layoutHash as baseLayoutHash when moving existing cards. Use add or replace for compact text, merge to patch fields (null deletes a key), removeIds to remove nodes and their links, note for ordered Markdown edits and variables for missing declarations. Use positions for coordinates or layout.mode=full to rearrange cards. Existing cards stay put by default. A dry run checks structure, capabilities, variables and layout without writing. Saving may restart running delays. If the result is unclear, read back the rule before proceeding. Do not replay writes."
+    },
+    "mijia_put_graph_text": {
+      "title": "Replace rule text",
+      "description": "Replace a rule from complete compact text, preserving positions and placing new cards. The server computes the diff, checks the supplied baseHash, validates the rule and handles variable declarations. Use dryRun=true to preview without creating variables or saving."
+    },
+    "mijia_query_rules": {
+      "title": "Search across rules",
+      "description": "Find matching nodes without downloading entire rules. Combine filters by variable ($name for global, $R1234.name for a specific scope, or name for all scopes), device, siid/piid, node type, text and rule IDs. A rule in unreadableGraphs may still contain references."
+    },
+    "mijia_get_log": {
+      "title": "Read execution logs",
+      "description": "Fetch recent hub rule execution logs, filtered by rule, node or time range. Logs show triggered links and node values, not device telemetry. Times use UTC+8. Defaults to the latest 200 entries in 60 minutes. Set summary=true for counts per node."
+    },
+    "mijia_create_graph": {
+      "title": "Create a rule",
+      "description": "Read the mijia-automation skill first. Provide compact text (including var declarations and @tts or @pulse macros) or a full list of nodes. For rules with more than ten nodes prefer a draft uploaded in batches. Use scope=rule for local variables. Check structure and device capabilities before writing. The hub rule ID is returned on success."
+    },
+    "mijia_graph_draft_begin": {
+      "title": "Start a rule draft",
+      "description": "Start a persistent draft for large rules. Append batches, then commit by draftId. Drafts survive process restarts and expire after 30 minutes of inactivity. Configure storage with OH_MY_SAGE_STATE_DIR."
+    },
+    "mijia_graph_draft_append": {
+      "title": "Append draft nodes",
+      "description": "Append nodes in small batches of 5 to 10, up to 128 KiB per batch. An identical retry is safe. Use edit when the contents change."
+    },
+    "mijia_graph_draft_edit": {
+      "title": "Edit a draft",
+      "description": "Replace, add or remove nodes by ID. After validation fails, send only the corrections."
+    },
+    "mijia_graph_draft_status": {
+      "title": "Check draft status",
+      "description": "Get the draft state, node count and IDs, expiry and any created rule ID without downloading all nodes."
+    },
+    "mijia_graph_draft_commit": {
+      "title": "Commit a draft",
+      "description": "Validate and create a rule using only draftId. On validation failure edit the draft. If the outcome is unclear, check draft status and read the hub's rules before deciding whether to retry."
+    },
+    "mijia_graph_draft_discard": {
+      "title": "Discard a draft",
+      "description": "Discard the local draft record without deleting any rules or variables on the hub."
+    },
+    "mijia_update_graph": {
+      "title": "Update a rule",
+      "description": "Read the current rule first and pass its revision where supported. Prefer mijia_patch_graph for node changes. This tool replaces the entire node list if nodes is supplied. Read the mijia-automation skill before changing nodes. Supply the matching layout revision when moving cards."
+    },
+    "mijia_delete_graph": {
+      "title": "Delete a rule",
+      "description": "Permanently delete a rule and clean up its local variable scope. Read the rule first and pass its current revision where supported. Confirm the deletion with the user first."
+    },
+    "mijia_toggle_graph": {
+      "title": "Enable or disable a rule",
+      "description": "Set the enabled state for a saved rule. Read the rule first and pass its current revision where supported."
+    },
+    "mijia_validate_graph": {
+      "title": "Validate rule structure",
+      "description": "Check node IDs, wiring, port names and state versus event usage. Include props, inputs and outputs on every node. Use nodeId.inputPort for links. deviceGet needs output and output2. condition needs trigger and condition. delay uses input. A timeRange must reach condition.condition directly or through logic nodes. Supply a rule ID or graph. Check devices and variables separately with mijia_validate_graph_capabilities."
+    },
+    "mijia_check_layout": {
+      "title": "Inspect card layout",
+      "description": "Check saved positions or preview layout edits without writing. Reports overlaps, potential spacing issues, estimated crossings, back edges, links through cards and disconnected regions. These are readability hints, not rule errors. Use the saved layoutHash, not previewLayoutHash, when moving existing cards."
+    },
+    "mijia_get_variables": {
+      "title": "List variables",
+      "description": "List automation variables for the selected scope, one per line or as compact JSON. The default scope is global."
+    },
+    "mijia_set_variable": {
+      "title": "Set a variable",
+      "description": "Update the value of an existing automation variable in the selected scope."
+    },
+    "mijia_create_variable": {
+      "title": "Create a variable",
+      "description": "Create a number or string variable. IDs must use ASCII letters and digits only. Supply a numeric initial value for numbers. The display name may contain other characters."
+    },
+    "mijia_delete_variable": {
+      "title": "Delete a variable",
+      "description": "Delete a variable after scanning all rules for references. Deletion is blocked if a reference remains or any rule could not be checked."
+    },
+    "mijia_get_variable_value": {
+      "title": "Read a variable",
+      "description": "Read the current value of one variable by ID and scope."
+    },
+    "mijia_get_variable_config": {
+      "title": "Read variable settings",
+      "description": "Look up a variable's type, display name and configuration by ID and scope."
+    },
+    "mijia_call_api": {
+      "title": "Call a read-only hub API",
+      "description": "For diagnostics only. Prefer dedicated tools. Only explicitly allowed read-only methods such as getVarScopeList, getVarList and getLog are accepted. Unknown, write, delete and restore operations are rejected."
+    }
+  },
+  "fields": {
+    "6位数字登录码（一次性，每次连接都需新的）": "Six-digit, single-use hub code. Each attempt needs a fresh code.",
+    "网关地址，可选；缺省时使用 GATEWAY_URL 环境变量，两者都无则报错": "Optional hub address. Defaults to GATEWAY_URL. One of the two is required.",
+    "已连接时仍重新登录（更换网关或刷新登录）；新连接成功后才替换现有连接，默认 false": "Sign in again even if connected. Keep the original session until the replacement succeeds. Defaults to false.",
+    "结果过大，请先查询状态，不要重复提交": "Response too large. Check status before proceeding and do not repeat the write.",
+    "向网关实际发一次只读请求确认连接可用，默认 false": "Send a read-only request to check whether the hub responds. Defaults to false.",
+    "输出格式": "Output format",
+    "设备ID数组": "Device IDs",
+    "summary=精简能力（默认），full=完整原始对象": "summary (default) lists capabilities. full returns the complete device record.",
+    "只返回这些服务 siid 的能力": "Only include capabilities for these service IDs (siid).",
+    "名称/型号/房间/设备ID模糊匹配": "Search names, models, rooms or device IDs.",
+    "已保存规则的 ID（与 graph 二选一）": "Saved rule ID. Provide either id or graph.",
+    "待校验规则对象（与 id 二选一）": "Rule to validate. Provide either graph or id.",
+    "本规则变量声明，用于创建前校验 scope=rule 的引用": "Local variable declarations for checking references with scope=rule before creation.",
+    "规则ID": "Rule ID",
+    "text=紧凑文本（推荐），json=沿用 detail/node_ids": "text (recommended) returns compact rule text. json accepts detail and node_ids.",
+    "只看这些节点及其上下游（自动使用文本格式）": "Only show these nodes and their neighbors. Uses text format.",
+    "focus 的上下游步数，默认 1": "Number of hops upstream and downstream of focus. Defaults to 1.",
+    "已知 hash；规则未变化时只返回 unchanged": "Known hash. Get an unchanged flag if the rule still matches.",
+    "summary=紧凑摘要（默认），full=完整规则": "summary (default) returns a compact summary. full returns the entire rule.",
+    "只返回这些节点的完整 JSON": "Only return full JSON for these nodes.",
+    "兼容保留，输出均为紧凑 JSON": "Retained for compatibility. Output is compact JSON.",
+    "必填：先读 mijia_get_graph，原样传回 hash；过期请重新读取": "Required. Pass the exact hash from mijia_get_graph. Read again if stale.",
+    "新增节点的紧凑文本": "New nodes in compact rule text",
+    "替换已有节点的紧凑文本": "Replacement lines for existing nodes",
+    "要局部修改的节点 ID": "Node ID to edit",
+    "浅合并到 props；值为 null 删除该键": "Shallow merge into props. Set a key to null to delete it.",
+    "浅合并到 cfg；值为 null 删除该键": "Shallow merge into cfg. Set a key to null to delete it.",
+    "按端口整体替换 outputs": "Replace outputs per port.",
+    "浅合并到 inputs；值为 null 删除该键": "Shallow merge into inputs. Set a key to null to delete it.",
+    "局部合并的节点字段": "Node fields to merge",
+    "要删除的节点 ID": "Node IDs to delete",
+    "备注操作": "Ordered list of note edits",
+    "要修改的备注节点 ID，缺省为第一个备注": "Note node ID. Defaults to the first note.",
+    "需要的变量；不存在时创建": "Required variables. Create only missing ones.",
+    "已有节点沿用原 ID，新节点只允许英文字母和数字": "Keep existing IDs. New IDs must contain only ASCII letters and digits.",
+    "新增或整体替换的完整 JSON 节点（兼容）": "Complete JSON nodes to add or replace (legacy format).",
+    "只改卡片位置": "Change card positions only.",
+    "挪动已有卡片或全图重排还须传入读取时的 layoutHash": "Pass the layoutHash from the previous read to move existing cards or rearrange the whole rule.",
+    "incremental（默认）只摆放没有坐标的卡片；full 全图重排": "incremental (default) places unpositioned cards only. full rearranges the whole rule.",
+    "full 模式下保持不动的节点": "Keep these nodes fixed in full mode.",
+    "布局方式，默认只摆放新卡片": "Layout strategy. By default only new cards are placed.",
+    "写入后回读确认坐标已保存（多一次网关往返，默认不做）": "Read back saved positions. Costs one extra hub request. Defaults to false.",
+    "只预览不写入；校验与正式写入相同": "Validate and preview without writing. Uses the same checks as an actual write.",
+    "新规则名称": "New rule name",
+    "是否启用": "Enable this rule",
+    "完整紧凑文本": "Complete compact rule text",
+    "规则名称": "Rule name",
+    "节点列表（与 text 二选一）": "Node list. Provide either nodes or text.",
+    "紧凑文本（与 nodes 二选一，推荐）；$R.名 指本规则变量，var $R.名 声明的变量随规则一起创建": "Compact rule text (recommended). Omit nodes. Use $R.name for a local variable and var $R.name to declare it.",
+    "本规则变量定义；节点引用时 scope 使用 rule": "Rule-local variable definitions. Use scope=rule when referencing them.",
+    "是否启用，默认 true": "Enable this rule. Defaults to true.",
+    "创建后是否启用": "Enable this rule after creation.",
+    "草稿 ID": "Draft ID",
+    "本批节点，最多 25 个": "Batch of up to 25 nodes",
+    "新增或替换的节点": "Nodes to add or replace",
+    "完整的新节点列表": "Complete replacement node list",
+    "节点列表": "Node list",
+    "规则配置，可省略": "Optional rule configuration",
+    "预览这些位置修改": "Preview these position changes.",
+    "预览布局方式，如 {mode:'full'}": "Preview this layout strategy, e.g. {\"mode\":\"full\"}.",
+    "每类问题最多列出几条": "Maximum number of items per issue type",
+    "变量作用域，默认 global": "Variable scope. Defaults to global.",
+    "变量ID": "Variable ID",
+    "变量值": "Variable value",
+    "变量ID，纯字母数字": "Variable ID. ASCII letters and digits only.",
+    "变量类型": "Variable type",
+    "初始值；type=number 时传数字": "Initial value. Pass a number for type=number.",
+    "显示名称，可选，默认与 id 相同": "Optional display name. Defaults to the ID.",
+    "API 方法名": "API method",
+    "参数对象": "Parameters object",
+    "超时时间毫秒，最大 120000": "Timeout in milliseconds, up to 120000",
+    "结果文本上限（字节），默认且最大 40000": "Maximum response size in bytes. Default and upper bound are 40000."
+  }
+}

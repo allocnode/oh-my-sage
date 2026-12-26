@@ -7,6 +7,7 @@
  * - 每个会话独立的 McpServer + StreamableHTTPServerTransport
  */
 
+import { mcpText } from "../i18n/mcp.js";
 import http from "node:http";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -102,12 +103,12 @@ export function resolveHttpOptions(env: Record<string, string | undefined>): Htt
   const portText = (env.MCP_HTTP_PORT || "").trim();
   const port = portText ? Number(portText) : DEFAULT_HTTP_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`MCP_HTTP_PORT 无效: ${portText}`);
+    throw new Error(mcpText("MCP_HTTP_PORT 无效: {0}", portText));
   }
   const ttlText = (env.MCP_SESSION_TTL_MINUTES || "").trim();
   const ttlMinutes = ttlText ? Number(ttlText) : DEFAULT_SESSION_TTL_MS / 60000;
   if (!Number.isFinite(ttlMinutes) || ttlMinutes <= 0) {
-    throw new Error(`MCP_SESSION_TTL_MINUTES 无效: ${ttlText}`);
+    throw new Error(mcpText("MCP_SESSION_TTL_MINUTES 无效: {0}", ttlText));
   }
   const allowed = (env.MCP_ALLOWED_HOSTS || "")
     .split(",")
@@ -161,7 +162,7 @@ function tokenMatches(header: string | undefined, expected: string): boolean {
 /** 请求体超过 MAX_BODY_BYTES */
 class BodyTooLargeError extends Error {
   constructor() {
-    super(`请求体过大（上限 ${MAX_BODY_BYTES / 1024 / 1024} MB）`);
+    super(mcpText("请求体过大（上限 {0} MB）", MAX_BODY_BYTES / 1024 / 1024));
   }
 }
 
@@ -260,7 +261,7 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
 
   if (!isLoopbackHost(host) && !authToken) {
     throw new Error(
-      `拒绝启动：监听地址 ${host} 不是回环地址，必须设置 MCP_AUTH_TOKEN（Bearer token）以防局域网内任何人控制网关`
+      mcpText("拒绝启动：监听地址 {0} 不是回环地址，必须设置 MCP_AUTH_TOKEN（Bearer token）以防局域网内任何人控制网关", host)
     );
   }
 
@@ -326,12 +327,12 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
     // 防 DNS rebinding：校验 Host（按主机名比较，与端口映射无关）
     const hostname = hostnameOf(req.headers.host);
     if (!hostname || !allowedHosts.includes(hostname)) {
-      sendRpcError(res, 403, -32000, `Host 不在允许列表中: ${req.headers.host ?? "(缺失)"}，请设置 MCP_ALLOWED_HOSTS`);
+      sendRpcError(res, 403, -32000, mcpText("Host 不在允许列表中: {0}，请设置 MCP_ALLOWED_HOSTS", req.headers.host ?? mcpText("(缺失)")));
       return;
     }
 
     if (authToken && !tokenMatches(req.headers.authorization, authToken)) {
-      sendRpcError(res, 401, -32001, "未授权：缺少或错误的 Bearer token", { "WWW-Authenticate": 'Bearer realm="oh-my-sage"' });
+      sendRpcError(res, 401, -32001, mcpText("未授权：缺少或错误的 Bearer token"), { "WWW-Authenticate": 'Bearer realm="oh-my-sage"' });
       return;
     }
 
@@ -351,13 +352,13 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
         text = await readBody(req);
       } catch (error) {
         if (error instanceof BodyTooLargeError) rejectOversized(req, res, error.message);
-        else sendRpcError(res, 400, -32000, `读取请求体失败: ${error instanceof Error ? error.message : error}`);
+        else sendRpcError(res, 400, -32000, mcpText("读取请求体失败: {0}", error instanceof Error ? error.message : error));
         return;
       }
       try {
         body = JSON.parse(text);
       } catch {
-        sendRpcError(res, 400, -32700, "Parse error: 请求体不是合法 JSON");
+        sendRpcError(res, 400, -32700, mcpText("Parse error: 请求体不是合法 JSON"));
         return;
       }
     }
@@ -381,7 +382,7 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
       return;
     }
 
-    sendRpcError(res, 400, -32000, "Bad Request: 缺少 Mcp-Session-Id，且不是 initialize 请求");
+    sendRpcError(res, 400, -32000, mcpText("Bad Request: 缺少 Mcp-Session-Id，且不是 initialize 请求"));
   };
 
   const httpServer = http.createServer((req, res) => {
@@ -399,7 +400,7 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
     }
 
     handleMcp(req, res).catch((error) => {
-      console.error("MCP HTTP 请求处理失败:", error);
+      console.error(mcpText("MCP HTTP 请求处理失败:"), error);
       sendRpcError(res, 500, -32603, "Internal server error");
     });
   });
@@ -417,7 +418,7 @@ export async function startHttpServer(options: StartHttpOptions = {}): Promise<R
   const urlHost = isWildcardHost(host) ? "127.0.0.1" : host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 
   if (isWildcardHost(host) && allowedHosts.every((h) => LOOPBACK_HOSTS.includes(h))) {
-    console.error(`提示：监听 ${host} 但未设置 MCP_ALLOWED_HOSTS，只接受 Host 为 ${allowedHosts.join(",")} 的请求`);
+    console.error(mcpText("提示：监听 {0} 但未设置 MCP_ALLOWED_HOSTS，只接受 Host 为 {1} 的请求", host, allowedHosts.join(",")));
   }
 
   let closed = false;

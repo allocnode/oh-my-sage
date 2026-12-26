@@ -1,3 +1,4 @@
+import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import type { DeviceListResponse, MiotActionCapability, MiotEventCapability, MiotPropertyCapability } from '../types/device';
 import type { Graph, GraphNode, ValidationError } from '../types/graph';
@@ -76,35 +77,35 @@ function validateValue(node: GraphNode, property: MiotPropertyCapability, operat
     const errors: ValidationError[] = [];
     if (property.list) {
         if (operator !== 'include' || !Array.isArray(v1)) {
-            return [error(node, 'enum_filter', `${property.desc} 是枚举字段，必须使用 operator="include" 和数组 v1；允许值 ${JSON.stringify(property.list.map((item) => item.value))}`)];
+            return [error(node, 'enum_filter', mcpText("{0} 是枚举字段，必须使用 operator=\"include\" 和数组 v1；允许值 {1}", property.desc, JSON.stringify(property.list.map((item) => item.value))))];
         }
         for (const value of v1) {
             if (!validScalar(value, property.dtype) || !property.list.some((item) => item.value === value)) {
-                errors.push(error(node, 'enum_value', `${property.desc} 不支持值 ${JSON.stringify(value)}；允许值 ${JSON.stringify(property.list.map((item) => item.value))}`));
+                errors.push(error(node, 'enum_value', mcpText("{0} 不支持值 {1}；允许值 {2}", property.desc, JSON.stringify(value), JSON.stringify(property.list.map((item) => item.value)))));
             }
         }
         return errors;
     }
     if (property.range) {
         const values = operator === 'between' ? [v1, v2] : [v1];
-        if (operator === 'between' && v2 === undefined) errors.push(error(node, 'range_between', `${property.desc} 使用 between 时必须提供 v2`));
+        if (operator === 'between' && v2 === undefined) errors.push(error(node, 'range_between', mcpText("{0} 使用 between 时必须提供 v2", property.desc)));
         for (const value of values) {
-            if (!validScalar(value, property.dtype)) errors.push(error(node, 'value_type', `${property.desc} 需要 ${property.dtype} 类型值`));
-            else if (typeof value === 'number' && !inRange(value, property.range)) errors.push(error(node, 'range_value', `${property.desc} 值 ${value} 超出范围 ${JSON.stringify(property.range)}`));
+            if (!validScalar(value, property.dtype)) errors.push(error(node, 'value_type', mcpText("{0} 需要 {1} 类型值", property.desc, property.dtype)));
+            else if (typeof value === 'number' && !inRange(value, property.range)) errors.push(error(node, 'range_value', mcpText("{0} 值 {1} 超出范围 {2}", property.desc, value, JSON.stringify(property.range))));
         }
-        if (typeof v1 === 'number' && typeof v2 === 'number' && v1 > v2) errors.push(error(node, 'range_order', `${property.desc} 的 v1 不能大于 v2`));
+        if (typeof v1 === 'number' && typeof v2 === 'number' && v1 > v2) errors.push(error(node, 'range_order', mcpText("{0} 的 v1 不能大于 v2", property.desc)));
     }
-    else if (!validScalar(v1, property.dtype)) errors.push(error(node, 'value_type', `${property.desc} 需要 ${property.dtype} 类型值`));
+    else if (!validScalar(v1, property.dtype)) errors.push(error(node, 'value_type', mcpText("{0} 需要 {1} 类型值", property.desc, property.dtype)));
     return errors;
 }
 
 function validateActionInputValue(node: GraphNode, property: MiotPropertyCapability, value: unknown): ValidationError[] {
-    if (!validScalar(value, property.dtype)) return [error(node, 'action_input_type', `${property.desc} 需要 ${property.dtype} 类型值`)];
+    if (!validScalar(value, property.dtype)) return [error(node, 'action_input_type', mcpText("{0} 需要 {1} 类型值", property.desc, property.dtype))];
     if (property.list && !property.list.some((item) => item.value === value)) {
-        return [error(node, 'action_input_enum', `${property.desc} 不支持值 ${JSON.stringify(value)}；允许值 ${JSON.stringify(property.list.map((item) => item.value))}`)];
+        return [error(node, 'action_input_enum', mcpText("{0} 不支持值 {1}；允许值 {2}", property.desc, JSON.stringify(value), JSON.stringify(property.list.map((item) => item.value))))];
     }
     if (property.range && typeof value === 'number' && !inRange(value, property.range)) {
-        return [error(node, 'action_input_range', `${property.desc} 值 ${value} 超出范围 ${JSON.stringify(property.range)}`)];
+        return [error(node, 'action_input_range', mcpText("{0} 值 {1} 超出范围 {2}", property.desc, value, JSON.stringify(property.range)))];
     }
     return [];
 }
@@ -112,27 +113,27 @@ function validateActionInputValue(node: GraphNode, property: MiotPropertyCapabil
 function validateAction(node: GraphNode, device: DeviceCapabilities): ValidationError[] {
     const siid = node.props.siid;
     const aiid = node.props.aiid;
-    if (typeof siid !== 'number' || typeof aiid !== 'number') return [error(node, 'missing_action', '动作节点缺少 siid 或 aiid')];
+    if (typeof siid !== 'number' || typeof aiid !== 'number') return [error(node, 'missing_action', mcpText("动作节点缺少 siid 或 aiid"))];
     const action = device.actions.find((item) => item.siid === siid && item.aiid === aiid);
-    if (!action) return [error(node, 'unknown_action', `找不到动作 siid=${siid}, aiid=${aiid}`)];
+    if (!action) return [error(node, 'unknown_action', mcpText("找不到动作 siid={0}, aiid={1}", siid, aiid))];
     const inputs = node.props.ins;
-    if (!Array.isArray(inputs)) return action.in.length ? [error(node, 'missing_action_input', `${action.desc} 需要输入参数`)] : [];
+    if (!Array.isArray(inputs)) return action.in.length ? [error(node, 'missing_action_input', mcpText("{0} 需要输入参数", action.desc))] : [];
 
     const errors: ValidationError[] = [];
     for (const input of inputs) {
-        if (!input || typeof input !== 'object') { errors.push(error(node, 'invalid_action_input', `${action.desc} 的输入参数格式错误`)); continue; }
+        if (!input || typeof input !== 'object') { errors.push(error(node, 'invalid_action_input', mcpText("{0} 的输入参数格式错误", action.desc))); continue; }
         const entry = input as Record<string, unknown>;
         const property = typeof entry.piid === 'number' ? action.in.find((item) => item.piid === entry.piid) : undefined;
-        if (!property) { errors.push(error(node, 'unknown_action_input', `${action.desc} 不支持输入 piid=${String(entry.piid)}`)); continue; }
+        if (!property) { errors.push(error(node, 'unknown_action_input', mcpText("{0} 不支持输入 piid={1}", action.desc, String(entry.piid)))); continue; }
         if (typeof entry.id === 'string' && typeof entry.scope === 'string') {
-            if (!graphDtypeMatches(property.dtype, entry.dtype, true)) errors.push(error(node, 'action_input_type', `${property.desc} 的 MIOT 类型为 ${property.dtype}，变量类型不兼容`));
+            if (!graphDtypeMatches(property.dtype, entry.dtype, true)) errors.push(error(node, 'action_input_type', mcpText("{0} 的 MIOT 类型为 {1}，变量类型不兼容", property.desc, property.dtype)));
             continue;
         }
         errors.push(...validateActionInputValue(node, property, entry.value));
     }
     for (const property of action.in) {
         if (!inputs.some((input) => input && typeof input === 'object' && (input as Record<string, unknown>).piid === property.piid)) {
-            errors.push(error(node, 'missing_action_input', `${action.desc} 缺少输入 ${property.desc}`));
+            errors.push(error(node, 'missing_action_input', mcpText("{0} 缺少输入 {1}", action.desc, property.desc)));
         }
     }
     return errors;
@@ -214,23 +215,23 @@ export async function validateGraphVariablesWithGateway(gateway: GatewayClient, 
         // 本规则变量：只对照声明，不访问网关
         if (reference.scope === 'rule') {
             const declared = ruleVariables?.get(reference.id);
-            if (!ruleVariables || !declared) errors.push(error(reference.node, 'unknown_variable', `本规则变量 rule/${reference.id} 未声明；请在 variables 中声明`));
-            else if (reference.expectedType && declared.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 rule/${reference.id} 类型为 ${declared.type}，需要 ${reference.expectedType}`));
+            if (!ruleVariables || !declared) errors.push(error(reference.node, 'unknown_variable', mcpText("本规则变量 rule/{0} 未声明；请在 variables 中声明", reference.id)));
+            else if (reference.expectedType && declared.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', mcpText("变量 rule/{0} 类型为 {1}，需要 {2}", reference.id, declared.type, reference.expectedType)));
             continue;
         }
         const pending = declared.get(`${reference.scope}/${reference.id}`);
         if (failedScopes.has(reference.scope)) {
             if (pending) {
-                if (reference.expectedType && pending.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 ${reference.scope}/${reference.id} 类型为 ${pending.type}，需要 ${reference.expectedType}`));
+                if (reference.expectedType && pending.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', mcpText("变量 {0}/{1} 类型为 {2}，需要 {3}", reference.scope, reference.id, pending.type, reference.expectedType)));
                 continue;
             }
-            errors.push(error(reference.node, 'variable_scope_unavailable', `无法读取变量作用域 ${reference.scope}: ${String(failedScopes.get(reference.scope))}`));
+            errors.push(error(reference.node, 'variable_scope_unavailable', mcpText("无法读取变量作用域 {0}: {1}", reference.scope, String(failedScopes.get(reference.scope)))));
             failedScopes.delete(reference.scope);
             variablesByScope.set(reference.scope, new Map());
         }
         const variable = variablesByScope.get(reference.scope)!.get(reference.id) ?? pending;
-        if (!variable) errors.push(error(reference.node, 'unknown_variable', `变量 ${reference.scope}/${reference.id} 不存在`));
-        else if (reference.expectedType && variable.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', `变量 ${reference.scope}/${reference.id} 类型为 ${String(variable.type)}，需要 ${reference.expectedType}`));
+        if (!variable) errors.push(error(reference.node, 'unknown_variable', mcpText("变量 {0}/{1} 不存在", reference.scope, reference.id)));
+        else if (reference.expectedType && variable.type !== reference.expectedType) errors.push(error(reference.node, 'variable_type_mismatch', mcpText("变量 {0}/{1} 类型为 {2}，需要 {3}", reference.scope, reference.id, String(variable.type), reference.expectedType)));
     }
     return errors;
 }
@@ -240,39 +241,39 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
     const warnings: ValidationError[] = [];
     for (const node of nodes) {
         // 缺少 props 的节点无法检查，直接判为无效（不能抛错）
-        if (!node.props || typeof node.props !== 'object') { errors.push(error(node, 'missing_props', 'props 缺失（必须为 {}）')); continue; }
+        if (!node.props || typeof node.props !== 'object') { errors.push(error(node, 'missing_props', mcpText("props 缺失（必须为 {}）"))); continue; }
         if (!['deviceInput', 'deviceGet', 'deviceOutput', 'deviceInputSetVar', 'deviceGetSetVar'].includes(node.type)) continue;
         const props = node.props;
         const did = props.did;
         // 缺少 URN 或 Spec 读取失败的设备已在整图层面报过一次，不再逐节点重复报「找不到设备」
         if (typeof did === 'string' && options.reportedDids?.has(did)) continue;
-        if (typeof did !== 'string' || !devices.has(did)) { errors.push(error(node, 'unknown_device', `找不到设备 ${String(did)}`)); continue; }
+        if (typeof did !== 'string' || !devices.has(did)) { errors.push(error(node, 'unknown_device', mcpText("找不到设备 {0}", String(did)))); continue; }
         const device = devices.get(did)!;
         if (node.cfg?.urn !== device.urn) {
             if (isSameDeviceUrnRevisionDiff(node.cfg?.urn, device.urn)) {
-                warnings.push(warning(node, 'urn_mismatch', `节点 URN (${String(node.cfg?.urn)}) 与设备 ${did} 当前 URN (${device.urn}) 版本不同，按当前设备能力继续校验`));
+                warnings.push(warning(node, 'urn_mismatch', mcpText("节点 URN ({0}) 与设备 {1} 当前 URN ({2}) 版本不同，按当前设备能力继续校验", String(node.cfg?.urn), did, device.urn)));
             } else {
-                errors.push(error(node, 'urn_mismatch', `节点 URN (${String(node.cfg?.urn ?? '缺失')}) 与设备 ${did} 的 URN (${device.urn}) 不一致`));
+                errors.push(error(node, 'urn_mismatch', mcpText("节点 URN ({0}) 与设备 {1} 的 URN ({2}) 不一致", String(node.cfg?.urn ?? mcpText("缺失")), did, device.urn)));
                 continue;
             }
         }
         const siid = props.siid;
-        if (typeof siid !== 'number') { errors.push(error(node, 'missing_siid', '缺少 siid')); continue; }
+        if (typeof siid !== 'number') { errors.push(error(node, 'missing_siid', mcpText("缺少 siid"))); continue; }
         if ((node.type === 'deviceInput' || node.type === 'deviceInputSetVar') && typeof props.eiid === 'number') {
             const event = device.events.find((item) => item.siid === siid && item.eiid === props.eiid);
-            if (!event) { errors.push(error(node, 'unknown_event', `找不到事件 siid=${siid}, eiid=${String(props.eiid)}`)); continue; }
+            if (!event) { errors.push(error(node, 'unknown_event', mcpText("找不到事件 siid={0}, eiid={1}", siid, String(props.eiid)))); continue; }
             if (node.type === 'deviceInputSetVar') {
-                if (!Array.isArray(props.arguments)) { errors.push(error(node, 'missing_event_arguments', `${event.desc} 缺少事件参数赋值`)); continue; }
+                if (!Array.isArray(props.arguments)) { errors.push(error(node, 'missing_event_arguments', mcpText("{0} 缺少事件参数赋值", event.desc))); continue; }
                 const seenPiids = new Set<number>();
                 for (const argument of props.arguments) {
-                    if (!argument || typeof argument !== 'object') { errors.push(error(node, 'invalid_event_argument', `${event.desc} 的事件参数格式错误`)); continue; }
+                    if (!argument || typeof argument !== 'object') { errors.push(error(node, 'invalid_event_argument', mcpText("{0} 的事件参数格式错误", event.desc))); continue; }
                     const entry = argument as Record<string, unknown>;
                     const property = typeof entry.piid === 'number' ? event.arguments.find((item) => item.piid === entry.piid) : undefined;
-                    if (!property) { errors.push(error(node, 'unknown_event_argument', `${event.desc} 不支持参数 piid=${String(entry.piid)}`)); continue; }
-                    if (seenPiids.has(property.piid)) { errors.push(error(node, 'duplicate_event_argument', `${event.desc} 的参数 piid=${property.piid} 重复赋值`)); continue; }
+                    if (!property) { errors.push(error(node, 'unknown_event_argument', mcpText("{0} 不支持参数 piid={1}", event.desc, String(entry.piid)))); continue; }
+                    if (seenPiids.has(property.piid)) { errors.push(error(node, 'duplicate_event_argument', mcpText("{0} 的参数 piid={1} 重复赋值", event.desc, property.piid))); continue; }
                     seenPiids.add(property.piid);
-                    if (typeof entry.id !== 'string' || typeof entry.scope !== 'string') errors.push(error(node, 'missing_event_argument_variable', `${property.desc} 缺少变量 id 或 scope`));
-                    if (!graphDtypeMatches(property.dtype, entry.dtype, true)) errors.push(error(node, 'event_argument_type', `${property.desc} 的 MIOT 类型为 ${property.dtype}，变量类型不兼容`));
+                    if (typeof entry.id !== 'string' || typeof entry.scope !== 'string') errors.push(error(node, 'missing_event_argument_variable', mcpText("{0} 缺少变量 id 或 scope", property.desc)));
+                    if (!graphDtypeMatches(property.dtype, entry.dtype, true)) errors.push(error(node, 'event_argument_type', mcpText("{0} 的 MIOT 类型为 {1}，变量类型不兼容", property.desc, property.dtype)));
                 }
             }
             continue;
@@ -283,22 +284,22 @@ export function validateGraphCapabilities(nodes: GraphNode[], devices: Map<strin
         }
         const piid = props.piid;
         const property = typeof piid === 'number' ? device.properties.find((item) => item.siid === siid && item.piid === piid) : undefined;
-        if (!property) { errors.push(error(node, 'unknown_property', `找不到属性 siid=${siid}, piid=${String(piid)}`)); continue; }
+        if (!property) { errors.push(error(node, 'unknown_property', mcpText("找不到属性 siid={0}, piid={1}", siid, String(piid)))); continue; }
         const requiredAccess = node.type === 'deviceInput' || node.type === 'deviceInputSetVar' ? 'notify' : node.type === 'deviceGet' || node.type === 'deviceGetSetVar' ? 'read' : 'write';
-        if (!property.access.includes(requiredAccess)) errors.push(error(node, 'access_denied', `${property.desc} 不支持 ${requiredAccess}`));
+        if (!property.access.includes(requiredAccess)) errors.push(error(node, 'access_denied', mcpText("{0} 不支持 {1}", property.desc, requiredAccess)));
         const setVar = node.type === 'deviceInputSetVar' || node.type === 'deviceGetSetVar';
         const hasDynamicReference = node.type === 'deviceOutput' && (props.id !== undefined || props.scope !== undefined || props.dtype !== undefined);
         const dynamicOutput = hasDynamicReference && typeof props.id === 'string' && typeof props.scope === 'string' && props.dtype !== undefined;
         const variableValue = setVar || dynamicOutput;
-        if (props.dtype !== undefined && !graphDtypeMatches(property.dtype, props.dtype, variableValue)) errors.push(error(node, 'dtype_mismatch', `${property.desc} 的 MIOT 类型为 ${property.dtype}，节点类型应兼容 ${variableValue ? 'number' : property.dtype}`));
+        if (props.dtype !== undefined && !graphDtypeMatches(property.dtype, props.dtype, variableValue)) errors.push(error(node, 'dtype_mismatch', mcpText("{0} 的 MIOT 类型为 {1}，节点类型应兼容 {2}", property.desc, property.dtype, variableValue ? 'number' : property.dtype)));
         if (node.type === 'deviceOutput') {
             if (hasDynamicReference && !dynamicOutput) {
-                errors.push(error(node, 'incomplete_variable_reference', `${property.desc} 的动态变量引用必须同时提供 id、scope 和 dtype`));
+                errors.push(error(node, 'incomplete_variable_reference', mcpText("{0} 的动态变量引用必须同时提供 id、scope 和 dtype", property.desc)));
                 continue;
             }
             if (dynamicOutput) {
                 if (property.range && (props.min !== property.range.min || props.max !== property.range.max || props.step !== property.range.step)) {
-                    errors.push(error(node, 'range_mismatch', `${property.desc} 的动态变量范围应为 ${JSON.stringify(property.range)}`));
+                    errors.push(error(node, 'range_mismatch', mcpText("{0} 的动态变量范围应为 {1}", property.desc, JSON.stringify(property.range))));
                 }
             } else {
                 errors.push(...validateActionInputValue(node, property, props.value));
@@ -338,12 +339,12 @@ export async function validateGraphCapabilitiesWithGateway(gateway: GatewayClien
     for (const did of dids) {
         const device = response.devList?.[did];
         if (!device?.urn) {
-            errors.push({ nodeId: '(graph)', type: 'unknown_device', level: 'error', message: `设备 ${did} 缺少本地 URN` });
+            errors.push({ nodeId: '(graph)', type: 'unknown_device', level: 'error', message: mcpText("设备 {0} 缺少本地 URN", did) });
             reportedDids.add(did);
             continue;
         }
         if (specErrors.has(device.urn)) {
-            errors.push({ nodeId: '(graph)', type: 'spec_unavailable', level: 'error', message: `无法读取 ${device.urn} 的 MIOT Spec: ${String(specErrors.get(device.urn))}` });
+            errors.push({ nodeId: '(graph)', type: 'spec_unavailable', level: 'error', message: mcpText("无法读取 {0} 的 MIOT Spec: {1}", device.urn, String(specErrors.get(device.urn))) });
             reportedDids.add(did);
         }
     }

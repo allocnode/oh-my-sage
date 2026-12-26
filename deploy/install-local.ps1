@@ -1,5 +1,6 @@
 ﻿<#
 .SYNOPSIS
+  Install or remove the local MCP service. Run with -Help for localized usage.
   将 oh-my-sage MCP Server 安装为本机常驻服务（Windows，HTTP 模式，仅监听 127.0.0.1）。
 
 .DESCRIPTION
@@ -25,10 +26,52 @@ param(
   [string]$Token = '',
   [ValidateRange(1, 65535)][int]$Port = 3790,
   [string]$TaskName = 'oh-my-sage-mcp',
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  [switch]$Help
 )
 
 $ErrorActionPreference = 'Stop'
+# Keep the Windows PowerShell 5.1 entry point self-contained, including -Help.
+function Get-SageInstallerLanguage {
+  $language = ([string]$env:OH_MY_SAGE_LANG).Trim() -split '[-_.@]'
+  if ($language[0] -in 'zh','en') { return $language[0] }
+  $preferred = ([string]$env:LANGUAGE -split ':')[0]
+  foreach ($value in @($env:LC_ALL, $env:LC_MESSAGES, $preferred, $env:LANG, [Globalization.CultureInfo]::CurrentUICulture.Name)) {
+    if (-not $value) { continue }
+    $code = ($value.Trim() -split '[-_.@]')[0]
+    if ($code -eq 'zh' -or $code -notmatch '^[a-z]{2,3}$') { return 'zh' }
+    return 'en'
+  }
+  return 'zh'
+}
+
+$language = Get-SageInstallerLanguage
+function Get-SageInstallerText([string]$Chinese, [string]$English) {
+  if ($language -eq 'en') { return $English }
+  return $Chinese
+}
+
+if ($Help) {
+  if ($language -eq 'en') {
+    Write-Host @"
+Install the local oh-my-sage MCP service for the current user.
+Node.js 20.6 or later is required. The service listens only on 127.0.0.1.
+  .\install-local.ps1 [-GatewayUrl http://<hub IP>] [-Port 3790] [-Token <token>] [-TaskName <name>]
+  .\install-local.ps1 -Uninstall [-TaskName <name>]
+Use OH_MY_SAGE_LANG=zh or en to override the system language.
+"@
+  } else {
+    Write-Host @"
+为当前用户安装 oh-my-sage 本机常驻服务。
+需要 Node.js 20.6 或更高版本，服务仅监听 127.0.0.1。
+  .\install-local.ps1 [-GatewayUrl http://<网关 IP>] [-Port 3790] [-Token <访问密码>] [-TaskName <任务名>]
+  .\install-local.ps1 -Uninstall [-TaskName <任务名>]
+默认跟随系统语言，也可将 OH_MY_SAGE_LANG 设为 zh 或 en。
+"@
+  }
+  return
+}
+
 $envFile = Join-Path $env:LOCALAPPDATA "oh-my-sage\$TaskName.env"
 
 # 停止计划任务并结束 node 进程（停止任务不会结束 conhost 启动的子进程，按配置文件路径识别）
@@ -44,9 +87,9 @@ if ($Uninstall) {
   Stop-Server
   if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    Write-Host "已删除计划任务 $TaskName"
+    Write-Host (Get-SageInstallerText "已删除计划任务 $TaskName" "Removed scheduled task $TaskName")
   } else {
-    Write-Host "未找到计划任务 $TaskName"
+    Write-Host (Get-SageInstallerText "未找到计划任务 $TaskName" "Scheduled task $TaskName not found")
   }
   Remove-Item -LiteralPath $envFile -ErrorAction SilentlyContinue
   return
@@ -55,11 +98,11 @@ if ($Uninstall) {
 # ==================== 前置检查 ====================
 $repo = Split-Path -Parent $PSScriptRoot
 $entry = Join-Path $repo 'dist\mcp\mcp\cli.js'
-if (-not (Test-Path -LiteralPath $entry)) { throw "未找到 $entry。从仓库安装时请先在仓库根目录执行 npm run build:mcp；也可以 npm install -g oh-my-sage-mcp 后运行包里的这个脚本" }
+if (-not (Test-Path -LiteralPath $entry)) { throw (Get-SageInstallerText "未找到 $entry。从仓库安装时请先在仓库根目录执行 npm run build:mcp；也可以 npm install -g oh-my-sage-mcp 后运行包里的这个脚本" "Cannot find $entry. Run npm run build:mcp at the repository root or install oh-my-sage-mcp globally with npm and run its bundled installer.") }
 $node = (Get-Command node -ErrorAction Stop).Source
 $nodeVersion = [version]((& $node -v).TrimStart('v'))
-if ($nodeVersion -lt [version]'20.6.0') { throw "需要 Node.js 20.6 或更高版本（当前 $nodeVersion）" }
-if (-not $GatewayUrl) { Write-Warning '未设置 -GatewayUrl：首次调用 mijia_auth 时需要传 gateway_url' }
+if ($nodeVersion -lt [version]'20.6.0') { throw (Get-SageInstallerText "需要 Node.js 20.6 或更高版本（当前 $nodeVersion）" "Node.js 20.6 or later is required. Found $nodeVersion.") }
+if (-not $GatewayUrl) { Write-Warning (Get-SageInstallerText '未设置 -GatewayUrl：首次调用 mijia_auth 时需要传 gateway_url' "No -GatewayUrl provided. Pass gateway_url when calling mijia_auth for the first time.") }
 
 # ==================== 写入配置 ====================
 $lines = @('MCP_HTTP_HOST=127.0.0.1', "MCP_HTTP_PORT=$Port")
@@ -96,14 +139,14 @@ foreach ($i in 1..20) {
   Start-Sleep -Milliseconds 500
   try { Invoke-RestMethod "$url/healthz" -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { }
 }
-if (-not $ok) { throw "服务未在 $url/healthz 响应。可手动运行排查：node --env-file=`"$envFile`" `"$entry`" --http" }
-Write-Host "已启动：$url/mcp（计划任务 $TaskName，登录时自动运行）"
+if (-not $ok) { throw (Get-SageInstallerText "服务未在 $url/healthz 响应。可手动运行排查：node --env-file=`"$envFile`" `"$entry`" --http" "The service did not respond at $url/healthz. To diagnose, run node --env-file=`"$envFile`" `"$entry`" --http") }
+Write-Host (Get-SageInstallerText "已启动：$url/mcp（计划任务 $TaskName，登录时自动运行）" "Started $url/mcp. Scheduled task $TaskName runs at sign-in.")
 
 # ==================== 客户端配置 ====================
 $headers = if ($Token) { ",`n      `"headers`": { `"Authorization`": `"Bearer $Token`" }" } else { '' }
 Write-Host @"
 
-客户端配置（Streamable HTTP，通用 mcpServers 写法）：
+$(Get-SageInstallerText '客户端配置（Streamable HTTP，通用 mcpServers 写法）：' 'Client configuration (Streamable HTTP, mcpServers format)')
 {
   "mcpServers": {
     "oh-my-sage": {
@@ -112,7 +155,7 @@ Write-Host @"
   }
 }
 
-示例：OpenCode（opencode.json，使用自己的 mcp 键）：
+$(Get-SageInstallerText '示例：OpenCode（opencode.json，使用自己的 mcp 键）：' 'OpenCode example (opencode.json, mcp key)')
 {
   "mcp": {
     "oh-my-sage": {

@@ -6,6 +6,7 @@ import {
     SyncOutlined, MessageOutlined, DeleteOutlined,
     ClockCircleOutlined, PlusOutlined, HistoryOutlined,
 } from '@ant-design/icons';
+import {useUi, type UiMessages} from '@/i18n/ui';
 
 const {Text} = Typography;
 
@@ -29,27 +30,28 @@ interface SessionPanelProps {
     onRefresh: () => void;
 }
 
-function formatTime(isoString: string): string {
+function formatTime(t: UiMessages, isoString: string): string {
     const date = new Date(isoString);
     const now = new Date();
-    const diff = now.getTime() - date.getTime();
-    if (diff < 24 * 60 * 60 * 1000 && date.getDate() === now.getDate()) {
-        return date.toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'});
+    if (!Number.isFinite(date.getTime())) return t.unknown;
+    if (date.toDateString() === now.toDateString()) {
+        return date.toLocaleTimeString(t.lang, {hour: '2-digit', minute: '2-digit'});
     }
     const yesterday = new Date(now);
     yesterday.setDate(yesterday.getDate() - 1);
     if (date.getDate() === yesterday.getDate() &&
         date.getMonth() === yesterday.getMonth() &&
         date.getFullYear() === yesterday.getFullYear()) {
-        return '昨天';
+        return t.yesterday;
     }
-    return date.toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'});
+    return date.toLocaleDateString(t.lang, {month: 'numeric', day: 'numeric'});
 }
 
 export default function SessionPanel({
                                          sessions, activeSessionId, loading = false,
                                          onSelectSession, onDeleteSession, onNewSession, onRefresh,
                                      }: SessionPanelProps) {
+    const t = useUi();
     return (
         <div style={{height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column'}}>
             {/* 头部 */}
@@ -60,7 +62,7 @@ export default function SessionPanel({
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
                     <Space size={8}>
                         <HistoryOutlined style={{color: '#818cf8', fontSize: 15}}/>
-                        <Text strong style={{color: 'var(--text-bright)', fontSize: 14}}>对话历史</Text>
+                        <Text strong style={{color: 'var(--text-bright)', fontSize: 14}}>{t.history}</Text>
                     </Space>
                     <Space size={6}>
                         <Button
@@ -70,9 +72,10 @@ export default function SessionPanel({
                             onClick={onNewSession}
                             style={{borderRadius: 'var(--radius-full)', fontSize: 12, height: 28}}
                         >
-                            新对话
+                            {t.newChat}
                         </Button>
                         <Button
+                            aria-label={t.refresh}
                             icon={<SyncOutlined/>}
                             size="small"
                             onClick={onRefresh}
@@ -98,7 +101,7 @@ export default function SessionPanel({
                 ) : sessions.length === 0 ? (
                     <div style={{textAlign: 'center', padding: '40px 20px'}}>
                         <MessageOutlined style={{fontSize: 28, color: 'var(--text-muted)', marginBottom: 12}}/>
-                        <Text style={{display: 'block', color: 'var(--text-muted)', fontSize: 13}}>暂无对话历史</Text>
+                        <Text style={{display: 'block', color: 'var(--text-muted)', fontSize: 13}}>{t.noChats}</Text>
                     </div>
                 ) : (
                     sessions.map(session => {
@@ -141,7 +144,7 @@ export default function SessionPanel({
                                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                             marginBottom: 2,
                                         }}>
-                                            {session.title || '新对话'}
+                                            {session.title || t.newChat}
                                         </Text>
 
                                         {session.summary && (
@@ -159,26 +162,27 @@ export default function SessionPanel({
                                             <Space size={3}>
                                                 <ClockCircleOutlined style={{fontSize: 10, color: 'var(--text-muted)'}}/>
                                                 <Text style={{fontSize: 11, color: 'var(--text-muted)'}}>
-                                                    {formatTime(session.updatedAt)}
+                                                    {formatTime(t, session.updatedAt)}
                                                 </Text>
                                             </Space>
                                             <Text style={{fontSize: 11, color: 'var(--text-muted)'}}>
-                                                {session.messageCount} 条
+                                                {t.messageCount(session.messageCount)}
                                             </Text>
                                         </div>
                                     </div>
 
                                     <Popconfirm
-                                        title="确定删除？"
+                                        title={t.confirmDeleteChat}
                                         onConfirm={(e) => {
                                             e?.stopPropagation();
                                             onDeleteSession(session.id);
                                         }}
                                         onCancel={(e) => e?.stopPropagation()}
-                                        okText="删除" cancelText="取消"
+                                        okText={t.remove} cancelText={t.cancel}
                                     >
                                         <Button
                                             type="text" size="small"
+                                            aria-label={t.deleteChat(session.title || t.newChat)}
                                             icon={<DeleteOutlined/>}
                                             onClick={(e) => e.stopPropagation()}
                                             style={{

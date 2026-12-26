@@ -10,7 +10,7 @@
     "start": "next start -H 127.0.0.1",
     "start:lan": "next start -H 0.0.0.0",
     "lint": "next lint",
-    "test:unit": "tsx --test \"tests/**/*.test.ts\"",
+    "test:unit": "tsx --import ./scripts/test-language.mjs --test \"tests/**/*.test.ts\"",
     "build:npm": "npm run build:mcp && node scripts/build-npm-package.mjs"
   },
   "bin": {

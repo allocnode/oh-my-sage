@@ -29,6 +29,7 @@
  *   @tts / @pulse                              宏，写入时展开为普通节点
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import type { GraphNode } from '../types/graph';
 import type { MiotPropertyCapability } from '../types/device';
 import { markdownToNoteContents, noteToMarkdown } from './ruleNote';
@@ -146,7 +147,7 @@ export function sameNode(a: GraphNode, b: GraphNode): boolean {
 }
 
 function fail(line: number, message: string): never {
-    throw new Error(`第 ${line} 行：${message}`);
+    throw new Error(mcpText("第 {0} 行：{1}", line, message));
 }
 
 // ==================== 词法 ====================
@@ -187,7 +188,7 @@ function parseLiteral(text: string, line: number): unknown {
     try {
         return JSON.parse(text);
     } catch {
-        return fail(line, `无法解析取值 ${text}（字符串请加双引号）`);
+        return fail(line, mcpText("无法解析取值 {0}（字符串请加双引号）", text));
     }
 }
 
@@ -205,7 +206,7 @@ function formatVar(scope: unknown, id: unknown, ctx: RuleTextContext): string {
 
 function parseVar(text: string, ctx: RuleTextContext, line: number): { scope: string; id: string } {
     const match = /^\$(?:([A-Za-z0-9_]+)\.)?([A-Za-z0-9]+)$/.exec(text);
-    if (!match) return fail(line, `变量引用格式应为 $名、$R.名 或 $作用域.名，当前 ${text}`);
+    if (!match) return fail(line, mcpText("变量引用格式应为 $名、$R.名 或 $作用域.名，当前 {0}", text));
     const scope = match[1] === undefined ? 'global' : match[1] === 'R' ? ctx.scope : match[1];
     return { scope, id: match[2] };
 }
@@ -236,7 +237,7 @@ function formatElements(elements: unknown, ctx: RuleTextContext): string | null 
 
 function parseElements(text: string, ctx: RuleTextContext, line: number): Array<Record<string, unknown>> {
     const value = parseLiteral(text, line);
-    if (typeof value !== 'string') return fail(line, '表达式必须是双引号字符串');
+    if (typeof value !== 'string') return fail(line, mcpText("表达式必须是双引号字符串"));
     if (value === '') return [{ type: 'const', value: '' }];
     const elements: Array<Record<string, unknown>> = [];
     let last = 0;
@@ -272,18 +273,18 @@ function compareDtype(format: string | undefined, value: unknown): string {
 
 function resolveDevice(token: string, ctx: RuleTextContext, line: number): string {
     const raw = token.startsWith('"') ? parseLiteral(token, line) : token;
-    if (typeof raw !== 'string') return fail(line, `设备应为 did 或名称，当前 ${token}`);
+    if (typeof raw !== 'string') return fail(line, mcpText("设备应为 did 或名称，当前 {0}", token));
     if (ctx.devices.has(raw)) return raw;
     const byName = [...ctx.devices.entries()].filter(([, device]) => device.name.trim() === raw.trim());
     if (byName.length === 1) return byName[0][0];
-    if (byName.length > 1) return fail(line, `设备名称「${raw}」不唯一：${byName.map(([did]) => did).join(', ')}`);
+    if (byName.length > 1) return fail(line, mcpText("设备名称「{0}」不唯一：{1}", raw, byName.map(([did]) => did).join(', ')));
     // 设备表中不存在：保留原值，由能力校验报错（已删除设备的旧规则仍需能读写）
     return raw;
 }
 
 function parseSiidPiid(text: string, line: number): { siid: number; piid: number } {
     const match = /^(\d+)\/(\d+)$/.exec(text);
-    if (!match) return fail(line, `属性应写成 siid/piid，当前 ${text}`);
+    if (!match) return fail(line, mcpText("属性应写成 siid/piid，当前 {0}", text));
     return { siid: Number(match[1]), piid: Number(match[2]) };
 }
 
@@ -296,7 +297,7 @@ function formatDuration(value: unknown, unit: unknown, ms: unknown): string {
 
 function parseDuration(text: string, line: number): { ms: number; value?: number; unit?: string } {
     const match = /^(\d+(?:\.\d+)?)(ms|s|min|h)$/.exec(text);
-    if (!match) return fail(line, `时长应写成 5s、2min、1h 或 500ms，当前 ${text}`);
+    if (!match) return fail(line, mcpText("时长应写成 5s、2min、1h 或 500ms，当前 {0}", text));
     const value = Number(match[1]);
     const ms = Math.round(value * TIMER_UNITS[match[2]]);
     if (match[2] === 'ms') return { ms };
@@ -313,9 +314,9 @@ function formatClock(time: unknown): string | null {
 
 function parseClock(text: string, line: number): { hour: number; minute: number; second: number } {
     const match = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(text);
-    if (!match) return fail(line, `时间应写成 HH:MM:SS，当前 ${text}`);
+    if (!match) return fail(line, mcpText("时间应写成 HH:MM:SS，当前 {0}", text));
     const [hour, minute, second] = [Number(match[1]), Number(match[2]), Number(match[3])];
-    if (hour > 23 || minute > 59 || second > 59) return fail(line, `时间超出范围（时 0-23，分秒 0-59），当前 ${text}`);
+    if (hour > 23 || minute > 59 || second > 59) return fail(line, mcpText("时间超出范围（时 0-23，分秒 0-59），当前 {0}", text));
     return { hour, minute, second };
 }
 
@@ -332,12 +333,12 @@ function formatDays(filter: unknown): string | null {
 
 /** 日期过滤的可读说明，用于提示改动前后的语义差异 */
 export function describeDayFilter(filter: unknown): string {
-    if (!filter || typeof filter !== 'object') return '未设置';
+    if (!filter || typeof filter !== 'object') return mcpText("未设置");
     const record = filter as Record<string, unknown>;
-    if (record.inHoliday === false) return '法定工作日';
-    if (record.inHoliday === true) return '法定节假日';
-    if (Array.isArray(record.day)) return `自定义（days=${record.day.join(',')}，0=周日）`;
-    if (!Array.isArray(filter) && Object.keys(record).length === 0) return '每天';
+    if (record.inHoliday === false) return mcpText("法定工作日");
+    if (record.inHoliday === true) return mcpText("法定节假日");
+    if (Array.isArray(record.day)) return mcpText("自定义（days={0}，0=周日）", record.day.join(','));
+    if (!Array.isArray(filter) && Object.keys(record).length === 0) return mcpText("每天");
     return JSON.stringify(filter);
 }
 
@@ -348,7 +349,7 @@ function takeDays(rest: string[], line: number): { filter: Record<string, unknow
     if (value === 'workday' || value === 'holiday') return { filter: { inHoliday: value === 'holiday' }, rest: rest.filter((_, i) => i !== index) };
     const day = value.split(',').filter(Boolean).map((item) => {
         const value = Number(item);
-        if (!Number.isInteger(value) || value < 0 || value > 6) fail(line, `days 只能是 0-6 的数字，当前 ${rest[index]}`);
+        if (!Number.isInteger(value) || value < 0 || value > 6) fail(line, mcpText("days 只能是 0-6 的数字，当前 {0}", rest[index]));
         return value;
     });
     return { filter: { day }, rest: rest.filter((_, i) => i !== index) };
@@ -447,7 +448,7 @@ function deviceUrn(ctx: RuleTextContext, did: string): Record<string, unknown> {
 
 function parseOperator(rest: string[], line: number): { operator: string; v1: unknown; v2?: unknown; rest: string[] } {
     const [operator, v1, ...others] = rest;
-    if (!operator || v1 === undefined) fail(line, '缺少比较运算符或比较值');
+    if (!operator || v1 === undefined) fail(line, mcpText("缺少比较运算符或比较值"));
     const result: { operator: string; v1: unknown; v2?: unknown; rest: string[] } = { operator, v1: parseLiteral(v1, line), rest: others };
     if (others[0] !== undefined && others[0] !== 'preload' && !others[0].startsWith('days=')) {
         result.v2 = parseLiteral(others[0], line);
@@ -462,7 +463,7 @@ function takeFlag(rest: string[], flag: string): { on: boolean; rest: string[] }
 }
 
 function expectEnd(rest: string[], line: number): void {
-    if (rest.length > 0) fail(line, `多余的内容：${rest.join(' ')}`);
+    if (rest.length > 0) fail(line, mcpText("多余的内容：{0}", rest.join(' ')));
 }
 
 /** 由行头解码出基线节点（outputs 只声明端口，连线另行填充） */
@@ -478,8 +479,8 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
 
     switch (alias) {
         case 'in': {
-            const did = resolveDevice(args[0] ?? fail(line, '缺少设备'), ctx, line);
-            const target = args[1] ?? fail(line, '缺少 siid/piid 或 siid.e事件号');
+            const did = resolveDevice(args[0] ?? fail(line, mcpText("缺少设备")), ctx, line);
+            const target = args[1] ?? fail(line, mcpText("缺少 siid/piid 或 siid.e事件号"));
             const event = /^(\d+)\.e(\d+)$/.exec(target);
             if (event) {
                 let rest = args.slice(2);
@@ -501,7 +502,7 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
             return node('deviceInput', { did, siid, piid, operator: parsed.operator, v1: parsed.v1, ...(parsed.v2 !== undefined ? { v2: parsed.v2 } : {}), preload: preload.on, dtype }, deviceUrn(ctx, did));
         }
         case 'get': {
-            const did = resolveDevice(args[0] ?? fail(line, '缺少设备'), ctx, line);
+            const did = resolveDevice(args[0] ?? fail(line, mcpText("缺少设备")), ctx, line);
             const { siid, piid } = parseSiidPiid(args[1] ?? '', line);
             const parsed = parseOperator(args.slice(2), line);
             expectEnd(parsed.rest, line);
@@ -509,9 +510,9 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
             return node('deviceGet', { did, siid, piid, operator: parsed.operator, v1: parsed.v1, ...(parsed.v2 !== undefined ? { v2: parsed.v2 } : {}), dtype }, deviceUrn(ctx, did));
         }
         case 'set': {
-            const did = resolveDevice(args[0] ?? fail(line, '缺少设备'), ctx, line);
+            const did = resolveDevice(args[0] ?? fail(line, mcpText("缺少设备")), ctx, line);
             const { siid, piid } = parseSiidPiid(args[1] ?? '', line);
-            if (args[2] !== '=' || args[3] === undefined) fail(line, 'set 写法为 set <设备> siid/piid = 值');
+            if (args[2] !== '=' || args[3] === undefined) fail(line, mcpText("set 写法为 set <设备> siid/piid = 值"));
             expectEnd(args.slice(4), line);
             if (args[3].startsWith('$')) {
                 const ref = parseVar(args[3], ctx, line);
@@ -524,27 +525,27 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
             return node('deviceOutput', { did, siid, piid, value: parseLiteral(args[3], line) }, deviceUrn(ctx, did));
         }
         case 'do': {
-            const did = resolveDevice(args[0] ?? fail(line, '缺少设备'), ctx, line);
+            const did = resolveDevice(args[0] ?? fail(line, mcpText("缺少设备")), ctx, line);
             const match = /^(\d+)\.a(\d+)$/.exec(args[1] ?? '');
-            if (!match) fail(line, 'do 写法为 do <设备> siid.a动作号 [参数]');
+            if (!match) fail(line, mcpText("do 写法为 do <设备> siid.a动作号 [参数]"));
             const ins = args[2] !== undefined ? parseLiteral(args[2], line) : [];
             expectEnd(args.slice(3), line);
             return node('deviceOutput', { did, siid: Number(match![1]), aiid: Number(match![2]), ins }, deviceUrn(ctx, did));
         }
         case 'getvar': {
-            const did = resolveDevice(args[0] ?? fail(line, '缺少设备'), ctx, line);
+            const did = resolveDevice(args[0] ?? fail(line, mcpText("缺少设备")), ctx, line);
             const { siid, piid } = parseSiidPiid(args[1] ?? '', line);
-            const ref = parseVar(args[2] ?? fail(line, '缺少目标变量'), ctx, line);
+            const ref = parseVar(args[2] ?? fail(line, mcpText("缺少目标变量")), ctx, line);
             expectEnd(args.slice(3), line);
             const dtype = deviceProperty(ctx, did, siid, piid)?.dtype === 'string' ? 'string' : 'number';
             return node('deviceGetSetVar', { did, siid, piid, id: ref.id, scope: ref.scope, dtype }, deviceUrn(ctx, did));
         }
         case 'vget':
         case 'vchange': {
-            const ref = parseVar(args[0] ?? fail(line, '缺少变量'), ctx, line);
+            const ref = parseVar(args[0] ?? fail(line, mcpText("缺少变量")), ctx, line);
             const parsed = parseOperator(args.slice(1), line);
             const preload = takeFlag(parsed.rest, 'preload');
-            if (alias === 'vget' && preload.on) fail(line, 'vget 没有 preload');
+            if (alias === 'vget' && preload.on) fail(line, mcpText("vget 没有 preload"));
             expectEnd(preload.rest, line);
             const props: Record<string, unknown> = { id: ref.id, scope: ref.scope, operator: parsed.operator, v1: parsed.v1, varType: typeof parsed.v1 === 'string' ? 'string' : 'number' };
             if (parsed.v2 !== undefined) props.v2 = parsed.v2;
@@ -553,8 +554,8 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
         }
         case 'vset':
         case 'sset': {
-            const ref = parseVar(args[0] ?? fail(line, '缺少变量'), ctx, line);
-            if (args[1] !== '=' || args[2] === undefined) fail(line, `${alias} 写法为 ${alias} $变量 = "表达式"`);
+            const ref = parseVar(args[0] ?? fail(line, mcpText("缺少变量")), ctx, line);
+            if (args[1] !== '=' || args[2] === undefined) fail(line, mcpText("{0} 写法为 {1} $变量 = \"表达式\"", alias, alias));
             expectEnd(args.slice(3), line);
             return node(alias === 'vset' ? 'varSetNumber' : 'varSetString', { id: ref.id, scope: ref.scope, elements: parseElements(args[2], ctx, line) });
         }
@@ -562,20 +563,20 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
         case 'last':
         case 'loop': {
             const type = alias === 'delay' ? 'delay' : alias === 'last' ? 'statusLast' : 'loop';
-            const duration = parseDuration(args[0] ?? fail(line, '缺少时长'), line);
+            const duration = parseDuration(args[0] ?? fail(line, mcpText("缺少时长")), line);
             expectEnd(args.slice(1), line);
             return node(type, { [TIMER_TYPES[type].key]: duration.ms }, duration.unit ? { unit: duration.unit, value: duration.value } : {});
         }
         case 'ntimes':
         case 'counter': {
             const n = Number(args[0]);
-            if (!Number.isInteger(n) || n < 1) fail(line, '次数必须是正整数');
+            if (!Number.isInteger(n) || n < 1) fail(line, mcpText("次数必须是正整数"));
             expectEnd(args.slice(1), line);
             return node(alias === 'ntimes' ? 'onlyNTimes' : 'counter', { n });
         }
         case 'range': {
             const match = /^([\d:]+)-([\d:]+)$/.exec(args[0] ?? '');
-            if (!match) fail(line, 'range 写法为 range HH:MM:SS-HH:MM:SS');
+            if (!match) fail(line, mcpText("range 写法为 range HH:MM:SS-HH:MM:SS"));
             const days = takeDays(args.slice(1), line);
             expectEnd(days.rest, line);
             return node('timeRange', { start: parseClock(match![1], line), end: parseClock(match![2], line), filter: days.filter });
@@ -589,9 +590,9 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
         case 'sunset':
         case 'sunrise': {
             const offset = Number(args[0]);
-            if (!Number.isFinite(offset)) fail(line, `${alias} 写法为 ${alias} ±分钟 @纬度,经度`);
+            if (!Number.isFinite(offset)) fail(line, mcpText("{0} 写法为 {1} ±分钟 @纬度,经度", alias, alias));
             const location = /^@(-?[\d.]+),(-?[\d.]+)$/.exec(args[1] ?? '');
-            if (!location) fail(line, '缺少位置 @纬度,经度');
+            if (!location) fail(line, mcpText("缺少位置 @纬度,经度"));
             const days = takeDays(args.slice(2), line);
             expectEnd(days.rest, line);
             return node('alarmClock', {
@@ -604,7 +605,7 @@ function decodeHead(id: string, alias: string, args: string[], ctx: RuleTextCont
             }, { happenType: offset < 0 ? 'before' : offset > 0 ? 'after' : 'now', tempOffset: Math.abs(offset) });
         }
         default:
-            if (!/^[A-Za-z][A-Za-z0-9]*$/.test(alias)) fail(line, `未知节点类型 ${alias}`);
+            if (!/^[A-Za-z][A-Za-z0-9]*$/.test(alias)) fail(line, mcpText("未知节点类型 {0}", alias));
             expectEnd(args, line);
             return node(alias, {});
     }
@@ -711,7 +712,7 @@ function parseOutputs(text: string, type: string, line: number): Record<string, 
             port = named[1];
             body = named[2];
         }
-        if (!port) fail(line, `${type} 没有第 ${index + 1} 个输出端口，请写成 端口名: 目标`);
+        if (!port) fail(line, mcpText("{0} 没有第 {1} 个输出端口，请写成 端口名: 目标", type, index + 1));
         outputs[port] = body ? body.split(',').map((item) => item.trim()).filter(Boolean) : [];
     });
     return outputs;
@@ -760,13 +761,13 @@ function parseNodeLine(text: string, ctx: RuleTextContext, line: number): Parsed
     const arrow = tokens.findIndex((token) => token.text === '->');
     const head = (arrow === -1 ? tokens : tokens.slice(0, arrow)).map((token) => token.text);
     const [id, alias] = head;
-    if (!id || !alias) fail(line, '每行至少包含 节点ID 和 类型');
-    if (!/^[A-Za-z0-9]+$/.test(id)) fail(line, `节点 ID 只能包含字母和数字：${id}`);
+    if (!id || !alias) fail(line, mcpText("每行至少包含 节点ID 和 类型"));
+    if (!/^[A-Za-z0-9]+$/.test(id)) fail(line, mcpText("节点 ID 只能包含字母和数字：{0}", id));
 
     if (alias === 'raw') {
-        if (arrow !== -1 || head.length !== 3) fail(line, 'raw 写法为 节点ID raw {完整JSON}，连线写在 JSON 的 outputs 里');
+        if (arrow !== -1 || head.length !== 3) fail(line, mcpText("raw 写法为 节点ID raw {完整JSON}，连线写在 JSON 的 outputs 里"));
         const full = parseLiteral(head[2], line) as Record<string, unknown>;
-        if (!full || typeof full !== 'object' || typeof full.type !== 'string') fail(line, 'raw JSON 必须包含 type');
+        if (!full || typeof full !== 'object' || typeof full.type !== 'string') fail(line, mcpText("raw JSON 必须包含 type"));
         return {
             node: {
                 id,
@@ -803,8 +804,8 @@ function finalize(parsed: ParsedLine[]): GraphNode[] {
                 if (target.includes('.')) return target;
                 const type = types.get(target);
                 const port = type ? primaryInput(type) : undefined;
-                if (!type) fail(item.line, `连线目标 ${target} 不存在`);
-                if (!port) fail(item.line, `连到 ${target}（${type}）需要写明端口，如 ${target}.input0`);
+                if (!type) fail(item.line, mcpText("连线目标 {0} 不存在", target));
+                if (!port) fail(item.line, mcpText("连到 {0}（{1}）需要写明端口，如 {2}.input0", target, type, target));
                 return `${target}.${port}`;
             });
         }
@@ -926,7 +927,7 @@ function macroArgs(args: string[], line: number): { positional: string[]; option
         if (match) options[match[1]] = match[2];
         else positional.push(arg);
     }
-    if (!positional[0] || !/^[A-Za-z0-9]+$/.test(positional[0])) fail(line, '宏的第一个参数是节点 ID 前缀（字母数字），也是宏的入口节点 ID');
+    if (!positional[0] || !/^[A-Za-z0-9]+$/.test(positional[0])) fail(line, mcpText("宏的第一个参数是节点 ID 前缀（字母数字），也是宏的入口节点 ID"));
     return { positional, options };
 }
 
@@ -952,9 +953,9 @@ function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroRes
     const p = positional[0];
 
     if (name === 'pulse') {
-        const ref = positional[1] ?? fail(line, '@pulse 需要变量，如 $homeArrival');
+        const ref = positional[1] ?? fail(line, mcpText("@pulse 需要变量，如 $homeArrival"));
         parseVar(ref, ctx, line);
-        const hold = options.hold ?? fail(line, '@pulse 需要 hold=时长');
+        const hold = options.hold ?? fail(line, mcpText("@pulse 需要 hold=时长"));
         parseDuration(hold, line);
         return {
             variables: [],
@@ -970,12 +971,12 @@ function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroRes
     }
 
     if (name === 'tts') {
-        const did = resolveDevice(positional[1] ?? fail(line, '@tts 需要音箱'), ctx, line);
+        const did = resolveDevice(positional[1] ?? fail(line, mcpText("@tts 需要音箱")), ctx, line);
         const volume = findProperty(ctx, did, /volume/i);
         const play = findAction(ctx, did, /play[ -]?text/i);
-        if (!volume || !play) fail(line, `设备 ${did} 找不到音量属性或播放文本动作`);
-        const level = options.volume ?? fail(line, '@tts 需要 volume=');
-        const say = options.text ?? fail(line, '@tts 需要 text=');
+        if (!volume || !play) fail(line, mcpText("设备 {0} 找不到音量属性或播放文本动作", did));
+        const level = options.volume ?? fail(line, mcpText("@tts 需要 volume="));
+        const say = options.text ?? fail(line, mcpText("@tts 需要 text="));
         const restore = options.restore ?? '40s';
         parseDuration(restore, line);
         let ins: unknown;
@@ -999,20 +1000,20 @@ function expandMacro(text: string, ctx: RuleTextContext, line: number): MacroRes
         };
     }
 
-    return fail(line, `未知宏 @${name}（可用 @tts、@pulse）`);
+    return fail(line, mcpText("未知宏 @{0}（可用 @tts、@pulse）", name));
 }
 
 // ==================== 解析入口 ====================
 
 function parseVariableLine(text: string, ctx: RuleTextContext, line: number): RuleTextVariable {
     const tokens = tokenize(text).map((token) => token.text);
-    const ref = parseVar(tokens[1] ?? fail(line, 'var 写法为 var $R.名 number 0 "显示名"'), ctx, line);
+    const ref = parseVar(tokens[1] ?? fail(line, mcpText("var 写法为 var $R.名 number 0 \"显示名\"")), ctx, line);
     const type = tokens[2];
-    if (type !== 'number' && type !== 'string') fail(line, '变量类型只能是 number 或 string');
-    const value = parseLiteral(tokens[3] ?? fail(line, '缺少初始值'), line);
-    if (typeof value !== type) fail(line, `初始值类型必须是 ${type}`);
+    if (type !== 'number' && type !== 'string') fail(line, mcpText("变量类型只能是 number 或 string"));
+    const value = parseLiteral(tokens[3] ?? fail(line, mcpText("缺少初始值")), line);
+    if (typeof value !== type) fail(line, mcpText("初始值类型必须是 {0}", type));
     const name = tokens[4] !== undefined ? parseLiteral(tokens[4], line) : undefined;
-    if (name !== undefined && typeof name !== 'string') fail(line, '显示名必须是字符串');
+    if (name !== undefined && typeof name !== 'string') fail(line, mcpText("显示名必须是字符串"));
     expectEnd(tokens.slice(5), line);
     return { id: ref.id, scope: ref.scope, type: type as 'number' | 'string', value: value as number | string, ...(name ? { name: name as string } : {}) };
 }
@@ -1060,13 +1061,13 @@ export function textToNodes(text: string, ctx: RuleTextContext): ParsedRuleText 
         if (!trimmed || trimmed.startsWith('#')) continue;
         if (trimmed.startsWith('<<<')) {
             const header = tokenize(trimmed.slice(3).trim()).map((token) => token.text);
-            const id = header[0] ?? fail(line, '备注块写法为 <<< 备注节点ID');
-            if (!/^[A-Za-z0-9]+$/.test(id)) fail(line, `节点 ID 只能包含字母和数字：${id}`);
+            const id = header[0] ?? fail(line, mcpText("备注块写法为 <<< 备注节点ID"));
+            if (!/^[A-Za-z0-9]+$/.test(id)) fail(line, mcpText("节点 ID 只能包含字母和数字：{0}", id));
             const diff = header[1]?.startsWith('+{') ? parseLiteral(header[1].slice(1), line) as NodeDiff : undefined;
             const body: string[] = [];
             index++;
             while (index < lines.length && lines[index].trim() !== '>>>') body.push(lines[index++]);
-            if (index >= lines.length) fail(line, `备注块 ${id} 缺少结束行 >>>`);
+            if (index >= lines.length) fail(line, mcpText("备注块 {0} 缺少结束行 >>>", id));
             let baseline: GraphNode;
             try {
                 baseline = noteBaseline(id, body.join('\n'));
@@ -1091,13 +1092,13 @@ export function textToNodes(text: string, ctx: RuleTextContext): ParsedRuleText 
 
     const seen = new Set<string>();
     for (const item of parsed) {
-        if (seen.has(item.node.id)) fail(item.line, `节点 ID ${item.node.id} 重复`);
+        if (seen.has(item.node.id)) fail(item.line, mcpText("节点 ID {0} 重复", item.node.id));
         seen.add(item.node.id);
     }
     const seenVars = new Set<string>();
     for (const variable of variables) {
         const key = `${variable.scope}/${variable.id}`;
-        if (seenVars.has(key)) throw new Error(`变量 ${key} 重复声明`);
+        if (seenVars.has(key)) throw new Error(mcpText("变量 {0} 重复声明", key));
         seenVars.add(key);
     }
     return { nodes: checkGatewayLimits(finalize(parsed), parsed), variables };
@@ -1109,10 +1110,10 @@ function checkGatewayLimits(nodes: GraphNode[], parsed: ParsedLine[]): GraphNode
         const line = parsed[index].line;
         const p = node.props || {};
         if ((node.type === 'statusLast' || node.type === 'eventSequence') && typeof p.timeout === 'number' && p.timeout <= 0) {
-            fail(line, `${node.id}（${node.type}）的时长必须大于 0，网关不接受 0`);
+            fail(line, mcpText("{0}（{1}）的时长必须大于 0，网关不接受 0", node.id, node.type));
         }
         if (node.type === 'alarmClock' && p.type === 'sunset' && !Number.isInteger(p.offset)) {
-            fail(line, `${node.id} 日出日落偏移必须是整数分钟，当前 ${JSON.stringify(p.offset)}`);
+            fail(line, mcpText("{0} 日出日落偏移必须是整数分钟，当前 {1}", node.id, JSON.stringify(p.offset)));
         }
     });
     return nodes;

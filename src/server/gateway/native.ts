@@ -7,7 +7,9 @@ import {CallToolResultSchema} from '@modelcontextprotocol/sdk/types.js';
 import {AjvJsonSchemaValidator} from '@modelcontextprotocol/sdk/validation/ajv';
 import type {JsonSchemaType} from '@modelcontextprotocol/sdk/validation/types.js';
 import {z} from 'zod';
-import {tools} from '../../../tests/fixtures/mcp/catalog.json';
+import contractData from '../../../tests/fixtures/mcp/catalog.json';
+
+const {tools} = contractData;
 
 // SDK 只在请求过 tools/list 后才会按返回的 schema 校验。使用本地已审核的合约，首次调用时才编译。
 const validator = new AjvJsonSchemaValidator();
