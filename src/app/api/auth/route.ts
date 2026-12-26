@@ -24,9 +24,6 @@ export async function POST(request: NextRequest) {
             }, {status: 400});
         }
 
-        if (!process.env.GATEWAY_URL) {
-            return NextResponse.json({success: false, error: '未配置网关地址', message: '请在服务端设置 GATEWAY_URL'}, {status: 400});
-        }
         await connectGateway(passcode);
 
         return NextResponse.json({
@@ -34,8 +31,9 @@ export async function POST(request: NextRequest) {
             message: '成功连接到网关',
         });
     } catch (error) {
-        console.error('认证失败:', error);
-        const message = error instanceof Error ? error.message : '未知错误';
+        // 不记录网关异常原文，避免一次性登录码出现在日志或浏览器中。
+        const message = error instanceof Error && /^(请在服务端设置|共享服务需要|无法连接共享服务)/.test(error.message)
+            ? error.message : '认证失败，请检查网关配置或重新获取登录码';
         return NextResponse.json({
             success: false,
             error: '认证失败',

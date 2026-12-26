@@ -7,6 +7,8 @@ import {z} from 'zod';
 import {tool} from 'ai';
 import {jsonSchema, type Schema, zodSchema} from '@ai-sdk/ui-utils';
 import {GatewayClient} from '@/core';
+import {NativeGateway} from '../gateway/native';
+import {nativeAgentTools} from './native-tools';
 import type {Graph, GraphNode} from '@/core';
 import {callGatewayApi, getDevices, getDevice, getGraphs, getGraph, createGraph, updateGraph, deleteGraph, toggleGraph, getVariables, setVariable, createVariable, deleteVariable, getVariableValue, getVariableConfig, coerceVariableValue, validateGraph, validateGraphCapabilitiesWithGateway, getGraphText, patchGraphV2, putGraphText, queryRules, getGraphLog, checkGraphLayout, graphHash, layoutHash, summarizeGraph, buildTextContext, textToNodes} from '@/core';
 import {getSkillByName, formatSkillContent, readSkillFile, getSkillCatalog} from '../skills/loader';
@@ -148,7 +150,7 @@ function defineTool<P extends z.Schema<any, z.ZodTypeDef, any>, RESULT>(config: 
     } as any);
 }
 
-export function createCoreTools(gateway: GatewayClient) {
+function assistantTools() {
     return {
         think: defineTool({
             description: '仅用于复杂任务的思考（如创建规则）。简单任务（查询设备、查看规则等）不要使用此工具，直接调用相应工具即可。',
@@ -183,6 +185,63 @@ export function createCoreTools(gateway: GatewayClient) {
             },
         }),
 
+        activate_skill: defineTool({
+            description: '激活指定的 Skill',
+            parameters: z.object({
+                name: z.string().describe('Skill 名称'),
+            }),
+            execute: async ({name}) => {
+                const skill = getSkillByName(name);
+                if (!skill) {
+                    const catalog = getSkillCatalog();
+                    const available = catalog.map(s => s.name).join(', ');
+                    return {
+                        success: false,
+                        error: `Skill "${name}" 不存在。可用的 Skills: ${available}`,
+                    };
+                }
+
+                return {
+                    success: true,
+                    skill: skill.name,
+                    content: formatSkillContent(skill),
+                    resources: skill.resources,
+                    message: `已激活 Skill: ${skill.name}`,
+                };
+            },
+        }),
+
+        read_skill_file: defineTool({
+            description: '读取 Skill 目录中的资源文件',
+            parameters: z.object({
+                skillName: z.string().describe('Skill 名称'),
+                filePath: z.string().describe('相对于 Skill 目录的文件路径'),
+            }),
+            execute: async ({skillName, filePath}) => {
+                const content = readSkillFile(skillName, filePath);
+                if (content === null) {
+                    return {
+                        success: false,
+                        error: `无法读取文件: ${filePath}`,
+                    };
+                }
+
+                return {
+                    success: true,
+                    skillName,
+                    filePath,
+                    content,
+                };
+            },
+        }),
+    };
+}
+
+export function createCoreTools(gateway: GatewayClient | NativeGateway) {
+    const assistant = assistantTools();
+    if (gateway instanceof NativeGateway) return {...assistant, ...nativeAgentTools(gateway)};
+    return {
+        ...assistant,
         get_devices: defineTool({
             description: '获取设备列表（预览模式，只返回关键字段）',
             parameters: z.object({}),
@@ -530,56 +589,6 @@ export function createCoreTools(gateway: GatewayClient) {
                 }
                 const ruleVariables = variables?.map((variable) => ({id: variable.id, type: variable.type}));
                 return validateGraphCapabilitiesWithGateway(gateway, target, ruleVariables ? {ruleVariables} : undefined);
-            },
-        }),
-
-        activate_skill: defineTool({
-            description: '激活指定的 Skill',
-            parameters: z.object({
-                name: z.string().describe('Skill 名称'),
-            }),
-            execute: async ({name}) => {
-                const skill = getSkillByName(name);
-                if (!skill) {
-                    const catalog = getSkillCatalog();
-                    const available = catalog.map(s => s.name).join(', ');
-                    return {
-                        success: false,
-                        error: `Skill "${name}" 不存在。可用的 Skills: ${available}`,
-                    };
-                }
-
-                return {
-                    success: true,
-                    skill: skill.name,
-                    content: formatSkillContent(skill),
-                    resources: skill.resources,
-                    message: `已激活 Skill: ${skill.name}`,
-                };
-            },
-        }),
-
-        read_skill_file: defineTool({
-            description: '读取 Skill 目录中的资源文件',
-            parameters: z.object({
-                skillName: z.string().describe('Skill 名称'),
-                filePath: z.string().describe('相对于 Skill 目录的文件路径'),
-            }),
-            execute: async ({skillName, filePath}) => {
-                const content = readSkillFile(skillName, filePath);
-                if (content === null) {
-                    return {
-                        success: false,
-                        error: `无法读取文件: ${filePath}`,
-                    };
-                }
-
-                return {
-                    success: true,
-                    skillName,
-                    filePath,
-                    content,
-                };
             },
         }),
     };

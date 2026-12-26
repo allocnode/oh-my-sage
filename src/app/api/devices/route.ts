@@ -1,5 +1,6 @@
 import {NextRequest, NextResponse} from 'next/server';
-import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
+import {getGateway} from '@/server/gateway/shared';
+import {NativeGateway} from '@/server/gateway/native';
 import {getDeviceList} from '@/core/tools/gatewayCache';
 import {GATEWAY_NOT_CONNECTED} from '@/server/apiErrors';
 
@@ -25,7 +26,8 @@ export async function GET(request: NextRequest) {
         // 手动刷新时跳过 30 秒缓存
         const force = searchParams.get('refresh') === 'true';
 
-        if (!isGatewayConnected()) {
+        const gateway = await getGateway();
+        if (!gateway) {
             return NextResponse.json({
                 success: false,
                 error: '未连接到网关',
@@ -37,7 +39,9 @@ export async function GET(request: NextRequest) {
         }
 
         // 与 Agent 工具共用设备表缓存，避免面板和对话各拉一遍
-        const devList = await getDeviceList(getGateway()!, {force}) as unknown as Record<string, DeviceListEntry>;
+        const devList = gateway instanceof NativeGateway
+            ? await gateway.devices()
+            : await getDeviceList(gateway, {force}) as unknown as Record<string, DeviceListEntry>;
 
         let deviceList = Object.entries(devList).map(([did, device]) => ({
             did,
@@ -57,7 +61,7 @@ export async function GET(request: NextRequest) {
             deviceList = deviceList.filter(d => d.roomName === roomFilter || d.roomId === roomFilter);
         }
 
-        const rooms: Record<string, typeof deviceList> = {};
+        const rooms: Record<string, typeof deviceList> = Object.create(null);
         deviceList.forEach(d => {
             const roomName = d.roomName || '未分组';
             if (!rooms[roomName]) rooms[roomName] = [];
