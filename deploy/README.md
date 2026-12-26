@@ -94,11 +94,52 @@ curl -s http://<服务器 IP>:3790/healthz   # {"ok":true,...} 即启动成功
 | `MCP_ALLOWED_HOSTS` | 客户端访问服务器时用的主机名或 IP，逗号分隔，不带端口；缺失会导致 Host 校验返回 403 |
 | `MCP_PORT` | 宿主机映射端口，默认 `3790` |
 
-镜像为多阶段构建，运行阶段只装 MCP 实际引用的依赖（约 14 MB，不含 Next.js / antd 等 Web 端依赖）。`deploy/mcp-runtime-package.mjs` 扫描编译产物生成这份最小依赖清单。
+默认的 TypeScript 镜像为多阶段构建，运行阶段只装 MCP 实际引用的依赖（约 14 MB，不含 Next.js / antd 等 Web 端依赖）。`deploy/mcp-runtime-package.mjs` 扫描编译产物生成这份最小依赖清单。
 
 网络要求：容器需能访问局域网内的米家网关（WebSocket），并能访问公网 `miot-spec.org`（校验设备能力时拉取 MIOT Spec）。普通端口映射即可，无需 `network_mode: host`。
 
 ---
+
+## 小米账号登录
+
+若只用原来的六位码，可以跳过本节。普通 npm 命令、本机安装脚本和 Docker 默认继续启动 TypeScript。以下配置适用于中国大陆米家账号、已开启极客版的主中枢（`xiaomi.gateway.hub1`）和能访问中枢的服务器。
+
+1. 按方式三准备 `deploy/.env`。填好 `GATEWAY_URL`、`MCP_ALLOWED_HOSTS` 和 `MCP_AUTH_TOKEN`。给中枢固定一个局域网 IPv4 地址。再用 `openssl rand -hex 32` 单独生成网页密码。
+2. 在同一文件设置下列选项。DID 是主中枢的数字设备 ID，可以从已有米家设备清单核对。多个家庭时须核对家庭、型号和地址。网页聊天另填 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。
+
+```dotenv
+MCP_RUNTIME=native
+MIJIA_LIVE_GATEWAY=1
+MIJIA_TRUSTED_HUB_DID=<中枢设备 ID>
+MIJIA_AUTO_LOGIN=1
+WEB_AUTH_TOKEN=<独立网页密码>
+```
+
+3. 在 `deploy` 目录执行 `docker compose --profile web up -d --build`。网页默认监听服务器本机的 `127.0.0.1:3000`。远程使用可通过 SSH 本地转发，或配置 HTTPS 反向代理并在 `WEB_ALLOWED_HOSTS` 填入访问域名。不要将这两个服务直接暴露到公网。
+4. 打开网页，输入网页密码。选「米家 App 扫码」，或选「手机验证码登录」并在小米官网完成验证。保留原页面直至连接成功。登录请求过期时重新发起。已登录小米账号的浏览器可能直接显示确认页。
+5. AI 客户端按下文配置 HTTP 地址和 MCP 密码，调用 `mijia_status` 并传 `{"verify":true}`。只有 `connected` 和 `responsive` 都为真，才能确认网关有响应。`/healthz` 只能检查服务进程。
+
+### 连接和授权
+
+- 浏览器只显示确认入口。小米授权由网页后端暂存在独立的 `mijia-account` 卷中。Rust 向小米核对中枢的 DID、型号和 IP，成功取码后才替换旧授权。中枢连接还会再次核对设备身份。小米账号接口可能变动，仅在授权有效且小米服务可用时才能自动取码。
+- 首次连接和重连需访问小米。已连接时复用局域网会话，每分钟在本地只读探测，连续三次超时后才重连。网络故障依次等待 1、5 和 15 分钟，此后每 15 分钟重试。不会重放写入。账号被拒绝时等待重新授权。授权撤销或过期需再次扫码或验证短信。
+- `mijia_disconnect` 会断开所有共享客户端并暂停本进程的自动登录。要持续停用，把 `MIJIA_AUTO_LOGIN` 改为 `0` 并重新创建服务。仍可使用手动登录码。停用不会删除卷内授权。
+- 账号卷内保存可复用的敏感凭据。只允许这两个服务访问，避免写入对话、配置示例或仓库。独立部署时将两端 `MIJIA_ACCOUNT_FILE` 设为同一私有文件的绝对路径。Linux 下父目录限服务用户访问，文件权限为 0600。网页后端另设 `OH_MY_SAGE_URL`（以 `/mcp` 结尾）和 `OH_MY_SAGE_TOKEN`。不设置这两项时，独立网页继续使用原来的连接方式。
+
+### Rust 命令行
+
+从源码构建用 `cargo build --locked --release --bin mijia-geek-mcp`。原生程序默认离线，连接真实中枢需设置上文的地址、DID 和 `MIJIA_LIVE_GATEWAY=1`。使用独立的 `OH_MY_SAGE_STATE_DIR` 保存草稿和写入恢复记录。已有规则修改前先读取当前版本，提交时保留 `baseHash`，布局变更也需 `baseLayoutHash`。冲突时重新读取。写入结果不明时先核对网关。
+
+CLI 通过 `OH_MY_SAGE_URL` 和 `OH_MY_SAGE_TOKEN` 复用常驻服务。例如在仓库根目录运行以下只读检查和预演。
+
+```bash
+target/release/mijia-geek-mcp rules call mijia_status '{"verify":true}'
+target/release/mijia-geek-mcp rules pull
+target/release/mijia-geek-mcp rules status
+target/release/mijia-geek-mcp rules push <规则文件> --dry-run
+```
+
+带原生产物的 npm 包可用 `oh-my-sage-mcp --native --http` 或设置 `OH_MY_SAGE_RUNTIME=native`。发布工作流为 Linux x64、Linux ARM64、Windows x64 打包。其他平台可设置 `OH_MY_SAGE_NATIVE_BIN` 指向同版本程序的绝对路径，另可用 `OH_MY_SAGE_NATIVE_SHA256` 指定校验值。显式选择 Rust 后若程序缺失或校验失败，启动器会报错退出。
 
 ## 客户端配置
 

@@ -5,30 +5,98 @@
 # 2. 在 deploy 目录执行 docker compose up -d --build
 # 3. 客户端以 Streamable HTTP 连接 http://<服务器>:<MCP_PORT>/mcp，
 #    并携带请求头 Authorization: Bearer <MCP_AUTH_TOKEN>
+# 4. 设置 MCP_RUNTIME=native 选择 Rust，保留默认 typescript 可沿用原部署。
+#    真实网关设置 MIJIA_LIVE_GATEWAY=1、GATEWAY_URL 和 MIJIA_TRUSTED_HUB_DID。
+#    可选 MIJIA_AUTO_LOGIN=1，需要在独立的账号卷内完成授权。
+# 5. 可选网页：设置独立 WEB_AUTH_TOKEN 和 LLM_*，运行
+#    docker compose --profile web up -d --build。默认仅回环地址可用。
 #
 # 网络要求：容器需能访问局域网内的米家网关（WebSocket），
 # 并能访问公网 miot-spec.org（校验设备能力时拉取 MIOT Spec）。
 # 普通端口映射即可，无需 network_mode: host。
+
+x-gateway: &gateway
+  GATEWAY_URL: ${GATEWAY_URL:-}
+  MIJIA_LIVE_GATEWAY: ${MIJIA_LIVE_GATEWAY:-0}
+  MIJIA_TRUSTED_HUB_DID: ${MIJIA_TRUSTED_HUB_DID:-}
+  MIJIA_AUTO_LOGIN: ${MIJIA_AUTO_LOGIN:-0}
+  MIJIA_ACCOUNT_FILE: /data/account/mijia.json
 
 services:
   oh-my-sage-mcp:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: oh-my-sage-mcp:local
+      target: ${MCP_RUNTIME:-typescript}
+    image: oh-my-sage-mcp:${MCP_RUNTIME:-typescript}
     container_name: oh-my-sage-mcp
     restart: unless-stopped
+    stop_grace_period: 20s
+    volumes:
+      - mijia-state:/var/lib/mijia-geek-mcp
+      - mijia-account:/data/account
     ports:
       - "${MCP_PORT:-3790}:3790"
     environment:
-      GATEWAY_URL: ${GATEWAY_URL:-}
+      <<: *gateway
+      OH_MY_SAGE_STATE_DIR: /var/lib/mijia-geek-mcp
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?请在 .env 中设置 MCP_AUTH_TOKEN}
       MCP_HTTP_HOST: 0.0.0.0
       MCP_HTTP_PORT: "3790"
       # 监听 0.0.0.0 时必须列出客户端使用的主机名/IP，否则请求会因 Host 校验返回 403
-      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:?请在 .env 中设置 MCP_ALLOWED_HOSTS}
+      MCP_ALLOWED_HOSTS: "${MCP_ALLOWED_HOSTS:?请在 .env 中设置 MCP_ALLOWED_HOSTS},oh-my-sage-mcp"
       # 客户端会话空闲多少分钟后回收（网关登录与草稿不受影响）
       MCP_SESSION_TTL_MINUTES: ${MCP_SESSION_TTL_MINUTES:-30}
     labels:
       # 镜像在本地构建，禁止 Watchtower 尝试从镜像仓库拉取更新
       com.centurylinklabs.watchtower.enable: "false"
+
+  web:
+    profiles: [web]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: web
+    image: oh-my-sage-web:local
+    depends_on:
+      oh-my-sage-mcp:
+        condition: service_healthy
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    volumes:
+      - mijia-web:/app/.sessionstore
+      - mijia-account:/data/account
+    environment:
+      <<: *gateway
+      OH_MY_SAGE_URL: http://oh-my-sage-mcp:3790/mcp
+      OH_MY_SAGE_TOKEN: ${MCP_AUTH_TOKEN:?请在 .env 中设置 MCP_AUTH_TOKEN}
+      WEB_AUTH_TOKEN: ${WEB_AUTH_TOKEN:-}
+      WEB_ALLOWED_HOSTS: ${WEB_ALLOWED_HOSTS:-}
+      MCP_RUNTIME: ${MCP_RUNTIME:-typescript}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-}
+      LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-}
+    # 未开启 web profile 的原部署不要求新增配置。开启时检查，避免暴露共享服务的权限。
+    command:
+      - sh
+      - -ec
+      - |
+        if [ "$$MCP_RUNTIME" != native ]; then
+          echo '共享网页需要在 .env 配置 MCP_RUNTIME=native' >&2
+          exit 1
+        fi
+        if [ -z "$$WEB_AUTH_TOKEN" ] || [ "$$WEB_AUTH_TOKEN" = "$$OH_MY_SAGE_TOKEN" ]; then
+          echo '请设置独立的 WEB_AUTH_TOKEN' >&2
+          exit 1
+        fi
+        exec node server.js
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+
+volumes:
+  mijia-state:
+  mijia-account:
+  mijia-web:

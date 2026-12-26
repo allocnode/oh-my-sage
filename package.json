@@ -1,6 +1,6 @@
 {
   "name": "oh-my-sage",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
@@ -14,7 +14,7 @@
     "build:npm": "npm run build:mcp && node scripts/build-npm-package.mjs"
   },
   "bin": {
-    "oh-my-sage-mcp": "./dist/mcp/mcp/cli.js"
+    "oh-my-sage-mcp": "./scripts/launch-mcp.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^0.0.58",
