@@ -76,6 +76,12 @@ export interface GraphTextResult {
     text: string;
 }
 
+/** 老规则允许节点 ID 含句点，最后一个句点才分隔端口。 */
+function endpointId(endpoint: string): string {
+    const dot = endpoint.lastIndexOf('.');
+    return dot < 0 ? endpoint : endpoint.slice(0, dot);
+}
+
 /** 按 focus 节点取上下游 depth 步内的节点 ID */
 export function focusIds(nodes: GraphNode[], focus: string[], depth: number): Set<string> {
     const downstream = new Map<string, Set<string>>();
@@ -84,7 +90,7 @@ export function focusIds(nodes: GraphNode[], focus: string[], depth: number): Se
         for (const targets of Object.values(node.outputs || {})) {
             if (!Array.isArray(targets)) continue;
             for (const target of targets) {
-                const id = String(target).split('.')[0];
+                const id = endpointId(String(target));
                 if (!downstream.has(node.id)) downstream.set(node.id, new Set());
                 downstream.get(node.id)!.add(id);
                 if (!upstream.has(id)) upstream.set(id, new Set());
@@ -356,13 +362,12 @@ async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariab
     const plan = await planVariables(gateway, variables, ownScope);
     if (plan.error) return { created, error: plan.error };
     const toCreate = plan.toCreate;
-    // 变量之间互不依赖，同时创建。成功的和超时的记入待回滚（超时时网关可能已经创建成功）；
-    // 明确失败的不回滚，例如变量其实已存在时不能把它删掉
+    // 仅清理已经确认由本次请求创建的变量。丢失响应时无法确定归属。
     const results = await Promise.allSettled(toCreate.map((variable) => gateway.callApi('createVar', { scope: variable.scope, id: variable.id, type: variable.type, value: variable.value, userData: { name: variable.name?.trim() || variable.id } }, 10000)));
     let error: string | undefined;
     results.forEach((result, index) => {
-        if (result.status === 'fulfilled' || /timeout/i.test(String(result.reason))) created.push(toCreate[index]);
-        if (result.status === 'rejected' && !error) error = mcpText("创建变量 {0}/{1} 失败: {2}", toCreate[index].scope, toCreate[index].id, result.reason);
+        if (result.status === 'fulfilled') created.push(toCreate[index]);
+        if (result.status === 'rejected' && !error) error = mcpText("变量 {0}/{1} 的创建结果未确认。请在原中枢核对，核对前不要重复提交或清理。", toCreate[index].scope, toCreate[index].id);
     });
     return error ? { created, error } : { created };
 }
@@ -432,7 +437,7 @@ function changeText(before: GraphNode[], after: GraphNode[], ids: string[], ctx:
 
 /**
  * 统一的写入事务：保留坐标 → 布局（只摆放没有坐标的卡片，或按 layout.mode=full 重排）→ 校验 → 建变量 → 写入（含能力校验）。
- * 失败时删除本次新建的变量。逻辑变化和位置变化分开统计，只改位置也会写入。
+ * 仅在确认未写图时清理本次新建的变量。逻辑变化和位置变化分开统计，只改位置也会写入。
  */
 async function commitNodes(
     gateway: GatewayClient,
@@ -497,12 +502,14 @@ async function commitNodes(
     }
     let finalNodes = before;
     if (nodesWritten || nameChanged || enableChanged) {
-        const written = await writeGraphNodes(gateway, id, existing, { ...(nodesWritten ? { nodes } : {}), ...meta });
+        const written = await writeGraphNodes(gateway, id, existing, { ...(nodesWritten ? { nodes } : {}), ...meta, variables });
         if (!written.success) {
+            if (written.writeUncertain) return written;
             const failures = await rollbackVariables(gateway, ensured.created);
             return { success: false, error: `${written.error}${failures.length ? mcpText("；变量回滚失败: {0}", failures.join(mcpText("，"))) : ''}` };
         }
-        // 直接用写入的内容计算 hash，不再回读（与 getGraph 读回的内容一致，由单元测试保证）
+        if (written.data?.warnings?.length) base.warnings = [...new Set([...warnings, ...written.data.warnings])];
+        // 用已确认的内容计算 hash，无需额外读取。
         finalNodes = written.data?.nodes || (nodesWritten ? nodes : before);
     }
     invalidateGraph(gateway, id);
@@ -859,8 +866,8 @@ export function parseGatewayLog(raw: string, query: LogQuery, now: number, offse
         const graph = parts[3];
         if (query.graph && graph !== query.graph) continue;
         if (parts[2] === 'l') {
-            const source = parts[4].split('.')[0];
-            const target = (parts[5] || '').split('.')[0];
+            const source = endpointId(parts[4]);
+            const target = endpointId(parts[5] || '');
             if (nodes && !nodes.has(source) && !nodes.has(target)) continue;
             entries.push({ time: localTime(time, offsetMinutes), graph, kind: 'link', node: parts[4], detail: parts[5] || '' });
         } else if (parts[2] === 'i') {

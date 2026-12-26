@@ -6,6 +6,7 @@ import { mcpText } from "../i18n/mcp.js";
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { DeviceInfo, MiotActionCapability, MiotEventCapability, MiotPropertyCapability, MiotValueListItem, MiotValueRange } from "../core/types/device.js";
+import { geekReasonLabel, restrictGeekCapabilities } from "../core/tools/device.js";
 import type { Graph, GraphNode } from "../core/types/graph.js";
 import { summarizeGraph, graphHash, layoutHash } from "../core/index.js";
 
@@ -132,7 +133,7 @@ export function handleError(error: unknown, context: string): string {
   return `Error: ${msg} (${context})`;
 }
 
-const onlineTag = (online?: boolean): string => (online ? mcpText("[在线]") : mcpText("[离线]"));
+const onlineTag = (online?: boolean): string => online === undefined ? mcpText("[状态未知]") : online ? mcpText("[在线]") : mcpText("[离线]");
 const enableTag = (enable?: boolean): string => (enable ? mcpText("[启用]") : mcpText("[禁用]"));
 
 // ==================== 设备 ====================
@@ -181,6 +182,7 @@ export interface DeviceSummary {
   events?: Array<{ siid: number; eiid: number; desc: string; args: number[] }>;
   actions?: Array<{ siid: number; aiid: number; desc: string; in: number[] }>;
   specError?: string;
+  geek?: DeviceInfo["geek"];
 }
 
 /** 枚举值最多展示条数 */
@@ -215,8 +217,7 @@ function summarizeProperty(property: MiotPropertyCapability): DevicePropertySumm
  */
 export function summarizeDevice(device: DeviceInfo, siids?: number[]): DeviceSummary {
   if (device.found === false) return { did: device.did, found: false };
-  const keep = (siid: number): boolean => !siids || siids.length === 0 || siids.includes(siid);
-  const events: MiotEventCapability[] = device.events || [];
+  const filtered = filterDeviceBySiids(device, siids);
   const summary: DeviceSummary = {
     did: device.did,
     found: true,
@@ -226,13 +227,14 @@ export function summarizeDevice(device: DeviceInfo, siids?: number[]): DeviceSum
     online: device.online,
     roomName: device.roomName,
     urn: device.urn,
-    properties: (device.properties || []).filter((p) => keep(p.siid)).map(summarizeProperty),
-    events: events.filter((e) => keep(e.siid)).map((e) => ({ siid: e.siid, eiid: e.eiid, desc: e.desc, args: (e.arguments || []).map((a) => a.piid) })),
-    actions: (device.actions || [])
-      .filter((a) => a.type === "action" && typeof a.aiid === "number" && keep(a.siid))
+    properties: (filtered.properties || []).map(summarizeProperty),
+    events: (filtered.events || []).map((e) => ({ siid: e.siid, eiid: e.eiid, desc: e.desc, args: (e.arguments || []).map((a) => a.piid) })),
+    actions: (filtered.actions || [])
+      .filter((a) => a.type === "action" && typeof a.aiid === "number")
       .map((a) => ({ siid: a.siid, aiid: a.aiid as number, desc: a.desc, in: (a.in || []).map((p) => p.piid) })),
   };
   if (device.specError) summary.specError = device.specError;
+  if (filtered.geek) summary.geek = filtered.geek;
   return summary;
 }
 
@@ -240,7 +242,7 @@ export function summarizeDevice(device: DeviceInfo, siids?: number[]): DeviceSum
 export function filterDeviceBySiids(device: DeviceInfo, siids?: number[]): DeviceInfo {
   if (!siids || siids.length === 0 || device.found === false) return device;
   const keep = (item: { siid: number }): boolean => siids.includes(item.siid);
-  return {
+  const filtered = {
     ...device,
     properties: device.properties?.filter(keep),
     events: device.events?.filter(keep),
@@ -248,6 +250,16 @@ export function filterDeviceBySiids(device: DeviceInfo, siids?: number[]): Devic
     actions: device.actions?.filter(keep),
     readable: device.readable?.filter(keep),
   };
+  if (device.geek) filtered.geek = restrictGeekCapabilities(device.geek, filtered);
+  return filtered;
+}
+
+function geekLine(geek: NonNullable<DeviceInfo["geek"]>): string {
+  const states = [geek.trigger, geek.query, geek.set, geek.action, geek.capture].map((state) =>
+    state === "available" ? mcpText("可选") : state === "unavailable" ? mcpText("不可选") : mcpText("未知"));
+  const options = mcpText("触发 {0}、查询 {1}、设置 {2}、动作 {3}、触发赋值 {4}", ...states);
+  const reasons = geek.reasons.length ? ` [${geek.reasons.map(geekReasonLabel).join(mcpText("、"))}]` : "";
+  return mcpText("极客版可选性：{0}。下列为型号规格，未验证执行。", options + reasons);
 }
 
 function formatValues(values: DevicePropertySummary["values"], truncated?: number): string {
@@ -268,6 +280,7 @@ export function formatDeviceSummaryMarkdown(devices: DeviceSummary[]): string {
     }
     lines.push(`## ${device.name} (${device.did}) | ${device.model || mcpText("未知")} | ${device.modelName || mcpText("未知")} | ${device.roomName || mcpText("未分组")} | ${onlineTag(device.online)}`);
     lines.push(`urn: ${device.urn || mcpText("未知")}`);
+    if (device.geek) lines.push(geekLine(device.geek));
     if (device.specError) lines.push(mcpText("[注意] Spec 读取失败: {0}", device.specError));
     if (device.properties && device.properties.length > 0) {
       lines.push(mcpText("属性 (siid.piid 描述 | dtype | access r/w/n | 单位/范围/取值):"));
@@ -298,6 +311,8 @@ export function formatDeviceSummaryMarkdown(devices: DeviceSummary[]): string {
  */
 export function formatDeviceDetailsMarkdown(devices: Array<{
   name: string;
+  geek?: DeviceInfo["geek"];
+  specError?: string;
   did: string;
   found?: boolean;
   model?: string;
@@ -334,6 +349,8 @@ export function formatDeviceDetailsMarkdown(devices: Array<{
     lines.push(mcpText("- 状态: {0}", onlineTag(device.online)));
     lines.push(mcpText("- 房间: {0}", device.roomName || mcpText("未分组")));
     lines.push(`- URN: ${device.urn || mcpText("未知")}`);
+    if (device.geek) lines.push(`- ${geekLine(device.geek)}`);
+    if (device.specError) lines.push(mcpText("[注意] Spec 读取失败: {0}", device.specError));
     lines.push("");
 
     if (device.properties && device.properties.length > 0) {

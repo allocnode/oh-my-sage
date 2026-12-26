@@ -132,11 +132,13 @@ HTTP 常驻模式下所有客户端共享这一个连接，断开会让所有客
     {
       title: toolText("mijia_status", "title", "检查连接状态"),
       outputSchema: z.object({
+        autoLogin: z.enum(["pending", "active", "paused", "stopped"]).optional(),
+        retryAfterSeconds: z.number().int().nonnegative().optional(),
         connected: z.boolean(), responsive: z.boolean().optional(), latencyMs: z.number().optional(), error: z.string().optional(),
       }),
       description: toolText("mijia_status", "description", `检查与米家网关的连接状态。
 
-已连接时可直接调用其他工具，无需 mijia_auth；未连接时需向用户索取新的登录码后调用 mijia_auth。
+已连接时可直接调用其他工具。自动登录 pending 且提供 retryAfterSeconds 时等待重试，stopped 时检查授权和配置。手动登录才需要新的极客版登录码。
 
 Args:
   - verify (boolean, optional): 向网关实际发一次轻量只读请求，确认连接确实可用（不消耗登录码、不重新登录），默认 false

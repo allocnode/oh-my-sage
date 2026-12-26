@@ -431,6 +431,9 @@ async fn injected_tool_handlers_follow_read_schemas() {
             assert_eq!(data["notFound"], json!(["missing"]));
             assert_eq!(data["devices"][0]["online"], false);
             assert_eq!(data["devices"][0]["properties"][0]["piid"], 1);
+            assert_eq!(data["devices"][0]["geek"]["trigger"], "unavailable");
+            assert_eq!(data["devices"][0]["geek"]["reasons"][0], "offline");
+            assert!(data["devices"][1].get("geek").is_none());
         }
     }
     assert_eq!(

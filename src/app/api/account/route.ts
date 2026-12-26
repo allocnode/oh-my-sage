@@ -51,6 +51,10 @@ async function route(req: NextRequest) {
         return res;
     }
     const next = pairing.view(current);
+    if (next.status !== 'pending' && next.status !== 'expired') {
+        if (state.retryAfterSeconds !== undefined) return reply({enabled:true,status:'retrying',retryAfterSeconds:state.retryAfterSeconds});
+        if (state.autoLogin === 'stopped') return reply({enabled:true,status:'stopped'});
+    }
     return reply({enabled:true,...next});
 }
 

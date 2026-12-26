@@ -2,6 +2,42 @@ use mijia_rules::language::msg;
 use mijia_rules::localized_format;
 use serde_json::Value;
 
+fn editor_summary(geek: &Value) -> String {
+    let separator = msg("、", ", ");
+    let statuses = [
+        ("trigger", msg("触发", "Trigger")),
+        ("query", msg("查询", "Query")),
+        ("set", msg("设置", "Set")),
+        ("action", msg("动作", "Action")),
+        ("capture", msg("触发赋值", "Capture")),
+    ]
+    .map(|(key, label)| {
+        let status = match geek[key].as_str() {
+            Some("available") => msg("可选", "available"),
+            Some("unavailable") => msg("不可选", "unavailable"),
+            _ => msg("未知", "unknown"),
+        };
+        format!("{label} {status}")
+    })
+    .join(separator);
+    let mut line = localized_format!(
+        "  - 极客版可选性：{statuses}",
+        "  - Geek Mode editor: {statuses}"
+    );
+    let reasons = geek["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(mijia_rules::validation::editor_reason)
+        .collect::<Vec<_>>();
+    if !reasons.is_empty() {
+        let joined = reasons.join(separator);
+        line.push_str(&localized_format!("（{joined}）", " ({joined})"));
+    }
+    line
+}
+
 fn value(v: &Value) -> String {
     v.as_str()
         .map(str::to_owned)
@@ -109,6 +145,18 @@ pub(super) fn markdown(name: &str, output: &Value) -> Option<String> {
                         "  - Specification: {reason}"
                     ));
                 }
+                if let Some(geek) = row.get("geek") {
+                    lines.push(editor_summary(geek));
+                    if row.get("specError").is_none() {
+                        lines.push(
+                            msg(
+                                "  - 下列为型号规格，未验证执行。",
+                                "  - Model specifications follow. Execution has not been verified.",
+                            )
+                            .to_owned(),
+                        );
+                    }
+                }
                 for field in [
                     "urn",
                     "properties",
@@ -143,6 +191,18 @@ pub(super) fn markdown(name: &str, output: &Value) -> Option<String> {
 mod tests {
     use super::markdown;
     use serde_json::json;
+
+    #[test]
+    fn device_markdown_explains_editor_availability_separately() {
+        let output = json!({"devices":[{"did":"a","found":true,"geek":{
+            "trigger":"unavailable","query":"available","set":"unknown","action":"unavailable",
+            "capture":"unavailable","reasons":["no_push"]
+        }}]});
+        let text = markdown("mijia_get_device", &output).unwrap();
+        assert!(text.contains("触发 不可选、查询 可选、设置 未知"));
+        assert!(text.contains("中枢未开放设备上报"));
+        assert!(text.contains("未验证执行"));
+    }
 
     #[test]
     fn missing_labels_or_specs_do_not_imply_offline_or_missing_devices() {

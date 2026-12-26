@@ -10,7 +10,7 @@
     },
     "mijia_status": {
       "title": "Check hub connection",
-      "description": "Check the session before using other tools. Set verify=true to check that the hub actually responds. Reuse a working session. Do not authenticate repeatedly while automatic sign-in is pending."
+      "description": "Check the session before using other tools. Set verify=true to check that the hub actually responds. Reuse a working session. Do not authenticate repeatedly while automatic sign-in is pending. Observe retryAfterSeconds when present. If stopped, check authorization and configuration."
     },
     "mijia_get_devices": {
       "title": "List devices",
@@ -18,7 +18,7 @@
     },
     "mijia_get_device": {
       "title": "Inspect device capabilities",
-      "description": "Look up the device URN, MIOT properties (siid, piid, data type, read/write/notify access, units, range and values), events and actions. A summary shows up to 30 values per enumeration. Check valuesTruncated or request full details. Limit services using siids. Copy the exact returned URN to cfg.urn. Never infer a version from the model."
+      "description": "Check geek.trigger/query/set/action/capture and reasons for current editor eligibility. Unknown means incomplete evidence. Model support does not prove execution. Only events with arguments can populate variables. Look up the device URN, MIOT properties (siid, piid, data type, read/write/notify access, units, range and values), events and actions. A summary shows up to 30 values per enumeration. Check valuesTruncated or request full details. Limit services using siids. Copy the exact returned URN to cfg.urn. Never infer a version from the model."
     },
     "mijia_find_device_usage": {
       "title": "Find device references",
@@ -26,7 +26,7 @@
     },
     "mijia_validate_graph_capabilities": {
       "title": "Validate device capabilities",
-      "description": "Check device IDs, URNs, permissions, types, enum values, ranges and variable references against MIOT specifications. Supply a saved rule ID or a proposed graph, optionally with rule-local variables. Run this and mijia_validate_graph before writing device nodes."
+      "description": "A geek_unavailable warning means the editor would not currently offer this card. A valid result does not prove runtime behavior. Check device IDs, URNs, permissions, types, enum values, ranges and variable references against MIOT specifications. Supply a saved rule ID or a proposed graph, optionally with rule-local variables. Run this and mijia_validate_graph before writing device nodes."
     },
     "mijia_get_graphs": {
       "title": "List rules",

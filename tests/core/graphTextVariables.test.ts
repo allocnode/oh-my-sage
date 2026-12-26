@@ -72,14 +72,15 @@ test('本规则作用域读取失败时仍可建变量；明确失败的 createV
     assert.deepEqual(deleted, ['fresh']);
 });
 
-test('createVar 超时的变量也会回滚（网关可能已经创建）', async () => {
+test('createVar 超时的变量归属未确认，不能自动删除', async () => {
     const { gateway, calls } = fakeGateway(base(), {
         createErrors: { slow: 'API call timeout: createVar', bad: '参数错误' },
     });
     const result = await patchGraphV2(gateway, '100', { add: 'var $R.slow number 0\nvar $R.bad number 0\nx onLoad' });
     assert.equal(result.success, false);
     const deleted = calls.filter((call) => call.method === 'deleteVar').map((call) => call.params.id);
-    assert.deepEqual(deleted, ['slow']);
+    assert.match('error' in result ? result.error : '', /R100\/slow.*未确认/);
+    assert.deepEqual(deleted, []);
 });
 
 // ==================== 变量声明去重 ====================

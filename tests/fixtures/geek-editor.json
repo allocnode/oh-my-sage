@@ -1,0 +1,68 @@
+[
+  {
+    "name": "normal",
+    "flags": {"online":true,"specV2Access":true,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"available","query":"available","set":"available","action":"unavailable","capture":"available","reasons":[]}
+  },
+  {
+    "name": "push-disabled",
+    "flags": {"online":true,"specV2Access":true,"pushAvailable":false},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"unavailable","query":"available","set":"available","action":"unavailable","capture":"unavailable","reasons":["no_push"]}
+  },
+  {
+    "name": "offline",
+    "flags": {"online":false,"specV2Access":true,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"unavailable","query":"unavailable","set":"unavailable","action":"unavailable","capture":"unavailable","reasons":["offline"]}
+  },
+  {
+    "name": "not-authorized",
+    "flags": {"online":true,"specV2Access":false,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"unavailable","query":"unavailable","set":"unavailable","action":"unavailable","capture":"unavailable","reasons":["no_spec_access"]}
+  },
+  {
+    "name": "no-payload",
+    "flags": {"online":true,"specV2Access":true,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","events":[{"iid":1,"description":"Press","arguments":[]}]}]},
+    "expected": {"trigger":"available","query":"unavailable","set":"unavailable","action":"unavailable","capture":"unavailable","reasons":[]}
+  },
+  {
+    "name": "payload",
+    "flags": {"online":true,"specV2Access":true,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","events":[{"iid":1,"description":"Key","arguments":[2]}],"properties":[{"iid":2,"description":"Key code","format":"uint8","access":[]}]}]},
+    "expected": {"trigger":"available","query":"unavailable","set":"unavailable","action":"unavailable","capture":"available","reasons":[]}
+  },
+  {
+    "name": "action-only",
+    "flags": {"online":true,"specV2Access":true,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","actions":[{"iid":1,"description":"Stop","in":[]}]}]},
+    "expected": {"trigger":"unavailable","query":"unavailable","set":"unavailable","action":"available","capture":"unavailable","reasons":[]}
+  },
+  {
+    "name": "read-only",
+    "flags": {"online":true,"specV2Access":true,"pushAvailable":true},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Temperature","format":"float","access":["read"]}]}]},
+    "expected": {"trigger":"unavailable","query":"available","set":"unavailable","action":"unavailable","capture":"unavailable","reasons":[]}
+  },
+  {
+    "name": "unknown-push",
+    "flags": {"online":true,"specV2Access":true},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"unknown","query":"available","set":"available","action":"unavailable","capture":"unknown","reasons":["push_unknown"]}
+  },
+  {
+    "name": "unknown-flags",
+    "flags": {},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"unknown","query":"unknown","set":"unknown","action":"unavailable","capture":"unknown","reasons":["online_unknown","access_unknown","push_unknown"]}
+  },
+  {
+    "name": "numeric",
+    "flags": {"online":1,"specV2Access":1,"pushAvailable":0},
+    "spec": {"services":[{"iid":2,"description":"Example","properties":[{"iid":1,"description":"Power","format":"bool","access":["notify","read","write"]}]}]},
+    "expected": {"trigger":"unavailable","query":"available","set":"available","action":"unavailable","capture":"unavailable","reasons":["no_push"]}
+  }
+]

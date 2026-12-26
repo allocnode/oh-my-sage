@@ -38,7 +38,7 @@ impl HubReader for Fake {
                     self.lists.fetch_add(1, Ordering::Relaxed);
                     Ok(json!({"devList":{
                         "a":{"name":"Lamp","online":false,"urn":MODEL,"modelName":"  ","model":"example.light.v1"},
-                        "b":{"name":"Other","online":true,"urn":MODEL},
+                        "b":{"name":"Other","online":1,"specV2Access":1,"pushAvailable":0,"urn":MODEL},
                         "c":{"name":"Unknown model","online":true,"urn":MISSING,"modelName":"Custom model"},
                         "d":{"name":"No URN","online":null,"urn":"","model":"example.other.v1"}
                     }}))
@@ -120,6 +120,11 @@ async fn missing_offline_and_failed_definitions_are_distinct() {
     assert_eq!(rows[1]["events"][0]["arguments"][0]["piid"], 1);
     assert_eq!(rows[2], json!({"did":"absent","found":false}));
     assert!(rows[3]["specError"].is_string());
+    assert_eq!(
+        fake.lists.load(Ordering::Relaxed),
+        1,
+        "a cold miss needs one request"
+    );
     cache.detail(&ids).await.unwrap();
     assert_eq!(fake.lists.load(Ordering::Relaxed), 2);
     fake.now.store(30_001, Ordering::Relaxed);
@@ -128,6 +133,81 @@ async fn missing_offline_and_failed_definitions_are_distinct() {
     let seen = fake.looked_up.lock().unwrap();
     assert_eq!(seen.iter().filter(|urn| urn.as_str() == MODEL).count(), 1);
     assert_eq!(seen.iter().filter(|urn| urn.as_str() == MISSING).count(), 2);
+}
+
+#[test]
+fn editor_visibility_matches_the_shared_corpus() {
+    use mijia_service::{inventory::normalize, query::describe_devices};
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../tests/fixtures/geek-editor.json")).unwrap();
+    for case in cases {
+        let mut header = case["flags"].clone();
+        header["found"] = json!(true);
+        header["urn"] = json!(MODEL);
+        header["did"] = json!("d");
+        let models = [(
+            MODEL.to_owned(),
+            Arc::new(Value::Object(normalize(&case["spec"]).unwrap())),
+        )]
+        .into();
+        for full in [false, true] {
+            let result = describe_devices(vec![header.clone()], &models, &[2], full);
+            assert_eq!(
+                result["devices"][0]["geek"], case["expected"],
+                "{}",
+                case["name"]
+            );
+            let filtered = describe_devices(vec![header.clone()], &models, &[99], full);
+            for role in ["trigger", "capture", "query", "set", "action"] {
+                assert_eq!(filtered["devices"][0]["geek"][role], "unavailable");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn per_device_evidence_stays_separate_on_shared_models_and_missing_specs() {
+    use mijia_rules::validation::capabilities_with_models;
+    use mijia_service::query::describe_devices;
+    let fake = Arc::new(Fake::default());
+    let cache = inventory(&fake, 1);
+    let ids = ["a".into(), "b".into(), "d".into()];
+    let (records, models) = cache.catalog(&ids).await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert!(records.iter().all(|r| r.get("properties").is_none()));
+    for full in [false, true] {
+        let result = describe_devices(records.clone(), &models, &[], full);
+        let rows = &result["devices"];
+        assert_eq!(rows[0]["geek"]["query"], "unavailable");
+        assert_eq!(rows[1]["geek"]["query"], "available");
+        assert_eq!(rows[1]["geek"]["trigger"], "unavailable");
+        assert_eq!(rows[1]["geek"]["reasons"], json!(["no_push"]));
+        assert_eq!(rows[2]["geek"]["trigger"], "unknown");
+        assert_eq!(
+            rows[2]["geek"]["reasons"],
+            json!([
+                "online_unknown",
+                "access_unknown",
+                "push_unknown",
+                "spec_unavailable"
+            ])
+        );
+    }
+    let devices = ids.into_iter().zip(records).collect();
+    let nodes = [
+        json!({"id":"notify","type":"deviceInput","cfg":{"urn":MODEL},"props":{"did":"b","siid":2,"piid":1,"operator":"=","v1":true}}),
+        json!({"id":"on","type":"deviceOutput","cfg":{"urn":MODEL},"props":{"did":"b","siid":2,"piid":1,"value":true}}),
+        json!({"id":"off","type":"deviceOutput","cfg":{"urn":MODEL},"props":{"did":"a","siid":2,"piid":1,"value":false}}),
+    ];
+    let issues = capabilities_with_models(&nodes, &devices, &models);
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert_eq!(issues[0].node_id, "notify");
+    assert_eq!(issues[1].node_id, "off");
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.warning && i.kind == "geek_unavailable")
+    );
 }
 
 #[tokio::test]

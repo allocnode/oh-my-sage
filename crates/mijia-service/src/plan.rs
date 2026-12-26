@@ -462,7 +462,16 @@ impl Plan {
     }
 }
 
-pub fn validate(mut candidate: Candidate, ctx: &Context, mut vars: Variables) -> Result<Plan> {
+pub fn validate(candidate: Candidate, ctx: &Context, vars: Variables) -> Result<Plan> {
+    validate_with_models(candidate, ctx, vars, &validation::Definitions::new())
+}
+
+pub(crate) fn validate_with_models(
+    mut candidate: Candidate,
+    ctx: &Context,
+    mut vars: Variables,
+    models: &validation::Definitions,
+) -> Result<Plan> {
     let mut create = vec![];
     for record in &candidate.declarations {
         let scope = record["scope"].as_str().ok_or(Error::Invalid("scope"))?;
@@ -496,7 +505,11 @@ pub fn validate(mut candidate: Candidate, ctx: &Context, mut vars: Variables) ->
             .unwrap_or_default();
         let known_warnings = validation::structure_for_edit(before, before);
         let mut issues = validation::structure_for_edit(before, nodes);
-        issues.extend(validation::capabilities(nodes, &ctx.devices));
+        issues.extend(validation::capabilities_with_models(
+            nodes,
+            &ctx.devices,
+            models,
+        ));
         issues.extend(validation::variable_issues(nodes, &vars));
         let mut failures = vec![];
         for issue in issues {

@@ -4,10 +4,15 @@
 
 import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
-import { getDeviceList, getDeviceListFor } from './gatewayCache';
+import { mapLimit } from './base';
+import { getDeviceList, getDeviceListFor, SCAN_CONCURRENCY } from './gatewayCache';
 import type {
     Device,
     DeviceInfo,
+    DeviceListResponse,
+    GeekAvailability,
+    GeekCapabilities,
+    GeekReason,
     MiotActionCapability,
     MiotEventCapability,
     MiotPropertyCapability,
@@ -60,15 +65,17 @@ function normalizeList(value: unknown): MiotValueListItem[] | undefined {
 }
 
 function propertyCapability(siid: number, serviceDescription: string, property: MiotSpecProperty): MiotPropertyCapability {
+    const range = normalizeRange(property['value-range']);
+    const list = normalizeList(property['value-list']);
     return {
         siid,
         piid: property.iid,
         desc: `${serviceDescription}-${property.description}`,
-        dtype: property.format,
-        access: property.access || [],
+        dtype: property.format || 'unknown',
+        access: Array.isArray(property.access) ? property.access : [],
         ...(property.unit ? { unit: property.unit } : {}),
-        ...(normalizeRange(property['value-range']) ? { range: normalizeRange(property['value-range']) } : {}),
-        ...(normalizeList(property['value-list']) ? { list: normalizeList(property['value-list']) } : {}),
+        ...(range ? { range } : {}),
+        ...(list ? { list } : {}),
     };
 }
 
@@ -79,13 +86,13 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
 
     const properties: MiotPropertyCapability[] = [];
     const events: MiotEventCapability[] = [];
-    const actionCapabilities: MiotActionCapability[] = [];
     const triggers: NonNullable<DeviceInfo['triggers']> = [];
     const actions: NonNullable<DeviceInfo['actions']> = [];
     const readable: NonNullable<DeviceInfo['readable']> = [];
 
     for (const service of spec.services) {
         const serviceProperties = (service.properties || []).map((property) => propertyCapability(service.iid, service.description, property));
+        const byPiid = new Map(serviceProperties.map((property) => [property.piid, property]));
         properties.push(...serviceProperties);
 
         for (const property of serviceProperties) {
@@ -104,7 +111,7 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
 
         for (const event of service.events || []) {
             const argumentsList = (event.arguments || []).map((piid) => {
-                const property = serviceProperties.find((candidate) => candidate.piid === piid);
+                const property = byPiid.get(piid);
                 return property || {
                     siid: service.iid,
                     piid,
@@ -130,7 +137,7 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
         }
 
         for (const action of service.actions || []) {
-            const inputs = (action.in || []).map((piid) => serviceProperties.find((property) => property.piid === piid) || {
+            const inputs = (action.in || []).map((piid) => byPiid.get(piid) || {
                 siid: service.iid,
                 piid,
                 desc: `Property ${piid}`,
@@ -143,7 +150,6 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
                 desc: `${service.description}-${action.description}`,
                 in: inputs,
             };
-            actionCapabilities.push(capability);
             actions.push({
                 siid: capability.siid,
                 aiid: capability.aiid,
@@ -157,7 +163,101 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
     return { properties, events, triggers, actions, readable };
 }
 
+// ==================== 极客版卡片筛选 ====================
+
+type HubDevice = DeviceListResponse['devList'][string];
+type Model = ReturnType<typeof normalizeMiotSpec>;
+
+const reasonLabels = {
+    offline: '中枢报告离线',
+    no_spec_access: '中枢未开放规格访问',
+    no_push: '中枢未开放设备上报',
+    online_unknown: '在线状态未知',
+    access_unknown: '规格访问状态未知',
+    push_unknown: '上报状态未知',
+    spec_unavailable: '缺少设备规格',
+} as const;
+
+/** 根据请求语言解释机器可读的原因码，缓存中不保留语言。 */
+export function geekReasonLabel(reason: GeekReason): string {
+    return mcpText(reasonLabels[reason]);
+}
+
+function flag(value: unknown): boolean | undefined {
+    if (value === true || value === 1) return true;
+    if (value === false || value === 0) return false;
+    return undefined;
+}
+
+/** 只有网关明确返回 false / 0 才作为阻断。旧固件缺字段不推断为不可用。 */
+export function geekBlocks(device: HubDevice): GeekReason[] {
+    const reasons: GeekReason[] = [];
+    if (flag(device.online) === false) reasons.push('offline');
+    if (flag(device.specV2Access) === false) reasons.push('no_spec_access');
+    if (flag(device.pushAvailable) === false) reasons.push('no_push');
+    return reasons;
+}
+
+/** 先检查设备是否出现在编辑器的各类选择列表，再按当前型号和选定的服务收窄范围。 */
+function geekCapabilities(device: HubDevice, model?: Model): GeekCapabilities {
+    const online = flag(device.online);
+    const access = flag(device.specV2Access);
+    const push = flag(device.pushAvailable);
+    const reasons = geekBlocks(device);
+    if (online === undefined) reasons.push('online_unknown');
+    if (access === undefined) reasons.push('access_unknown');
+    if (push === undefined) reasons.push('push_unknown');
+    if (!model) reasons.push('spec_unavailable');
+    const base: GeekAvailability = online === false || access === false ? 'unavailable'
+        : online && access && model ? 'available' : 'unknown';
+    const trigger = push === false || base === 'unavailable' ? 'unavailable' : push ? base : 'unknown';
+    const geek = { trigger, query: base, set: base, action: base, capture: trigger, reasons } satisfies GeekCapabilities;
+    return model ? restrictGeekCapabilities(geek, model) : geek;
+}
+
+type ModelRoles = Record<Exclude<keyof GeekCapabilities, 'reasons'>, boolean>;
+const rolesByModel = new WeakMap<Model, ModelRoles>();
+
+/** 与 getGivenData 对齐。无参数事件可以触发规则，不能作为触发赋值卡片。 */
+function modelRoles(model: Model): ModelRoles {
+    const cached = rolesByModel.get(model);
+    if (cached) return cached;
+    const has = (access: string) => model.properties?.some((p) => p.access.includes(access));
+    const notify = has('notify');
+    const roles = {
+        trigger: !!(notify || model.events?.length),
+        query: !!has('read'),
+        set: !!has('write'),
+        action: !!model.actions?.some((a) => a.type === 'action'),
+        capture: !!(notify || model.events?.some((e) => e.arguments.length)),
+    };
+    if (Object.isFrozen(model)) rolesByModel.set(model, roles);
+    return roles;
+}
+
+export function restrictGeekCapabilities(geek: GeekCapabilities, model: Model): GeekCapabilities {
+    if (geek.reasons.includes('spec_unavailable')) return geek;
+    const roles = modelRoles(model);
+    return {
+        trigger: roles.trigger ? geek.trigger : 'unavailable',
+        query: roles.query ? geek.query : 'unavailable',
+        set: roles.set ? geek.set : 'unavailable',
+        action: roles.action ? geek.action : 'unavailable',
+        capture: roles.capture ? geek.capture : 'unavailable',
+        reasons: geek.reasons,
+    };
+}
+
 // ==================== MIOT Spec 缓存 ====================
+
+/** 同型号设备只共享不可变规格。设备状态和卡片可选性始终按 did 计算。 */
+function freezeSpec<T>(value: T): T {
+    if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+        for (const child of Object.values(value)) freezeSpec(child);
+        Object.freeze(value);
+    }
+    return value;
+}
 
 const MIOT_SPEC_TIMEOUT_MS = 10000;
 
@@ -176,7 +276,7 @@ export async function fetchMiotSpec(urn: string): Promise<ReturnType<typeof norm
             signal: AbortSignal.timeout(MIOT_SPEC_TIMEOUT_MS),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return normalizeMiotSpec(await response.json() as MiotSpec);
+        return freezeSpec(normalizeMiotSpec(await response.json() as MiotSpec));
     })();
     miotSpecCache.set(urn, pending);
     pending.catch(() => {
@@ -197,7 +297,7 @@ export async function getDevices(gateway: GatewayClient): Promise<ToolResponse<D
             did,
             name: device.name,
             modelName: device.modelName,
-            online: device.online,
+            online: flag(device.online),
             roomName: device.roomName,
         }));
         return { success: true, data: devices };
@@ -214,17 +314,17 @@ export async function getDevice(gateway: GatewayClient, dids: string[]): Promise
         // 不同 URN 并行拉取，相同 URN 只请求一次
         const urns = [...new Set(dids.map((did) => devList[did]?.urn).filter((urn): urn is string => Boolean(urn)))];
         type SpecResult = { spec: ReturnType<typeof normalizeMiotSpec> } | { error: string };
-        const specResults = new Map<string, SpecResult>(await Promise.all(urns.map(async (urn): Promise<[string, SpecResult]> => {
+        const specResults = new Map<string, SpecResult>(await mapLimit(urns, SCAN_CONCURRENCY, async (urn): Promise<[string, SpecResult]> => {
             try {
                 return [urn, { spec: await fetchMiotSpec(urn) }];
             } catch (e) {
                 return [urn, { error: e instanceof Error && e.message.startsWith('HTTP ') ? e.message : String(e) }];
             }
-        })));
+        }));
 
         const results: DeviceInfo[] = [];
         for (const did of dids) {
-            const device = devList[did];
+            const device = Object.hasOwn(devList, did) ? devList[did] : undefined;
             if (!device) {
                 results.push({ did, found: false, name: '', model: '', modelName: '', online: false, roomName: '', urn: '' });
                 continue;
@@ -236,16 +336,16 @@ export async function getDevice(gateway: GatewayClient, dids: string[]): Promise
                 name: device.name,
                 model: device.model,
                 modelName: device.modelName,
-                online: device.online,
+                online: flag(device.online),
                 roomName: device.roomName,
                 urn: device.urn,
             };
 
-            if (device.urn) {
-                const spec = specResults.get(device.urn);
-                if (spec && 'spec' in spec) Object.assign(info, structuredClone(spec.spec));
-                else if (spec) info.specError = spec.error;
-            }
+            const result = specResults.get(device.urn);
+            const model = result && 'spec' in result ? result.spec : undefined;
+            if (model) Object.assign(info, model);
+            if (result && 'error' in result) info.specError = result.error;
+            info.geek = geekCapabilities(device, model);
 
             results.push(info);
         }

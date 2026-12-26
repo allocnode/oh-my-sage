@@ -1,9 +1,47 @@
-use super::{Issue, error, warn};
+use super::{Issue, error, geek::Flags, warn};
 use crate::language::msg;
 use crate::localized_format;
 use crate::same_value;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+/// 规格以带版本的 URN 共享，网关上报的三个可用性标记只属于设备。
+pub type Definitions = HashMap<String, Arc<Value>>;
+
+#[derive(Default)]
+struct Index<'a> {
+    entries: HashMap<(&'static str, u64, u64), &'a Value>,
+}
+
+fn number_key(value: &Value) -> Option<u64> {
+    // 与 same_value 一样接受 2 和 2.0。
+    value
+        .as_f64()
+        .map(|n| if n == 0. { 0 } else { n.to_bits() })
+}
+
+impl<'a> Index<'a> {
+    fn build(model: &'a Value) -> Self {
+        let mut index = Self::default();
+        for (field, id) in [
+            ("properties", "piid"),
+            ("events", "eiid"),
+            ("actions", "aiid"),
+        ] {
+            for entry in model[field].as_array().into_iter().flatten() {
+                if let (Some(siid), Some(iid)) =
+                    (number_key(&entry["siid"]), number_key(&entry[id]))
+                {
+                    index.entries.entry((id, siid, iid)).or_insert(entry);
+                }
+            }
+        }
+        index
+    }
+}
 
 fn integer_range(dtype: &str) -> Option<std::ops::Range<f64>> {
     // 开区间上界避免 i64::MAX 转浮点后进位。
@@ -252,6 +290,22 @@ fn arguments(node: &Value, definition: &Value, event: bool, issues: &mut Vec<Iss
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
+    if event
+        && (expected.is_empty()
+            || node["props"][input_key]
+                .as_array()
+                .is_some_and(Vec::is_empty))
+    {
+        issues.push(error(
+            node,
+            "missing_event_arguments",
+            msg(
+                "事件赋值需要带参数的事件和至少一个参数映射",
+                "Event capture requires a payload and at least one argument mapping",
+            ),
+        ));
+        return;
+    }
     let Some(inputs) = node["props"][input_key].as_array() else {
         if event || !expected.is_empty() {
             issues.push(error(
@@ -371,7 +425,13 @@ fn differs_only_in_revision(saved: &str, current: &str) -> bool {
     old != new && numeric(old) && numeric(new) && left.eq(right)
 }
 
-fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue>) {
+fn check_device(
+    node: &Value,
+    device: &Value,
+    index: &Index<'_>,
+    kind: &str,
+    issues: &mut Vec<Issue>,
+) {
     let p = &node["props"];
     if node["cfg"]["urn"] != device["urn"] {
         let saved = node["cfg"]["urn"]
@@ -408,15 +468,23 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
         ));
         return;
     }
-    let lookup = |field: &str, id: &str| {
-        device[field].as_array()?.iter().find(|entry| {
-            same_value(&entry["siid"], &p["siid"])
-                && entry[id].is_number()
-                && same_value(&entry[id], &p[id])
-        })
+    if let Some(reason) =
+        Flags::from(device).blocked(matches!(kind, "deviceInput" | "deviceInputSetVar"))
+    {
+        let reason = super::editor_reason(reason);
+        issues.push(warn(node, "geek_unavailable", localized_format!(
+            "极客版编辑器当前不可选此卡片（{reason}），请核对中枢状态",
+            "This card is currently unavailable in the Geek Mode editor ({reason}). Check the hub status."
+        )));
+    }
+    let lookup = |id: &'static str| {
+        index
+            .entries
+            .get(&(id, number_key(&p["siid"])?, number_key(&p[id])?))
+            .copied()
     };
     if matches!(kind, "deviceInput" | "deviceInputSetVar") && p["eiid"].is_number() {
-        if let Some(event) = lookup("events", "eiid") {
+        if let Some(event) = lookup("eiid") {
             if kind == "deviceInputSetVar" {
                 arguments(node, event, true, issues);
             }
@@ -430,7 +498,7 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
         return;
     }
     if kind == "deviceOutput" && p["aiid"].is_number() {
-        if let Some(action) = lookup("actions", "aiid") {
+        if let Some(action) = lookup("aiid") {
             arguments(node, action, false, issues);
         } else {
             issues.push(error(
@@ -441,7 +509,7 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
         }
         return;
     }
-    let Some(property) = lookup("properties", "piid") else {
+    let Some(property) = lookup("piid") else {
         issues.push(error(
             node,
             "unknown_property",
@@ -524,9 +592,22 @@ fn check_device(node: &Value, device: &Value, kind: &str, issues: &mut Vec<Issue
 }
 
 pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue> {
+    capabilities_with_models(nodes, devices, &Definitions::new())
+}
+
+pub fn capabilities_with_models(
+    nodes: &[Value],
+    devices: &Map<String, Value>,
+    models: &Definitions,
+) -> Vec<Issue> {
     let mut issues = vec![];
     let mut unavailable = HashSet::new();
+    let mut indices = HashMap::new();
+    let mut checked = HashSet::new();
     for did in nodes.iter().filter_map(|n| n["props"]["did"].as_str()) {
+        if !checked.insert(did) {
+            continue;
+        }
         let device = devices.get(did);
         let reason = match device {
             None => Some((
@@ -558,9 +639,8 @@ pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue>
             )),
             _ => None,
         };
-        if let Some((kind, reason)) = reason
-            && unavailable.insert(did)
-        {
+        if let Some((kind, reason)) = reason {
+            unavailable.insert(did);
             issues.push(Issue {
                 node_id: "(graph)".into(),
                 kind,
@@ -596,7 +676,14 @@ pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue>
         if !unavailable.contains(did)
             && let Some(device) = devices.get(did)
         {
-            check_device(node, device, kind, &mut issues);
+            let urn = device["urn"].as_str().unwrap_or_default();
+            // 独立调用的内嵌规格不能假定同一 URN 的两条输入完全相同。
+            let (key, model) = match models.get(urn) {
+                Some(model) => ((true, urn), model.as_ref()),
+                None => ((false, did), device),
+            };
+            let index = indices.entry(key).or_insert_with(|| Index::build(model));
+            check_device(node, device, index, kind, &mut issues);
         }
     }
     issues
@@ -606,6 +693,21 @@ pub fn capabilities(nodes: &[Value], devices: &Map<String, Value>) -> Vec<Issue>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn button_without_a_payload_is_a_trigger_but_not_a_value_source() {
+        let devices = json!({"button":{"urn":"u","events":[{"siid":2,"eiid":1,"arguments":[]}] }});
+        let mut card = json!({"id":"press","type":"deviceInput","cfg":{"urn":"u"},"props":{"did":"button","siid":2.0,"eiid":1,"arguments":[]}});
+        let check =
+            |node: &Value| capabilities(std::slice::from_ref(node), devices.as_object().unwrap());
+        assert!(check(&card).is_empty());
+        card["type"] = json!("deviceInputSetVar");
+        let issues = check(&card);
+        assert_eq!(issues[0].kind, "missing_event_arguments");
+        assert!(!issues[0].warning);
+        card["props"]["arguments"] = json!([{"piid":9,"id":"x","scope":"global"}]);
+        assert_eq!(check(&card)[0].kind, "missing_event_arguments");
+    }
 
     #[test]
     fn scalar_limits_follow_declared_widths_even_without_ranges() {

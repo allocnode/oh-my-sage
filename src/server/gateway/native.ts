@@ -82,11 +82,13 @@ export class NativeGateway {
         return result.structuredContent;
     }
 
-    async status(verify = false): Promise<{connected: boolean; native: boolean; autoLogin?: string}> {
+    async status(verify = false): Promise<{connected: boolean; native: boolean; autoLogin?: string; retryAfterSeconds?: number}> {
         const result = await this.call('mijia_status', {verify});
         const connected = result.connected === true && (!verify || result.responsive === true);
         const autoLogin = typeof result.autoLogin === 'string' ? result.autoLogin : undefined;
-        return {native: true, connected, autoLogin};
+        const retry = result.retryAfterSeconds;
+        return {native: true, connected, autoLogin,
+            ...(autoLogin === 'pending' && !connected && typeof retry === 'number' ? {retryAfterSeconds: retry} : {})};
     }
 
     async login(passcode: string): Promise<void> {

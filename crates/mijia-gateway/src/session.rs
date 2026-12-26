@@ -44,6 +44,7 @@ pub struct Sessions {
     next: AtomicU64,
     maintenance_started: AtomicBool,
     maintenance_stopped: AtomicBool,
+    retry_at: RwLock<Option<tokio::time::Instant>>,
     stop_maintenance: CancellationToken,
 }
 
@@ -56,6 +57,7 @@ impl Sessions {
             next: AtomicU64::new(1),
             maintenance_started: AtomicBool::new(false),
             maintenance_stopped: AtomicBool::new(false),
+            retry_at: RwLock::new(None),
             stop_maintenance: CancellationToken::new(),
         }
     }
@@ -115,6 +117,8 @@ impl Sessions {
                 continue;
             }
             let Some(version) = source.revision() else {
+                self.set_retry(None);
+                last_source = None;
                 self.maintenance_stopped.store(false, Ordering::Release);
                 sleep(Duration::from_secs(2)).await;
                 continue;
@@ -125,6 +129,7 @@ impl Sessions {
             }
             if refused.take().is_some() || last_source != Some(version) {
                 failures = 0;
+                self.set_retry(None);
                 next_try = tokio::time::Instant::now();
                 self.maintenance_stopped.store(false, Ordering::Release);
             }
@@ -152,6 +157,7 @@ impl Sessions {
                         POLL
                     }
                 } else {
+                    self.set_retry(None);
                     match self.try_login_locked(address, source).await {
                         Ok(()) => {
                             self.maintenance_stopped.store(false, Ordering::Release);
@@ -164,8 +170,7 @@ impl Sessions {
                                 .unwrap_or(Duration::from_secs(900));
                             next_try = tokio::time::Instant::now() + delay;
                             failures = (failures + 1).min(RETRIES.len() + 1);
-                            self.maintenance_stopped
-                                .store(failures > RETRIES.len(), Ordering::Release);
+                            self.set_retry(Some(next_try));
                             delay.min(POLL)
                         }
                         Err(_) => {
@@ -180,6 +185,12 @@ impl Sessions {
                 }
             };
             sleep(delay).await;
+        }
+    }
+
+    fn set_retry(&self, at: Option<tokio::time::Instant>) {
+        if let Ok(mut retry) = self.retry_at.write() {
+            *retry = at;
         }
     }
 
@@ -201,6 +212,7 @@ impl Sessions {
             let _ = hub.close().await;
             return Err(Error::Disconnected);
         }
+        self.set_retry(None);
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
         let previous = self
             .active
@@ -222,14 +234,22 @@ impl Connections for Sessions {
         if self.stop_maintenance.is_cancelled() {
             return Some("paused");
         }
-        if self.maintenance_stopped.load(Ordering::Acquire) {
-            return Some("stopped");
-        }
         if self.active().is_some() {
             Some("active")
+        } else if self.maintenance_stopped.load(Ordering::Acquire) {
+            Some("stopped")
         } else {
             Some("pending")
         }
+    }
+
+    fn retry_after_seconds(&self) -> Option<u64> {
+        if self.automatic_login() != Some("pending") {
+            return None;
+        }
+        let retry = (*self.retry_at.read().ok()?)?;
+        let delay = retry.saturating_duration_since(tokio::time::Instant::now());
+        Some(delay.as_secs() + u64::from(delay.subsec_nanos() != 0))
     }
 
     fn writer(&self) -> &Mutex<()> {
@@ -452,7 +472,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn transient_failures_have_a_bounded_budget_per_outage() -> Result<()> {
+    async fn transient_failures_back_off_without_reporting_a_stopped_login() -> Result<()> {
         let (sessions, probe, task) = start("offline").await;
         advance(59).await;
         assert_eq!(probe.calls(), (1, 1));
@@ -463,10 +483,12 @@ mod tests {
         advance(1).await;
         assert_eq!(probe.calls(), (3, 3));
         advance(600).await;
-        assert_eq!(sessions.automatic_login(), Some("stopped"));
+        assert_eq!(sessions.automatic_login(), Some("pending"));
+        assert_eq!(sessions.retry_after_seconds(), Some(300));
         assert_eq!(probe.calls(), (3, 3));
         sessions.login("manual".into(), dummy(), false).await?;
         let manual = sessions.active().unwrap();
+        assert_eq!(sessions.retry_after_seconds(), None);
         advance(15).await;
         assert_eq!(sessions.active().unwrap().generation, manual.generation);
         assert_eq!(probe.calls(), (3, 3));
@@ -487,6 +509,8 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(probe.calls(), expected);
+            assert_eq!(sessions.automatic_login(), Some("stopped"));
+            assert_eq!(sessions.retry_after_seconds(), None);
             assert!(sessions.active().is_none());
         }
     }

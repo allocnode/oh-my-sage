@@ -7,7 +7,10 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
-use mijia_rules::{GraphId, validation::supported_format};
+use mijia_rules::{
+    GraphId,
+    validation::{Definitions, hub_flag, supported_format},
+};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, OnceCell};
 
@@ -19,7 +22,7 @@ use crate::{
 pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const DEVICE_TTL: u64 = 30_000;
 const GRAPH_TTL: u64 = 300_000;
-const SCAN_LIMIT: usize = 12;
+pub(crate) const SCAN_LIMIT: usize = 12;
 const MODEL_LIMIT: usize = 512;
 type ModelSlot = Arc<OnceCell<Arc<Value>>>;
 
@@ -127,7 +130,11 @@ impl Inventory {
         let now = self.clock.millis();
         let fresh = |at| now.checked_sub(at).is_some_and(|age| age < DEVICE_TTL);
         if !cache.loaded.as_ref().is_some_and(|(at, _)| fresh(*at)) {
-            cache.loaded = Some((now, self.fetch_devices().await?));
+            // 刚向中枢读取的设备表无需因为同一个请求未命中而再读取一次。
+            let updated = self.fetch_devices().await?;
+            cache.loaded = Some((now, updated.clone()));
+            cache.forced = None;
+            return Ok(updated);
         }
         let current = cache.loaded.as_ref().expect("cache filled").1.clone();
         if tokens.is_empty() || cache.forced.is_some_and(fresh) {
@@ -196,6 +203,23 @@ impl Inventory {
     }
 
     pub async fn detail(&self, ids: &[String]) -> Result<Vec<Value>> {
+        let (mut records, models) = self.catalog(ids).await?;
+        for record in &mut records {
+            if let Some(model) = record["urn"].as_str().and_then(|u| models.get(u)) {
+                record
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(model.as_object().expect("normalized model").clone());
+            }
+        }
+        Ok(records)
+    }
+
+    /// 读写校验直接使用共享规格，避免为每台同型号设备复制完整的能力数组。
+    pub async fn catalog(&self, ids: &[String]) -> Result<(Vec<Value>, Definitions)> {
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
         let devices = self.devices(ids).await?;
         let urns: HashSet<String> = ids
             .iter()
@@ -211,7 +235,7 @@ impl Inventory {
             .buffer_unordered(SCAN_LIMIT)
             .collect()
             .await;
-        Ok(ids
+        let records = ids
             .iter()
             .map(|id| {
                 let Some(device) = devices.get(id) else {
@@ -224,11 +248,13 @@ impl Inventory {
                         result[key] = device[key].clone();
                     }
                 }
+                for key in ["specV2Access", "pushAvailable"] {
+                    if let Some(flag) = hub_flag(&device[key]) {
+                        result[key] = json!(flag);
+                    }
+                }
                 match device["urn"].as_str().and_then(|urn| specs.get(urn)) {
-                    Some(Ok(spec)) => result
-                        .as_object_mut()
-                        .unwrap()
-                        .extend(spec.as_object().expect("normalized model").clone()),
+                    Some(Ok(_)) => {}
                     Some(Err(error)) => result["specError"] = json!(spec_error(error)),
                     None => {
                         result["specError"] = json!(msg(
@@ -239,7 +265,12 @@ impl Inventory {
                 }
                 result
             })
-            .collect())
+            .collect();
+        let models = specs
+            .into_iter()
+            .filter_map(|(urn, model)| Some((urn, model.ok()?)))
+            .collect();
+        Ok((records, models))
     }
 
     pub async fn invalidate(&self, id: &GraphId) {
@@ -408,8 +439,8 @@ pub(crate) fn device_header(id: &str, device: &Value) -> Value {
             row[key] = device[key].clone();
         }
     }
-    if device["online"].is_boolean() {
-        row["online"] = device["online"].clone();
+    if let Some(online) = hub_flag(&device["online"]) {
+        row["online"] = json!(online);
     }
     if let Some(name) = model_label(device) {
         row["modelName"] = json!(name);

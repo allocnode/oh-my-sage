@@ -63,8 +63,10 @@ impl Operations {
             "mijia_get_device" => {
                 let ids = query::strings(&args["dids"])?;
                 let services: Vec<u64> = decode(Value::Array(array(args, "siids")), "siids")?;
-                Ok(query::device_detail(
-                    inventory.detail(&ids).await?,
+                let (devices, models) = inventory.catalog(&ids).await?;
+                Ok(query::describe_devices(
+                    devices,
+                    &models,
                     &services,
                     args["detail"] == "full",
                 ))
@@ -196,15 +198,8 @@ impl Connected {
         let mut devices = serde_json::Map::new();
         let mut urns = HashSet::new();
         let mut inspected = 0;
-        let details = async {
-            if ids.is_empty() {
-                Ok(Vec::new())
-            } else {
-                self.inventory.detail(&ids).await
-            }
-        };
-        let (records, mut variables) = tokio::try_join!(
-            details,
+        let ((records, models), mut variables) = tokio::try_join!(
+            self.inventory.catalog(&ids),
             variable_types(self.inventory.lease().hub.as_ref(), nodes)
         )?;
         for (id, record) in ids.into_iter().zip(records) {
@@ -221,7 +216,7 @@ impl Connected {
             );
         }
         variables.entry("rule".into()).or_default();
-        let mut issues = validation::capabilities(nodes, &devices);
+        let mut issues = validation::capabilities_with_models(nodes, &devices, &models);
         issues.extend(validation::variable_issues(nodes, &variables));
         let mut result = validation::report(&issues);
         result["inspectedDeviceCount"] = json!(inspected);

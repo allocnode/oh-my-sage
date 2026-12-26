@@ -107,7 +107,7 @@
     {
       "name": "mijia_status",
       "title": "检查连接状态",
-      "description": "检查与米家网关的连接状态。\n\n已连接时可直接调用其他工具，无需 mijia_auth；自动登录等待期间请勿重复认证。手动模式才需要新的登录码。\n\nArgs:\n  - verify (boolean, optional): 向网关实际发一次轻量只读请求，确认连接确实可用（不消耗登录码、不重新登录），默认 false\n\nReturns:\n  - connected: boolean - 本地记录的连接状态\n  - responsive: boolean - 仅 verify=true 时返回，网关是否实际响应\n  - latencyMs: number - 仅 verify=true 时返回，请求耗时\n  - error: string - 仅 verify=true 且未响应时返回",
+      "description": "检查与米家网关的连接状态。\n\n已连接时可直接调用其他工具。自动登录 pending 且提供 retryAfterSeconds 时等待重试，stopped 时检查授权和配置。手动登录才需要新的极客版登录码。\n\nArgs:\n  - verify (boolean, optional): 向网关实际发一次轻量只读请求，确认连接确实可用（不消耗登录码、不重新登录），默认 false\n\nReturns:\n  - connected: boolean - 本地记录的连接状态\n  - responsive: boolean - 仅 verify=true 时返回，网关是否实际响应\n  - latencyMs: number - 仅 verify=true 时返回，请求耗时\n  - error: string - 仅 verify=true 且未响应时返回",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -133,7 +133,12 @@
         "properties": {
           "autoLogin": {
             "type": "string",
-            "enum": ["pending", "active", "paused", "stopped"]
+            "enum": [
+              "pending",
+              "active",
+              "paused",
+              "stopped"
+            ]
           },
           "connected": {
             "type": "boolean"
@@ -146,6 +151,10 @@
           },
           "error": {
             "type": "string"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -229,7 +238,7 @@
     {
       "name": "mijia_get_device",
       "title": "获取设备详情",
-      "description": "获取指定设备的详细信息，包括 MIOT Spec 能力定义。\n\n默认 detail=\"summary\"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。\ndetail=\"full\" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。\n返回每个设备完整 urn：构造规则节点时必须原样复制到 cfg.urn，不要从型号字符串推导版本号。排查设备映射时优先使用本工具，无需先读取日志。\n\nArgs:\n  - dids (string[]): 设备ID数组，支持批量查询\n  - detail (\"summary\"|\"full\", optional): 默认 summary\n  - siids (number[], optional): 只返回这些服务的能力\n  - response_format (string, optional): 默认 \"markdown\"（每个属性一行），json 为紧凑 JSON\n\nReturns:\n  - devices, count, notFound: 网关设备表中不存在的设备ID列表（为空表示全部命中）\n  - found=false 表示该ID在网关设备表中不存在，不是「设备离线」\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth",
+      "description": "获取指定设备的详细信息，包括 MIOT Spec 能力定义。\n先看 geek.trigger/query/set/action/capture（触发、查询、设置、动作、触发赋值）的可选性和 reasons。unknown 表示证据不足。属性和事件来自型号规格，编辑器可选不代表执行成功。无参数事件不能为变量赋值。\n\n默认 detail=\"summary\"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。\ndetail=\"full\" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。\n返回每个设备完整 urn：构造规则节点时必须原样复制到 cfg.urn，不要从型号字符串推导版本号。排查设备映射时优先使用本工具，无需先读取日志。\n\nArgs:\n  - dids (string[]): 设备ID数组，支持批量查询\n  - detail (\"summary\"|\"full\", optional): 默认 summary\n  - siids (number[], optional): 只返回这些服务的能力\n  - response_format (string, optional): 默认 \"markdown\"（每个属性一行），json 为紧凑 JSON\n\nReturns:\n  - devices, count, notFound: 网关设备表中不存在的设备ID列表（为空表示全部命中）\n  - found=false 表示该ID在网关设备表中不存在，不是「设备离线」\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -411,6 +420,66 @@
                     "type": "object",
                     "additionalProperties": {}
                   }
+                },
+                "geek": {
+                  "type": "object",
+                  "properties": {
+                    "trigger": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "query": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "set": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "capture": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "trigger",
+                    "query",
+                    "set",
+                    "action",
+                    "capture",
+                    "reasons"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -602,7 +671,7 @@
     {
       "name": "mijia_validate_graph_capabilities",
       "title": "校验规则设备能力",
-      "description": "根据真实 MIOT Spec 校验规则的 DID、URN、字段权限、类型、枚举值、数值范围以及变量引用。创建或更新设备节点前必须先通过本校验和 mijia_validate_graph。\n\n二选一：\n  - id: 校验网关中已保存的规则（服务端读取，无需上传整图）\n  - graph: 校验待提交的规则 {id, nodes, cfg?}\n可选 variables：与 mijia_create_graph 相同的本规则变量声明，使 scope=\"rule\" 的引用在创建前即可通过校验。\n\n返回紧凑 JSON：{valid, errorCount, warningCount, errors:[{nodeId,type,message}], warnings, inspectedDeviceCount, inspectedUrnCount}",
+      "description": "按型号规格校验设备、参数和变量。geek_unavailable 提示当前编辑器不可选，valid 只表示通过静态校验，不保证实际执行。创建或更新设备节点前必须先通过本校验和 mijia_validate_graph。\n\n二选一：\n  - id: 校验网关中已保存的规则（服务端读取，无需上传整图）\n  - graph: 校验待提交的规则 {id, nodes, cfg?}\n可选 variables：与 mijia_create_graph 相同的本规则变量声明，使 scope=\"rule\" 的引用在创建前即可通过校验。\n\n返回紧凑 JSON：{valid, errorCount, warningCount, errors:[{nodeId,type,message}], warnings, inspectedDeviceCount, inspectedUrnCount}",
       "inputSchema": {
         "type": "object",
         "properties": {
