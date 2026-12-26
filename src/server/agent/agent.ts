@@ -7,7 +7,8 @@ import {streamText, generateText, CoreMessage} from 'ai';
 import {createModel, ModelConfig, getModelConfigFromEnv} from '../ai/model';
 import {createCoreTools} from '../ai/tools-adapter';
 import {SYSTEM_PROMPT} from '../ai/prompts';
-import {GatewayClient} from '@/core';
+import type {GatewayClient} from '@/core';
+import type {NativeGateway} from '../gateway/native';
 import {getSessionStore, SessionMessage, ToolCall} from '../session/store';
 import {formatSkillCatalogForPrompt} from '../skills/loader';
 
@@ -203,7 +204,6 @@ export class Agent {
     private static readonly KEEP_RECENT_TURNS = 3;
 
     private messages: CoreMessage[] = [];
-    private gateway: GatewayClient;
     private modelConfig: ModelConfig;
     private tools: any;
     private sessionId: string | null = null;
@@ -212,8 +212,7 @@ export class Agent {
     /** 上下文压缩阈值（token 估算值），来自 LLM_CONTEXT_TOKENS */
     private contextTokens = getContextTokenBudget();
 
-    constructor(gateway: GatewayClient, modelConfig?: ModelConfig) {
-        this.gateway = gateway;
+    constructor(gateway: GatewayClient | NativeGateway, modelConfig?: ModelConfig) {
         this.modelConfig = modelConfig || getModelConfigFromEnv();
         this.tools = createCoreTools(gateway);
 

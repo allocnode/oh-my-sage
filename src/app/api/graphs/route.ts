@@ -4,7 +4,8 @@
  */
 
 import {NextRequest, NextResponse} from 'next/server';
-import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
+import {getGateway} from '@/server/gateway/shared';
+import {NativeGateway} from '@/server/gateway/native';
 import {deleteGraph, getGraphs, toggleGraph} from '@/core';
 import {GATEWAY_NOT_CONNECTED, toggleResultStatus} from '@/server/apiErrors';
 
@@ -29,14 +30,15 @@ function notConnected(extra: Record<string, unknown> = {}): NextResponse {
 export async function GET() {
     try {
         // 检查网关连接
-        if (!isGatewayConnected()) {
+        const gateway = await getGateway();
+        if (!gateway) {
             return notConnected({graphs: []});
         }
 
-        const gateway = getGateway()!;
-
         // 与 MCP 共用 core 的规则列表语义（缺少 enable 字段视为未启用）
-        const result = await getGraphs(gateway);
+        const result = gateway instanceof NativeGateway
+            ? {success: true as const, data: await gateway.graphs()}
+            : await getGraphs(gateway);
         if (!result.success) throw new Error(result.error);
 
         // 转换为页面使用的摘要格式
@@ -71,7 +73,8 @@ export async function GET() {
 export async function PATCH(request: NextRequest) {
     try {
         // 检查网关连接
-        if (!isGatewayConnected()) {
+        const gateway = await getGateway();
+        if (!gateway) {
             return notConnected();
         }
 
@@ -84,7 +87,7 @@ export async function PATCH(request: NextRequest) {
         }
         const {id, enable} = body;
 
-        if (!id) {
+        if (typeof id !== 'string' || !id) {
             return NextResponse.json({
                 success: false,
                 error: '缺少规则 ID',
@@ -98,7 +101,9 @@ export async function PATCH(request: NextRequest) {
             }, {status: 400});
         }
 
-        const result = await toggleGraph(getGateway()!, id, enable);
+        const result = gateway instanceof NativeGateway
+            ? await gateway.editGraph(id, body.lastUpdateTime, enable)
+            : await toggleGraph(gateway, id, enable);
         return NextResponse.json(result, {status: toggleResultStatus(result)});
     } catch (error) {
         console.error('修改规则状态错误:', error);
@@ -118,30 +123,32 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
     try {
         // 检查网关连接
-        if (!isGatewayConnected()) {
+        const gateway = await getGateway();
+        if (!gateway) {
             return notConnected();
         }
 
         const {searchParams} = new URL(request.url);
         const id = searchParams.get('id');
 
-        if (!id) {
+        if (typeof id !== 'string' || !id) {
             return NextResponse.json({
                 success: false,
                 error: '缺少规则 ID',
             }, {status: 400});
         }
 
-        const gateway = getGateway()!;
-
-        const result = await deleteGraph(gateway, id);
+        const updated = searchParams.get('lastUpdateTime');
+        const result = gateway instanceof NativeGateway
+            ? await gateway.editGraph(id, updated === null ? undefined : Number(updated))
+            : await deleteGraph(gateway, id);
         if (!result.success) {
             return NextResponse.json(result, {status: 500});
         }
 
         return NextResponse.json({
             success: true,
-            message: result.message || '规则已删除',
+            message: ('message' in result && result.message) || '规则已删除',
         });
     } catch (error) {
         console.error('删除规则错误:', error);

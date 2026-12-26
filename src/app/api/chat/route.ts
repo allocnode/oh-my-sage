@@ -4,7 +4,7 @@
  */
 
 import {NextRequest} from 'next/server';
-import {getGateway, isGatewayConnected} from '@/server/gateway/shared';
+import {getGateway, gatewayStatus} from '@/server/gateway/shared';
 import {Agent} from '@/server/agent/agent';
 import {getModelConfigFromEnv} from '@/server/ai/model';
 import {getSessionStore, InvalidSessionIdError, isValidSessionId} from '@/server/session/store';
@@ -30,7 +30,8 @@ export async function POST(request: NextRequest) {
         }
 
         // 检查网关连接
-        if (!isGatewayConnected()) {
+        const gateway = await getGateway();
+        if (!gateway) {
             return jsonResponse({error: '请先登录连接网关', code: GATEWAY_NOT_CONNECTED}, 400);
         }
 
@@ -51,7 +52,6 @@ export async function POST(request: NextRequest) {
         }
 
         // 使用已建立的连接
-        const gateway = getGateway()!;
         const config = getModelConfigFromEnv();
         const agent = new Agent(gateway, config);
         // 历史由 agent.run 开始时读取一次
@@ -126,5 +126,9 @@ export async function POST(request: NextRequest) {
  * 状态查询：页面加载时据此判断是否需要输入登录码
  */
 export async function GET() {
-    return jsonResponse({status: 'ok', connected: isGatewayConnected()}, 200);
+    try {
+        return jsonResponse({status: 'ok', ...await gatewayStatus()}, 200);
+    } catch {
+        return jsonResponse({connected: false, error: '无法连接共享服务，请检查配置和服务状态'}, 502);
+    }
 }

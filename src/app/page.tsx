@@ -90,7 +90,7 @@ export default function HomePage() {
         if (body?.code === 'GATEWAY_NOT_CONNECTED') {
             setNeedToken(false);
             setPhase('login');
-            message.warning('网关连接已断开，请重新输入登录码');
+            message.warning('网关连接已断开，请重新连接');
             return true;
         }
         return false;
@@ -167,7 +167,7 @@ export default function HomePage() {
                 return;
             }
             setNeedToken(false);
-            const response = await fetch('/api/chat');
+            const response = await fetch('/api/chat', {cache: 'no-store'});
             const status = await readJson(response);
             if (response.ok && status.connected) {
                 await enterApp();
@@ -276,11 +276,12 @@ export default function HomePage() {
             const response = await fetch('/api/graphs', {
                 method: 'PATCH',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({id, enable}),
+                body: JSON.stringify({id, enable, lastUpdateTime: graphs.find(g => g.id === id)?.lastUpdateTime}),
             });
             const result = await readJson(response);
             if (result.success) {
                 setGraphs(prev => prev.map(g => g.id === id ? {...g, enable} : g));
+                void loadGraphs();
                 message.success(enable ? '规则已启用' : '规则已禁用');
             } else if (!handleApiFailure(response.status, result)) {
                 message.error(result.error || result.message || '操作失败');
@@ -292,7 +293,10 @@ export default function HomePage() {
 
     const handleDeleteGraph = async (id: string) => {
         try {
-            const response = await fetch(`/api/graphs?id=${encodeURIComponent(id)}`, {method: 'DELETE'});
+            const query = new URLSearchParams({id});
+            const updated = graphs.find(g => g.id === id)?.lastUpdateTime;
+            if (updated !== undefined) query.set('lastUpdateTime', String(updated));
+            const response = await fetch(`/api/graphs?${query}`, {method: 'DELETE'});
             const result = await readJson(response);
             if (result.success) {
                 setGraphs(prev => prev.filter(g => g.id !== id));
