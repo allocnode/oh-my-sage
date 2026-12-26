@@ -1,0 +1,156 @@
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+
+use mijia_rules::GraphId;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::{Error, Result};
+
+pub type Operation<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
+
+/// The only methods available to the diagnostic reader. Keep writes separate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadMethod {
+    GetApiList,
+    GetBackupConfig,
+    GetBackupList,
+    GetBackupProgress,
+    GetDevList,
+    GetGraph,
+    GetGraphList,
+    GetLog,
+    GetVarConfig,
+    GetVarList,
+    GetVarScopeList,
+    GetVarValue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WriteMethod {
+    SaveGraph,
+    ChangeGraphConfig,
+    DeleteGraph,
+    CreateVariable,
+    SetVariable,
+    DeleteVariable,
+}
+
+pub trait HubReader: Send + Sync {
+    fn read(&self, method: ReadMethod, params: Value, timeout: Duration) -> Operation<'_, Value>;
+}
+
+pub trait Hub: HubReader {
+    /// Only a verified, stable hub identifier may own persistent operations.
+    /// A URL, IP, or a client session ID is insufficient for recovery.
+    fn identity(&self) -> Option<HubIdentity> {
+        None
+    }
+    fn is_connected(&self) -> bool;
+    fn close(&self) -> Operation<'_, ()>;
+    /// Only NotSent, Busy and Invalid guarantee that no bytes were dispatched.
+    /// Rejected is a definite peer refusal. A generic disconnect or timeout
+    /// may follow a successful write and must never allow blind resubmission.
+    fn write(&self, method: WriteMethod, params: Value, timeout: Duration) -> Operation<'_, Value>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HubIdentity(pub [u8; 32]);
+
+pub trait Models: Send + Sync {
+    fn definition(&self, urn: String) -> Operation<'_, Arc<Value>>;
+}
+
+/// One use only. Deliberately lacks Clone, Debug and serialization.
+pub struct LoginCode(Zeroizing<String>);
+
+impl LoginCode {
+    pub fn parse(input: String) -> Result<Self> {
+        let input = Zeroizing::new(input);
+        if input.len() != 6 || !input.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::Invalid("passcode"));
+        }
+        Ok(Self(input))
+    }
+
+    pub fn into_bytes(self) -> Zeroizing<[u8; 6]> {
+        let mut bytes = Zeroizing::new([0; 6]);
+        bytes.copy_from_slice(self.0.as_bytes());
+        bytes
+    }
+}
+
+pub trait Connector: Send + Sync {
+    fn connect(&self, address: String, code: LoginCode) -> Operation<'_, Arc<dyn Hub>>;
+}
+
+#[derive(Clone)]
+pub struct Lease {
+    pub generation: u64,
+    pub hub: Arc<dyn Hub>,
+}
+
+pub trait Connections: Send + Sync {
+    /// Serializes mutations with connection transitions, never ordinary reads.
+    fn writer(&self) -> &tokio::sync::Mutex<()>;
+    fn active(&self) -> Option<Lease>;
+    fn login(&self, address: String, code: LoginCode, replace: bool) -> Operation<'_, ()>;
+    fn disconnect(&self) -> Operation<'_, ()>;
+}
+
+pub trait Clock: Send + Sync {
+    fn millis(&self) -> u64;
+}
+
+pub trait IdSource: Send + Sync {
+    fn draft_id(&self) -> Uuid;
+    fn graph_id(&self) -> GraphId;
+}
+
+pub struct RandomIds;
+
+impl IdSource for RandomIds {
+    fn draft_id(&self) -> Uuid {
+        Uuid::new_v4()
+    }
+    fn graph_id(&self) -> GraphId {
+        let value = 1_000_000_000_000_u128 + Uuid::new_v4().as_u128() % 9_000_000_000_000_u128;
+        value.to_string().parse().expect("numeric ID")
+    }
+}
+
+pub struct WallClock;
+
+impl Clock for WallClock {
+    fn millis(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64
+    }
+}
+
+/// Stores accept a closed set of record types. No user-controlled path or
+/// arbitrary JSON-RPC method can be passed through an application operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Document {
+    Drafts,
+    Pending,
+}
+
+pub type Update = Box<dyn FnOnce(&mut Value) -> Result<Value> + Send>;
+
+/// Dropping the guard releases an exclusive cross-process reservation.
+pub trait Owner: Send + Sync {}
+
+pub trait State: Send + Sync {
+    /// Exclusive across processes sharing the store, including read-back and
+    /// receipt transitions. Document locks alone only protect individual edits.
+    fn claim_writer(&self) -> Operation<'_, Box<dyn Owner>>;
+    fn read(&self, document: Document) -> Operation<'_, Value>;
+    fn update(&self, document: Document, edit: Update) -> Operation<'_, Value>;
+    fn claim(&self, draft: Uuid) -> Operation<'_, Box<dyn Owner>>;
+}

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/mijia-rules",
+    "crates/mijia-service",
 ]
 
 [workspace.package]

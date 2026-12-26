@@ -1,0 +1,50 @@
+{
+  "graphs": {
+    "demo":{"id":"demo","cfg":{"id":"demo","enable":true,"uiType":"graph","userData":{"name":"Morning","lastUpdateTime":1,"transform":{"x":0,"y":0,"scale":1,"rotate":0}}},"nodes":[{"id":"a","type":"onLoad","cfg":{"name":"onLoad","version":1,"pos":{"x":0,"y":10}},"inputs":{},"outputs":{"output":[]},"props":{}}]},
+    "shell":{"id":"1000000000001","cfg":{"id":"1000000000001","enable":false,"uiType":"graph","userData":{"name":"Example","lastUpdateTime":2,"transform":{"x":0,"y":0,"scale":1,"rotate":0}}},"nodes":[{"id":"setup","type":"onLoad","cfg":{"name":"onLoad","version":1},"inputs":{},"outputs":{"output":[]},"props":{}}]},
+    "final":{"id":"1000000000001","cfg":{"id":"1000000000001","enable":true,"uiType":"graph","userData":{"name":"Example","lastUpdateTime":3,"transform":{"x":0,"y":0,"scale":1,"rotate":0}}},"nodes":[{"id":"a","type":"varSetNumber","cfg":{"name":"varSetNumber","version":1,"pos":{"x":10,"y":20}},"props":{"scope":"R1000000000001","id":"count","elements":[{"type":"const","value":"1"}]},"inputs":{"input":null},"outputs":{"output":[]}}]}
+  },
+  "variables":{"count":{"id":"count","scope":"R1000000000001","type":"number","value":0,"userData":{"name":"Example count"}}},
+  "restored":{"00000000-0000-4000-8000-000000000001":{"name":"Example","graphId":"1000000000001","enable":true,"status":"committing","confirmOnly":true,"updatedAt":1,"variables":[{"id":"count","type":"number","value":0,"name":"Example count"}],"nodes":[{"id":"a","type":"varSetNumber","cfg":{"name":"varSetNumber","version":1,"pos":{"x":10,"y":20}},"props":{"scope":"rule","id":"count","elements":[{"type":"const","value":"1"}]},"inputs":{"input":null},"outputs":{"output":[]}}]}},
+  "scenarios":[
+    {"case":"read split metadata","initial":"demo","steps":[
+      {"rpc":"getGraph","params":{"id":"demo"},"result":"demo.nodes"},
+      {"rpc":"getGraphList","params":{},"result":["demo.cfg"]}
+    ],"expect":{"status":"ok","hash":"eff114b7f6403aad","layoutHash":"9631aae30524fd11","mutations":[]}},
+    {"case":"create with one rule variable","steps":[
+      {"rpc":"getGraphList","result":[]},{"rpc":"getVarScopeList","result":["global"]},
+      {"rpc":"setGraph","body":"shell","result":"ok"},{"rpc":"createVar","body":"count","result":"ok"},
+      {"rpc":"getVarList","params":{"scope":"R1000000000001"},"result":["count"]},
+      {"rpc":"getGraph","result":"shell.nodes"},{"rpc":"getGraphList","result":["shell.cfg"]},
+      {"rpc":"setGraph","body":"final","result":"ok"}
+    ],"expect":{"status":"ok","graphId":"1000000000001","mutations":["setGraph","createVar","setGraph"]}},
+    {"case":"metadata update lost receipt","initial":"demo","baseHash":"eff114b7f6403aad","steps":[
+      {"rpc":"getGraph","result":"demo.nodes"},{"rpc":"getGraphList","result":["demo.cfg"]},
+      {"rpc":"setGraph","body":"demo","rename":"Evening","applied":true,"error":"timeout"},
+      {"rpc":"getGraph","result":"demo.nodes"},{"rpc":"getGraphList","result":["demo.cfg"],"rename":"Evening"}
+    ],"expect":{"status":"ok","mutations":["setGraph"]}},
+    {"case":"unconfirmed write holds dependencies","initial":"shell","steps":[
+      {"rpc":"createVar","body":"count","result":"ok"},
+      {"rpc":"setGraph","body":"final","error":"timeout"},
+      {"rpc":"getGraph","error":"disconnected"},{"rpc":"getGraphList","error":"disconnected"}
+    ],"expect":{"status":"unknown","blocked":["1000000000001","R1000000000001/count"],"mutations":["createVar","setGraph"]}},
+    {"case":"variable receipt lost after creation","initial":"shell","steps":[
+      {"rpc":"createVar","body":"count","applied":true,"error":"timeout"},
+      {"rpc":"getVarList","result":["count"]},{"rpc":"setGraph","body":"final","error":"rejected"}
+    ],"expect":{"status":"partial","retained":["R1000000000001/count"],"mutations":["createVar","setGraph"]}},
+    {"case":"confirmed delete then rejected cleanup","initial":"final","steps":[
+      {"rpc":"getGraph","result":"final.nodes"},{"rpc":"getGraphList","result":["final.cfg"]},
+      {"rpc":"getVarScopeList","result":["R1000000000001"]},{"rpc":"getVarList","result":["count"]},
+      {"rpc":"deleteGraph","params":{"id":"1000000000001"},"applied":true,"error":"timeout"},
+      {"rpc":"getGraphList","result":[]},{"rpc":"getVarScopeList","result":["R1000000000001"]},
+      {"rpc":"getVarList","result":["count"]},{"rpc":"deleteVar","params":{"scope":"R1000000000001","all":true},"error":"rejected"}
+    ],"expect":{"status":"partial","retained":["R1000000000001/count"],"mutations":["deleteGraph","deleteVar"]}},
+    {"case":"restore completed draft with no new save","initial":"final","draft":"00000000-0000-4000-8000-000000000001","steps":[
+      {"rpc":"getGraphList","result":["final.cfg"]},{"rpc":"getVarScopeList","result":["R1000000000001"]},
+      {"rpc":"getGraph","result":"final.nodes"},{"rpc":"getVarList","result":["count"]}
+    ],"expect":{"status":"ok","graphId":"1000000000001","mutations":[]}},
+    {"case":"restore uncertain draft on empty hub","draft":"00000000-0000-4000-8000-000000000001","steps":[
+      {"rpc":"getGraphList","result":[]},{"rpc":"getVarScopeList","result":[]}
+    ],"expect":{"status":"unknown","blocked":["1000000000001"],"mutations":[]}}
+  ]
+}
