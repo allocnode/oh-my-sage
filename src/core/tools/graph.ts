@@ -5,6 +5,7 @@
 import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import { randomInt } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { Graph, GraphNode, GraphSummary, CreateGraphInput, UpdateGraphInput, ValidationError, DeviceUsageNode, DeviceUsageReport, DeviceUsage } from '../types/graph';
 import type { ToolResponse } from '../types';
 import { validateGraph } from './base';
@@ -29,8 +30,8 @@ function comparableNodes(nodes: Graph['nodes']): unknown {
     });
 }
 
-function isSetupShell(graph: Graph): boolean {
-    if (graph.cfg.enable !== false || graph.nodes.length !== 1) return false;
+function isSetupShell(graph: Graph, info?: GraphListInfo): boolean {
+    if ((graph.cfg?.enable ?? info?.enable) !== false || graph.nodes.length !== 1) return false;
     const node = graph.nodes[0];
     return node.id === 'setup'
         && node.type === 'onLoad'
@@ -38,6 +39,55 @@ function isSetupShell(graph: Graph): boolean {
         && Object.keys(node.props || {}).length === 0
         && Object.keys(node.inputs || {}).length === 0
         && JSON.stringify(node.outputs) === JSON.stringify({ output: [] });
+}
+
+interface ExpectedVariable {
+    scope: string;
+    id: string;
+    type: string;
+}
+
+// 不使用 getGraph() 的默认配置，也不切换连接。缺失的元数据不能当成禁用或名称匹配。
+async function matchesSavedGraph(gateway: GatewayClient, expected: Graph, variables: ExpectedVariable[] = []): Promise<boolean> {
+    try {
+        const scopes = [...new Set(variables.map((item) => item.scope))];
+        const [saved, list, vars] = await Promise.all([
+            gateway.callApi<Graph>('getGraph', { id: expected.id }, 10000),
+            gateway.callApi<Array<GraphListInfo & { id: string }>>('getGraphList', {}, 10000),
+            Promise.all(scopes.map(async (scope) => {
+                const rows = await gateway.callApi<Array<{ id: string; type: string }> | Record<string, { type: string }>>('getVarList', { scope }, 10000);
+                const items = new Map(Array.isArray(rows) ? rows.map((item) => [item.id, item] as const) : Object.entries(rows));
+                return [scope, items] as const;
+            })),
+        ]);
+        const entries = list.filter((item) => item.id === expected.id);
+        if (entries.length !== 1 || saved.id !== expected.id || !Array.isArray(saved.nodes)) return false;
+        const info = entries[0];
+        if (info.enable !== expected.cfg.enable || info.userData?.name !== expected.cfg.userData.name) return false;
+        if (saved.cfg && (saved.cfg.id !== expected.id || saved.cfg.enable !== info.enable || saved.cfg.userData?.name !== info.userData.name)) return false;
+        // 按实际发送的 JSON 比较，保留坐标、连线和卡片顺序。规则运行后变量的值可能已变化。
+        const byScope = new Map(vars);
+        return isDeepStrictEqual(saved.nodes, JSON.parse(JSON.stringify(expected.nodes)))
+            && variables.every((item) => byScope.get(item.scope)?.get(item.id)?.type === item.type);
+    } catch {
+        return false;
+    }
+}
+
+async function saveGraphOnce(gateway: GatewayClient, graph: Graph, variables?: ExpectedVariable[]): Promise<boolean> {
+    try {
+        await gateway.callApi('setGraph', { ...graph }, 10000);
+        return true;
+    } catch {
+        // 写入可能已经生效，未确认的结果绝不能触发补写或删除。
+        return await matchesSavedGraph(gateway, graph, variables);
+    } finally {
+        invalidateGraph(gateway, graph.id);
+    }
+}
+
+function uncertainGraph(id: string): { success: false; writeUncertain: true; error: string } {
+    return { success: false, writeUncertain: true, error: mcpText("规则 {0} 的写入结果未确认。请在原中枢核对规则和变量，核对前不要重复提交或清理。", id) };
 }
 
 function validateVariableDefinitions(variables: NonNullable<CreateGraphInput['variables']>): string | undefined {
@@ -91,6 +141,7 @@ export async function getGraph(gateway: GatewayClient, id: string): Promise<Tool
                 userData?: Graph['cfg']['userData'];
             }>>('getGraphList', {}, 10000).catch(() => undefined),
         ]);
+        if (graph.id !== id) return { success: false, error: mcpText("中枢返回的规则 ID 与请求的 {0} 不一致，请重新读取。", id) };
         if (!graph.cfg) {
             const info = Array.isArray(graphList) ? graphList.find((item) => item.id === id) : undefined;
             graph.cfg = {
@@ -115,11 +166,12 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
     let variableScope = `R${graphId}`;
     const variables = input.variables || [];
     const createdVariables: string[] = [];
-    let shellCreatedHere = false;
+    let shellCreatedHere: Graph | undefined;
     let resumedExisting = false;
+    let alreadySaved = false;
     try {
         const [existingGraphs, scopeResult] = await Promise.all([
-            gateway.callApi<Array<{ id: string }>>('getGraphList', {}, 10000),
+            gateway.callApi<Array<GraphListInfo & { id: string }>>('getGraphList', {}, 10000),
             gateway.callApi<{ scopes?: string[] } | string[]>('getVarScopeList', {}, 10000),
         ]);
         const existingIds = new Set((Array.isArray(existingGraphs) ? existingGraphs : []).map((graph) => graph.id));
@@ -170,29 +222,32 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
         // 设备能力与变量无关，先于任何写入校验：设备不对时不创建占位规则和变量
         const deviceReport = await validateGraphCapabilitiesWithGateway(gateway, graph, { skipVariables: true });
         if (!deviceReport.valid) return { success: false, error: mcpText("创建规则失败: 规则能力校验失败: {0}", deviceReport.errors.map((item) => item.message).join(mcpText("；"))) };
+        warnings.push(...deviceReport.warnings.map((item) => `[${item.nodeId}] ${item.message}`));
 
-        let resumedShell = false;
         if (input.graphId && existingIds.has(graphId)) {
             const existing = await gateway.callApi<Graph>('getGraph', { id: graphId }, 10000);
-            if (JSON.stringify(comparableNodes(existing.nodes)) === JSON.stringify(comparableNodes(graph.nodes))) {
-                resumedExisting = true;
-            } else {
-                resumedShell = isSetupShell(existing);
-                if (!resumedShell) return { success: false, error: mcpText("指定的规则 ID {0} 已被其他规则占用", graphId) };
-                resumedExisting = true;
+            const info = existingGraphs.find((item) => item.id === graphId);
+            if (existing.id !== graphId) return { success: false, error: mcpText("中枢返回的规则 ID 与请求的 {0} 不一致，请重新读取。", graphId) };
+            if (isDeepStrictEqual(comparableNodes(existing.nodes), comparableNodes(graph.nodes))) {
+                alreadySaved = (info?.enable ?? existing.cfg?.enable) === graph.cfg.enable
+                    && (info?.userData?.name ?? existing.cfg?.userData?.name) === input.name;
+            } else if (!isSetupShell(existing, info)) {
+                return { success: false, error: mcpText("指定的规则 ID {0} 已被其他规则占用", graphId) };
             }
+            resumedExisting = true;
         } else if (input.graphId && existingScopes.has(variableScope)) {
             return { success: false, error: mcpText("指定的规则作用域 {0} 已存在", variableScope) };
         }
 
         if (variables.length > 0) {
             if (!resumedExisting) {
-                shellCreatedHere = true;
-                await gateway.callApi('setGraph', {
+                const shell = {
                     ...graph,
                     nodes: [{ id: 'setup', type: 'onLoad', cfg: { name: 'onLoad', version: 1 }, props: {}, inputs: {}, outputs: { output: [] } }],
                     cfg: { ...graph.cfg, enable: false },
-                }, 10000);
+                };
+                if (!await saveGraphOnce(gateway, shell)) return uncertainGraph(graphId);
+                shellCreatedHere = shell;
             }
             const variableResponse = resumedExisting
                 ? await gateway.callApi<Array<{ id?: string; type?: string }> | Record<string, { type?: string }>>('getVarList', { scope: variableScope }, 10000)
@@ -209,8 +264,7 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
                 }
                 toCreate.push(variable);
             }
-            // 变量之间互不依赖，同时创建。先全部记入待清理：请求失败时网关可能已经创建成功，失败回滚也要尝试删除
-            createdVariables.push(...toCreate.map((variable) => variable.id));
+            // 响应丢失时无法确认变量归属，保留现场供按同一规则 ID 恢复。
             const results = await Promise.allSettled(toCreate.map((variable) => gateway.callApi('createVar', {
                 scope: variableScope,
                 id: variable.id,
@@ -218,24 +272,29 @@ export async function createGraph(gateway: GatewayClient, input: CreateGraphInpu
                 value: variable.value,
                 userData: { name: variable.name?.trim() || variable.id },
             }, 10000)));
-            const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-            if (failed) throw failed.reason;
+            const failed = results.findIndex((result) => result.status === 'rejected');
+            if (failed >= 0) {
+                return { success: false, error: mcpText("变量 {0}/{1} 的创建结果未确认。请在原中枢核对，核对前不要重复提交或清理。", variableScope, toCreate[failed].id) };
+            }
+            createdVariables.push(...toCreate.map((variable) => variable.id));
         }
         // 变量校验放在作用域与变量创建之后
         const variableErrors = await validateGraphVariablesWithGateway(gateway, graph.nodes);
         if (variableErrors.length > 0) throw new Error(mcpText("规则能力校验失败: {0}", variableErrors.map((item) => item.message).join(mcpText("；"))));
 
-        if (!resumedExisting) shellCreatedHere = true;
-        await gateway.callApi('setGraph', graph, 10000);
-        invalidateGraph(gateway, graphId);
+        if (!alreadySaved && !await saveGraphOnce(gateway, graph, variables.map(({ id, type }) => ({ scope: variableScope, id, type })))) {
+            return uncertainGraph(graphId);
+        }
 
-        return { success: true, data: { graphId, ...(warnings.length ? { warnings } : {}) }, message: mcpText("规则 \"{0}\" 创建成功", input.name) };
+        return { success: true, data: { graphId, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) }, message: mcpText("规则 \"{0}\" 创建成功", input.name) };
     } catch (error) {
         const cleanupErrors: string[] = [];
         if (shellCreatedHere) {
+            if (!await matchesSavedGraph(gateway, shellCreatedHere)) return uncertainGraph(graphId);
             try {
                 await deleteGraphConfirmed(gateway, graphId);
-                if (createdVariables.length > 0) await gateway.callApi('deleteVar', { scope: variableScope, all: true }, 10000);
+                invalidateGraph(gateway, graphId);
+                for (const id of createdVariables) await gateway.callApi('deleteVar', { scope: variableScope, id }, 10000);
             } catch (cleanupError) {
                 cleanupErrors.push(mcpText("自动清理失败，可能残留规则 {0} 或作用域 {1}: {2}", graphId, variableScope, cleanupError));
             }
@@ -274,7 +333,7 @@ export interface GraphListInfo {
 }
 
 /**
- * 基于已读取的规则写入（不再读取网关）：规范化 → 保留坐标 → 布局 → 结构校验 → 能力校验 → setGraph。
+ * 基于已读取的规则写入：规范化 → 保留坐标 → 布局 → 结构校验 → 能力校验 → setGraph，响应异常时只读核对。
  * 提供 graphInfo 键（可为 null）时，name/enable/transform 回退值取自规则列表（updateGraph 语义）；
  * 未提供时回退到 existing.cfg（调用方已用 getGraph 补全 cfg）。
  */
@@ -282,9 +341,11 @@ export async function writeGraphNodes(
     gateway: GatewayClient,
     id: string,
     existing: Graph,
-    input: UpdateGraphInput & { graphInfo?: GraphListInfo | null; layout?: { mode?: LayoutMode; pinned?: string[] } }
-): Promise<ToolResponse<{ nodes: GraphNode[]; placedIds: string[]; layout?: LayoutReport }>> {
+    input: UpdateGraphInput & { graphInfo?: GraphListInfo | null; layout?: { mode?: LayoutMode; pinned?: string[] }; variables?: ExpectedVariable[] }
+): Promise<ToolResponse<{ nodes: GraphNode[]; placedIds: string[]; layout?: LayoutReport; warnings?: string[] }> & { writeUncertain?: true }> {
     try {
+        if (existing.id !== id) return { success: false, error: mcpText("中枢返回的规则 ID 与请求的 {0} 不一致，请重新读取。", id) };
+        const warnings: string[] = [];
         const graphInfo: GraphListInfo | null | undefined = 'graphInfo' in input
             ? input.graphInfo
             : { enable: existing.cfg?.enable, userData: existing.cfg?.userData };
@@ -334,9 +395,9 @@ export async function writeGraphNodes(
                 enable: input.enable ?? existing.cfg?.enable ?? graphInfo?.enable ?? false,
                 uiType: 'graph',
                 userData: {
-                    name: input.name || graphInfo?.userData?.name || '规则',
+                    name: input.name || graphInfo?.userData?.name || existing.cfg?.userData?.name || '规则',
                     lastUpdateTime: Date.now(),
-                    transform: graphInfo?.userData?.transform || { x: 0, y: 0, scale: 1, rotate: 0 },
+                    transform: graphInfo?.userData?.transform || existing.cfg?.userData?.transform || { x: 0, y: 0, scale: 1, rotate: 0 },
                 },
             },
         };
@@ -350,12 +411,13 @@ export async function writeGraphNodes(
             }
             const capabilityReport = await validateGraphCapabilitiesWithGateway(gateway, graph);
             if (!capabilityReport.valid) return { success: false, error: mcpText("规则能力校验失败: {0}", capabilityReport.errors.map((item) => item.message).join(mcpText("；"))) };
+            warnings.push(...new Set(capabilityReport.warnings.map((item) => `[${item.nodeId}] ${item.message}`)));
         }
 
-        await gateway.callApi('setGraph', graph, 10000);
-        invalidateGraph(gateway, id);
+        if (!await saveGraphOnce(gateway, graph, input.variables)) return uncertainGraph(id);
 
-        return { success: true, message: mcpText("规则 {0} 更新成功", id), data: { nodes: graph.nodes, placedIds, ...(layout ? { layout } : {}) } };
+        const message = [mcpText("规则 {0} 更新成功", id), ...warnings].join('\n');
+        return { success: true, message, data: { nodes: graph.nodes, placedIds, ...(layout ? { layout } : {}), ...(warnings.length ? { warnings } : {}) } };
     } catch (error) {
         return { success: false, error: mcpText("更新规则失败: {0}", error) };
     }

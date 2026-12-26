@@ -4,6 +4,7 @@ use mijia_rules::language::msg;
 use mijia_rules::localized_format;
 mod recovery;
 
+use futures_util::{StreamExt, stream};
 use mijia_rules::{
     GraphId, Scope, VariableId,
     model::Graph,
@@ -23,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     drafts::{Drafts, Reservation},
-    inventory::{Inventory, READ_TIMEOUT, graph_list},
+    inventory::{Inventory, READ_TIMEOUT, SCAN_LIMIT, graph_list},
     plan::{self, Action, Declaration, Intent, Plan, VariableEdit},
     ports::{Clock, Connections, Hub, HubIdentity, State, WriteMethod},
     query,
@@ -347,17 +348,35 @@ impl Coordinator {
         };
         if !scopes.is_empty() {
             let known = scope_list(hub).await?;
-            for scope in scopes {
+            let local = id.scope();
+            if scopes
+                .iter()
+                .any(|s| !known.contains(s) && s != local.as_str())
+            {
+                return Err(Error::Unavailable("external variable scope"));
+            }
+            // 只并行读取彼此独立的作用域。写入、版本检查和恢复记录仍按原顺序执行。
+            let reads = stream::iter(scopes.into_iter().map(|scope| {
+                let existing = known.contains(&scope);
+                async move {
+                    let rows = if existing {
+                        query::variable_list(hub, &scope).await?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok::<_, Error>((scope, rows))
+                }
+            }))
+            .buffered(SCAN_LIMIT);
+            tokio::pin!(reads);
+            while let Some(result) = reads.next().await {
+                let (scope, rows) = result?;
                 let mut vars = HashMap::new();
-                if known.contains(&scope) {
-                    for v in query::variable_list(hub, &scope).await? {
-                        vars.insert(
-                            v["id"].as_str().unwrap().to_owned(),
-                            v["type"].as_str().unwrap().to_owned(),
-                        );
-                    }
-                } else if scope != id.scope().as_str() {
-                    return Err(Error::Unavailable("external variable scope"));
+                for v in rows {
+                    vars.insert(
+                        v["id"].as_str().unwrap().to_owned(),
+                        v["type"].as_str().unwrap().to_owned(),
+                    );
                 }
                 facts.insert(scope, vars);
             }
@@ -388,32 +407,57 @@ impl Coordinator {
                 required.push((key.0, key.1, kind.clone()));
             }
         }
-        let mut resolved = ctx.clone();
+        let mut resolved = Context::empty(ctx.scope.clone());
+        let mut models = HashMap::new();
         if (candidate.changes.any() || !candidate.declarations.is_empty())
             && let Some(graph) = &candidate.graph
         {
-            let dids = graph
-                .nodes()
-                .iter()
-                .filter_map(|n| n["props"]["did"].as_str())
-                .collect::<HashSet<_>>();
+            let mut dids = HashMap::<String, HashSet<(u64, u64)>>::new();
+            for node in graph.nodes() {
+                let p = &node["props"];
+                if let Some(did) = p["did"].as_str() {
+                    let ports = dids.entry(did.to_owned()).or_default();
+                    if let (Some(siid), Some(piid)) = (p["siid"].as_u64(), p["piid"].as_u64()) {
+                        ports.insert((siid, piid));
+                    }
+                }
+            }
             if !dids.is_empty() {
-                let ids: Vec<_> = dids.into_iter().map(str::to_owned).collect();
-                let lookup = self.inventory.detail(&ids);
+                let ids: Vec<_> = dids.keys().cloned().collect();
+                let lookup = self.inventory.catalog(&ids);
                 // 写入和草稿提交持有切换连接的锁，所有批次共用一个查询时限。
-                let details = if preview {
+                let (details, shared) = if preview {
                     lookup.await?
                 } else {
                     tokio::time::timeout(READ_TIMEOUT, lookup)
                         .await
                         .map_err(|_| Error::Timeout("device capabilities"))??
                 };
-                for (id, detail) in ids.into_iter().zip(details) {
+                models = shared;
+                for (id, mut detail) in ids.into_iter().zip(details) {
+                    // 回显文本仅用到当前规则包含的属性，完整规格供校验按型号共享。
+                    if let Some(model) = detail["urn"].as_str().and_then(|u| models.get(u)) {
+                        let ports = &dids[&id];
+                        let properties = model["properties"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|p| {
+                                matches!((p["siid"].as_u64(), p["piid"].as_u64()),
+                                    (Some(s), Some(i)) if ports.contains(&(s, i)))
+                            })
+                            .cloned()
+                            .collect();
+                        detail["properties"] = Value::Array(properties);
+                    }
                     resolved.devices.insert(id, detail);
                 }
             }
         }
-        let plan = crate::compute(move || plan::validate(candidate, &resolved, facts)).await?;
+        let plan = crate::compute(move || {
+            plan::validate_with_models(candidate, &resolved, facts, &models)
+        })
+        .await?;
         Ok(Prepared {
             plan,
             variables: required,

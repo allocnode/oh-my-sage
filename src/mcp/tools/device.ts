@@ -29,7 +29,13 @@ const DeviceListItem = z.object({
 
 // Summary and full MIOT records share identifiers, but use different formats for
 // capabilities. Keep the vendor-specific fields in both formats.
+const selection = () => z.enum(["available", "unavailable", "unknown"]);
+const GeekSelection = z.object({
+  trigger: selection(), query: selection(), set: selection(), action: selection(), capture: selection(),
+  reasons: z.array(z.string()),
+});
 const DeviceDetail = DeviceListItem.extend({
+  geek: GeekSelection.optional(),
   found: z.boolean(), model: z.string().optional(), urn: z.string().optional(), specError: z.string().optional(),
   properties: z.array(z.object({ siid: z.number(), piid: z.number(), desc: z.string(), dtype: z.string() }).passthrough()).optional(),
   events: z.array(z.object({ siid: z.number(), eiid: z.number(), desc: z.string() }).passthrough()).optional(),
@@ -90,6 +96,7 @@ Error Handling:
       title: toolText("mijia_get_device", "title", "获取设备详情"),
       outputSchema: z.object({ count: z.number(), notFound: z.array(z.string()), devices: z.array(DeviceDetail) }),
       description: toolText("mijia_get_device", "description", `获取指定设备的详细信息，包括 MIOT Spec 能力定义。
+先看 geek.trigger/query/set/action/capture（触发、查询、设置、动作、触发赋值）的可选性和 reasons。unknown 表示证据不足。属性和事件来自型号规格，编辑器可选不代表执行成功。无参数事件不能为变量赋值。
 
 默认 detail="summary"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。
 detail="full" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。

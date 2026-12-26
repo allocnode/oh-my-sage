@@ -1,12 +1,14 @@
 //! Ordered diagnostics. A completed validation can legitimately be invalid.
 mod capability;
+mod geek;
 mod structure;
 mod variables;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub use capability::{capabilities, supported_format};
+pub use capability::{Definitions, capabilities, capabilities_with_models, supported_format};
+pub use geek::{EditorModel, editor_reason, hub_flag};
 pub use structure::{edited_fields, structure, structure_for_edit};
 pub use variables::{Reference, Variables, mentions_variable, references, variable_issues};
 

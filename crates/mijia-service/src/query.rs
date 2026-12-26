@@ -6,7 +6,7 @@ use mijia_rules::{
     nodes::{WireIndex, links},
     notes,
     text::{self, Context},
-    validation::mentions_variable,
+    validation::{Definitions, EditorModel, mentions_variable},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -186,8 +186,99 @@ fn summarize_property(p: &Value) -> Value {
     Value::Object(item)
 }
 
-pub fn device_detail(mut devices: Vec<Value>, services: &[u64], full: bool) -> Value {
+fn summarize_model(device: &Value) -> Map<String, Value> {
+    let mut summary = Map::new();
+    summary.insert(
+        "properties".into(),
+        Value::Array(
+            device["properties"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(summarize_property)
+                .collect(),
+        ),
+    );
+    for (field, key, inputs, target) in [
+        ("events", "eiid", "arguments", "args"),
+        ("actions", "aiid", "in", "in"),
+    ] {
+        let list = device[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| v[key].is_number())
+            .map(|v| {
+                let mut item = pick(v, &["siid", key, "desc"]);
+                // 摘要通常只有参数编号。没有属性定义时保留参数问题，避免被当成可用输入。
+                let unresolved: Vec<_> = v[inputs]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| p.get("typeError").is_some())
+                    .map(summarize_property)
+                    .collect();
+                if !unresolved.is_empty() {
+                    item.insert("unresolvedInputs".into(), Value::Array(unresolved));
+                }
+                item.insert(
+                    target.into(),
+                    Value::Array(
+                        v[inputs]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|p| p["piid"].clone())
+                            .collect(),
+                    ),
+                );
+                Value::Object(item)
+            })
+            .collect();
+        summary.insert(field.into(), Value::Array(list));
+    }
+    summary
+}
+
+const MODEL_FIELDS: [&str; 5] = ["properties", "events", "actions", "triggers", "readable"];
+
+fn filter_services(model: &mut Value, services: &[u64]) {
+    if services.is_empty() {
+        return;
+    }
+    for key in MODEL_FIELDS {
+        if let Some(values) = model.get_mut(key).and_then(Value::as_array_mut) {
+            values.retain(|entry| {
+                entry["siid"]
+                    .as_u64()
+                    .is_some_and(|id| services.contains(&id))
+            });
+        }
+    }
+}
+
+pub fn device_detail(devices: Vec<Value>, services: &[u64], full: bool) -> Value {
+    describe_devices(devices, &Definitions::new(), services, full)
+}
+
+pub fn describe_devices(
+    mut devices: Vec<Value>,
+    models: &Definitions,
+    services: &[u64],
+    full: bool,
+) -> Value {
     let mut missing = vec![];
+    // 按型号筛选一次，摘要模式下不为每个 DID 展开整套规格。
+    let mut projections = HashMap::new();
+    for (urn, model) in models {
+        let mut selected = std::borrow::Cow::Borrowed(model.as_ref());
+        if !services.is_empty() {
+            filter_services(selected.to_mut(), services);
+        }
+        let summary = (!full).then(|| summarize_model(&selected));
+        let editor = EditorModel::from_model(&selected);
+        projections.insert(urn.as_str(), (selected, summary, editor));
+    }
     for device in &mut devices {
         if device["found"] == false {
             missing.push(device["did"].clone());
@@ -196,86 +287,32 @@ pub fn device_detail(mut devices: Vec<Value>, services: &[u64], full: bool) -> V
             }
             continue;
         }
-        for key in ["properties", "events", "actions", "triggers", "readable"] {
-            if let Some(values) = device.get_mut(key).and_then(Value::as_array_mut)
-                && !services.is_empty()
-            {
-                values.retain(|entry| {
-                    entry["siid"]
-                        .as_u64()
-                        .is_some_and(|siid| services.contains(&siid))
-                });
+        if let Some((model, summary, editor)) =
+            device["urn"].as_str().and_then(|u| projections.get(u))
+        {
+            device["geek"] = editor.for_device(device);
+            let fields = summary
+                .as_ref()
+                .unwrap_or_else(|| model.as_object().expect("normalized model"));
+            device.as_object_mut().unwrap().extend(fields.clone());
+        } else {
+            filter_services(device, services);
+            device["geek"] = EditorModel::from_model(device).for_device(device);
+            if !full {
+                let summary = summarize_model(device);
+                let record = device.as_object_mut().unwrap();
+                record.retain(|k, _| !MODEL_FIELDS.contains(&k.as_str()));
+                record.extend(summary);
             }
         }
-        if full {
-            continue;
+        if let Some(record) = device.as_object_mut() {
+            record.shift_remove("pushAvailable");
+            record.shift_remove("specV2Access");
         }
-        let mut summary = pick(
-            device,
-            &[
-                "did",
-                "found",
-                "name",
-                "model",
-                "modelName",
-                "online",
-                "roomName",
-                "urn",
-                "specError",
-            ],
-        );
-        summary.insert(
-            "properties".into(),
-            Value::Array(
-                device["properties"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(summarize_property)
-                    .collect(),
-            ),
-        );
-        for (field, key, inputs, target) in [
-            ("events", "eiid", "arguments", "args"),
-            ("actions", "aiid", "in", "in"),
-        ] {
-            let list = device[field]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|v| v[key].is_number())
-                .map(|v| {
-                    let mut item = pick(v, &["siid", key, "desc"]);
-                    // 摘要通常只有参数编号。没有属性定义时保留参数问题，避免被当成可用输入。
-                    let unresolved: Vec<_> = v[inputs]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|p| p.get("typeError").is_some())
-                        .map(summarize_property)
-                        .collect();
-                    if !unresolved.is_empty() {
-                        item.insert("unresolvedInputs".into(), Value::Array(unresolved));
-                    }
-                    item.insert(
-                        target.into(),
-                        Value::Array(
-                            v[inputs]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .map(|p| p["piid"].clone())
-                                .collect(),
-                        ),
-                    );
-                    Value::Object(item)
-                })
-                .collect();
-            summary.insert(field.into(), Value::Array(list));
-        }
-        *device = Value::Object(summary);
     }
-    json!({"count":devices.len(),"devices":devices,"notFound":missing})
+    let mut result = json!({"count":devices.len(),"notFound":missing});
+    result["devices"] = Value::Array(devices);
+    result
 }
 
 pub async fn usage(inventory: &Inventory, ids: &[String], query: &str) -> Result<Value> {

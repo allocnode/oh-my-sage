@@ -7,7 +7,7 @@ export interface Device {
     did: string;
     name: string;
     modelName: string;
-    online: boolean;
+    online?: boolean;
     roomName: string;
 }
 
@@ -49,6 +49,19 @@ export interface MiotActionCapability {
     in: MiotPropertyCapability[];
 }
 
+export type GeekAvailability = 'available' | 'unavailable' | 'unknown';
+export type GeekReason = 'offline' | 'no_spec_access' | 'no_push' | 'online_unknown' | 'access_unknown' | 'push_unknown' | 'spec_unavailable';
+
+/** 极客版编辑器中当前可选的卡片类型，不代表设备已实际执行。 */
+export interface GeekCapabilities {
+    trigger: GeekAvailability;
+    query: GeekAvailability;
+    set: GeekAvailability;
+    action: GeekAvailability;
+    capture: GeekAvailability;
+    reasons: GeekReason[];
+}
+
 /** 设备详情信息 */
 export interface DeviceInfo {
     did: string;
@@ -57,7 +70,8 @@ export interface DeviceInfo {
     name: string;
     model: string;
     modelName: string;
-    online: boolean;
+    online?: boolean;
+    geek?: GeekCapabilities;
     roomName: string;
     urn: string;
     properties?: MiotPropertyCapability[];
@@ -108,7 +122,9 @@ export interface DeviceListResponse {
         name: string;
         model: string;
         modelName: string;
-        online: boolean;
+        online?: boolean | 0 | 1;
+        specV2Access?: boolean | 0 | 1;
+        pushAvailable?: boolean | 0 | 1;
         roomName: string;
         urn: string;
     }>;

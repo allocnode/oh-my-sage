@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { GatewayClient } from '../../src/core/gateway/client';
+import type { Graph } from '../../src/core/types/graph';
 import { createGraph, deleteGraph, getGraph, updateGraph } from '../../src/core/tools/graph';
 
 test('规则详情缺少 cfg 时使用列表元数据补齐', async () => {
@@ -190,7 +191,7 @@ test('恢复 setup 外壳时兼容数组形式变量列表', async () => {
     assert.deepEqual(created, ['missing']);
 });
 
-test('恢复已有外壳失败时只清理本次补建变量', async () => {
+test('恢复已有外壳时正式图结果不明，不清理补建变量', async () => {
     const deletes: any[] = [];
     let setGraphCalls = 0;
     const gateway = {
@@ -217,7 +218,9 @@ test('恢复已有外壳失败时只清理本次补建变量', async () => {
     });
 
     assert.equal(result.success, false);
-    assert.deepEqual(deletes, [{ scope: 'R1234567890123', id: 'newvar' }]);
+    assert.match('error' in result ? result.error : '', /1234567890123.*未确认/);
+    assert.deepEqual(deletes, []);
+    assert.equal(setGraphCalls, 1);
 });
 
 test('固定规则 ID 被其他规则占用时拒绝覆盖', async () => {
@@ -349,9 +352,13 @@ test('创建规则一次登记本规则变量并替换 rule 作用域', async ()
 
 test('本规则变量创建后校验失败会清理变量和规则外壳', async () => {
     const calls: Array<{ method: string; input: any }> = [];
+    let shell: Graph | undefined;
     const gateway = {
         async callApi(method: string, input: any): Promise<unknown> {
             calls.push({ method, input });
+            if (method === 'setGraph') shell = input;
+            if (method === 'getGraph') return shell;
+            if (method === 'getGraphList') return shell ? [shell.cfg] : [];
             if (method === 'getVarList') return {};
             return undefined;
         },
@@ -370,9 +377,10 @@ test('本规则变量创建后校验失败会清理变量和规则外壳', async
 
     assert.equal(result.success, false);
     assert.deepEqual(calls.slice(-2).map((call) => call.method), ['deleteGraph', 'deleteVar']);
+    assert.deepEqual(calls.at(-1)?.input, { scope: 'R' + shell!.id, id: 'result' });
 });
 
-test('createVar 成功后响应异常仍会尝试清理该变量', async () => {
+test('createVar 结果不明时保留外壳和变量，提示核对作用域', async () => {
     const calls: Array<{ method: string; input: any }> = [];
     const gateway = {
         async callApi(method: string, input: any): Promise<unknown> {
@@ -389,11 +397,12 @@ test('createVar 成功后响应异常仍会尝试清理该变量', async () => {
     });
 
     assert.equal(result.success, false);
-    assert.deepEqual(calls.slice(-2).map((call) => call.method), ['deleteGraph', 'deleteVar']);
-    assert.deepEqual(calls.at(-1)?.input, { scope: calls.find((call) => call.method === 'createVar')?.input.scope, all: true });
+    assert.match('error' in result ? result.error : '', /R\d+\/result.*未确认/);
+    assert.equal(calls.some((call) => call.method.startsWith('delete')), false);
+    assert.equal(calls.filter((call) => call.method === 'setGraph').length, 1);
 });
 
-test('规则外壳成功后响应异常仍会尝试删除外壳', async () => {
+test('规则外壳响应丢失且读回不完整时停止创建，不删除外壳', async () => {
     const calls: string[] = [];
     const gateway = {
         async callApi(method: string): Promise<unknown> {
@@ -411,10 +420,12 @@ test('规则外壳成功后响应异常仍会尝试删除外壳', async () => {
     });
 
     assert.equal(result.success, false);
-    assert.equal(calls.at(-1), 'deleteGraph');
+    assert.match('error' in result ? result.error : '', /未确认/);
+    assert.ok(calls.includes('getGraph'));
+    assert.equal(calls.includes('deleteGraph') || calls.includes('createVar'), false);
 });
 
-test('规则回滚删除失败时保留变量并报告可能残留', async () => {
+test('最终响应丢失且无法核对规则内容时不删除规则和变量', async () => {
     const calls: string[] = [];
     let setCount = 0;
     let listCount = 0;
@@ -429,7 +440,6 @@ test('规则回滚删除失败时保留变量并报告可能残留', async () =>
                 createdId = input.id;
                 if (++setCount === 2) throw new Error('最终响应丢失');
             }
-            if (method === 'deleteGraph') throw new Error('删除失败');
             return undefined;
         },
     } as unknown as GatewayClient;
@@ -441,22 +451,27 @@ test('规则回滚删除失败时保留变量并报告可能残留', async () =>
     });
 
     assert.equal(result.success, false);
-    assert.match('error' in result ? result.error : '', /可能残留规则/);
+    assert.match('error' in result ? result.error : '', /未确认/);
+    assert.ok(calls.includes('getGraph'));
+    assert.equal(calls.includes('deleteGraph'), false);
     assert.equal(calls.includes('deleteVar'), false);
 });
 
-test('规则回滚删除响应丢失但回读已删除时继续清理作用域', async () => {
+test('正式提交前校验失败，外壳删除响应丢失但回读已删除时继续清理新建变量', async () => {
     const calls: string[] = [];
-    let setCount = 0;
-    let listCount = 0;
+    let shell: Graph | undefined;
     const gateway = {
-        async callApi(method: string): Promise<unknown> {
+        async callApi(method: string, input: Graph): Promise<unknown> {
             calls.push(method);
-            if (method === 'getGraphList') return ++listCount === 1 ? [] : [];
+            if (method === 'getGraphList') return shell ? [shell.cfg] : [];
+            if (method === 'getGraph') return shell;
             if (method === 'getVarScopeList') return { scopes: [] };
-            if (method === 'getVarList') return { result: { type: 'number', value: 0, userData: { name: 'result' } } };
-            if (method === 'setGraph' && ++setCount === 2) throw new Error('最终响应丢失');
-            if (method === 'deleteGraph') throw new Error('删除响应丢失');
+            if (method === 'getVarList') return {};
+            if (method === 'setGraph') shell = input;
+            if (method === 'deleteGraph') {
+                shell = undefined;
+                throw new Error('删除响应丢失');
+            }
             return undefined;
         },
     } as unknown as GatewayClient;

@@ -31,6 +31,17 @@ test('设备表在有效期内复用，并发调用只发一次请求', async ()
     assert.ok(DEVICE_LIST_TTL_MS >= 10_000);
 });
 
+test('冷读未命中和并发查询只读一次设备表，后续热读仍能发现新增设备', async () => {
+    const { gateway, calls, setDevices } = fake({ delay: 5 });
+    const initial = await Promise.all([getDeviceListFor(gateway, ['missing']), getDeviceListFor(gateway, ['新增'])]);
+    assert.equal(initial[0], initial[1]);
+    assert.equal(calls.filter((call) => call.method === 'getDevList').length, 1);
+    setDevices({ d2: { name: '新增', urn: 'new' } });
+    const refreshed = await Promise.all([getDeviceListFor(gateway, ['新增']), getDeviceListFor(gateway, ['d2'])]);
+    assert.ok(refreshed[0].d2 && refreshed[1].d2);
+    assert.equal(calls.filter((call) => call.method === 'getDevList').length, 2);
+});
+
 test('查找的设备不在缓存中时强制刷新一次', async () => {
     const { gateway, calls, setDevices } = fake();
     await getDeviceList(gateway);

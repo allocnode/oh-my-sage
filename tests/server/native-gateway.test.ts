@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {GET as accountStatus} from '../../src/app/api/account/route';
 import {NextRequest} from 'next/server';
 import type {GatewayClient} from '../../src/core';
 import {createCoreTools} from '../../src/server/ai/tools-adapter';
@@ -46,6 +47,7 @@ test('共享模式配置错误不回退，不向浏览器暴露或复用 MCP 令
 
 test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查询', () => isolated(async () => {
     let connected = false;
+    let backoff: 'retry' | 'refused' | undefined;
     let initializations = 0;
     let expired = false;
     const calls: Array<{name: string; arguments: Record<string, unknown>}> = [];
@@ -76,6 +78,8 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查
                     expired = false;
                     return new Response(null, {status: 404});
                 }
+                if (backoff === 'retry') return ok({connected:false, autoLogin:'pending', retryAfterSeconds:300});
+                if (backoff === 'refused') return ok({connected:false, autoLogin:'stopped'});
                 return ok({connected, responsive: connected, autoLogin: 'active'});
             case 'mijia_auth':
                 assert.deepEqual(Object.keys(args), ['passcode']);
@@ -123,6 +127,17 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查
     const request = (path: string, body?: object) => new NextRequest('https://web.invalid/api/' + path,
         body ? {method: 'POST', body: JSON.stringify(body)} : undefined);
     const auth = () => login(request('auth', {passcode: '0'.repeat(6)}));
+    process.env.MIJIA_ACCOUNT_FILE = process.cwd() + '/not-read-by-get';
+    process.env.MIJIA_AUTO_LOGIN = '1';
+    process.env.MIJIA_LIVE_GATEWAY = '1';
+    const account = () => accountStatus(new NextRequest('https://web.invalid/api/account', {
+        headers: {authorization: 'Bearer synthetic-browser'},
+    }));
+    backoff = 'retry';
+    assert.deepEqual(await (await account()).json(), {enabled:true,status:'retrying',retryAfterSeconds:300});
+    backoff = 'refused';
+    assert.deepEqual(await (await account()).json(), {enabled:true,status:'stopped'});
+    backoff = undefined;
     assert.equal((await (await chatStatus()).json()).connected, false);
     assert.equal((await auth()).status, 200);
     assert.equal((await auth()).status, 200);

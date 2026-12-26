@@ -2,26 +2,70 @@
 
 [简体中文](README.md) · **English** · [Setup guide](deploy/README.en.md) · [Releases](https://github.com/allocnode/oh-my-sage/releases)
 
-> Which rule keeps the hallway light on for five minutes? Change it to two minutes at night. Leave the daytime settings alone and show me the change first.
+**Tell your AI assistant how you want your home to work. Oh My Sage lets it create and edit automations in Xiaomi Home Geek Mode.**
 
-Oh My Sage connects an MCP-compatible assistant to **Xiaomi Home Geek Mode**. Your assistant can find the rules that use the light, check the trigger and timer, then preview an edit. After you confirm, it saves the rule to your hub. You can still open the same cards in the Xiaomi Home app.
+Once you’ve set up Oh My Sage, open Codex, OpenCode or Claude Code and ask it to change a rule on your hub.
 
-![Ask for a shorter delay, preview five minutes changing to two, then confirm and check the saved rule](docs/images/process-en.png)
+> The living room lights keep going out when I sit still to watch a movie. Can you fix that rule? Wait until the room’s been empty for ten minutes. If anyone comes back, start the timer over.
 
-## Start with a read-only request
+Can the sensor tell someone’s still on the sofa, or does it only pick up movement? With a motion sensor, even a 30-minute delay could leave you in the dark twice during one movie.
 
-You need a Xiaomi Home hub with Geek Mode enabled, a computer on the same local network and Node.js 20 or later. In Xiaomi Home, open the main hub, tap the three dots and find its local IP address under Geek Mode.
+Ask your assistant to check the sensor and the existing rule first. It can figure out which events to listen for, when to check a device and how to connect the cards. You can skip the tutorials on triggers, queries and functions.
 
-Replace `<hub-ip>` below. Run both commands and select your client, such as Codex, OpenCode or Claude Code.
+## Create a rule or change one you already use
+
+**Keep the fan running after a shower**
+
+> Turn on the bathroom fan when humidity goes above 75%. Wait until it’s been below 60% for five minutes before turning the fan off. If I turned it on myself, leave it on.
+
+**Sleep in on weekends**
+
+> Change the rule that opens my bedroom curtains at 7 am. Leave weekdays alone. On weekends, open them to 20% at 9 am, then all the way ten minutes later. If I’ve closed them again by then, let me sleep.
+
+What you can automate depends on what Geek Mode exposes for each device. For the curtain rule, your assistant needs a way to set the opening percentage and check the position ten minutes later to see whether the curtains are closed.
+
+## What can this device do in Geek Mode?
+
+> When I dim the study light to 15%, can you have the curtains close too?
+
+A light can accept a brightness setting without reporting the change to the hub. For a light like the one below, you could ask your assistant to use a double press on a wall switch to dim the light and close the curtains together. Check that Geek Mode supports both the double press and curtain control first.
+
+![The example lamp supports reading and setting brightness but cannot trigger a rule on brightness changes](docs/images/process-en.png)
+
+Version 0.4.0 checks which triggers, queries, settings and actions the editor can offer for each device and selected service. It also checks whether a trigger can supply a value. A double press can turn on a light even if the button sends no argument to store in a variable.
+
+Missing hub information shows up as “unknown”. An offline device can be unavailable in the editor without invalidating its existing rules. To tell whether a light actually came on, check the logs and device feedback.
+
+<details>
+<summary>Performance and reliability since 0.3.0</summary>
+
+Both runtimes use the same 15 device fixtures. They share specifications across identical models and evaluate each device separately. If a rule write times out, Oh My Sage checks the hub and preserves the rule and variables when the outcome is unclear. The Rust service shows when it will retry a lost connection.
+
+| Offline on Windows, default TypeScript runtime | 0.3.0 | 0.4.0 |
+| --- | ---: | ---: |
+| Look up 100 identical lights with a warm cache, P50 | 3.729 ms | 0.038 ms |
+| Validate 500 device cards, P50 | 0.119 ms | 0.118 ms |
+| Device list requests for a missing ID on a cold start | 2 | 1 |
+| JSON summary for one example light | 2,342 bytes | 2,469 bytes |
+
+Reusing specifications saved time on batch lookups. Validation took about the same time. Editor availability added 127 bytes to the example summary. These measurements exclude network, hub, physical device and AI response times. [Method and P95 results](tests/rehearsal/README.md#device-lookup-in-040)
+
+</details>
+
+## Connect your assistant to your hub
+
+1. In Xiaomi Home, open the main hub, tap the three dots and enable Geek Mode. Note the local IP address on that screen.
+2. Install [Node.js](https://nodejs.org/) 20 or later on a computer that can reach the hub.
+3. Open a terminal. Replace `<hub-ip>`, including the angle brackets, with that address. Run both commands and select your AI client when prompted.
 
 ```bash
 npx -y add-mcp oh-my-sage-mcp -g -n oh-my-sage --env "GATEWAY_URL=http://<hub-ip>"
 npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 ```
 
-The first command adds the MCP server. The second installs the guide your assistant uses to read cards, check device capabilities and edit rules. Restart the client and try this request.
+The first command configures your client to use the Oh My Sage MCP server. The second installs a skill that teaches your assistant how to edit Xiaomi Home automations. Restart your client and try asking it about the living room.
 
-> Check the connection, then list the rules that turn on the hallway light. Which ones run at night? Don’t change anything.
+> Connect to Xiaomi Home Geek Mode and check my living room sensors. Can any of them detect me when I’m sitting still? Leave my rules alone for now.
 
 The default server needs a fresh six-digit **Geek Mode code** from the hub settings. Each code works once. To reconnect after a service restart without fetching a new code yourself, [set up the Rust service and sign in with Xiaomi](deploy/README.en.md#xiaomi-account-sign-in). Enter phone numbers and SMS codes only on Xiaomi’s site.
 
@@ -31,14 +75,15 @@ If the installer doesn’t list your client, [configure MCP manually](deploy/REA
 
 | Task | What to ask |
 | --- | --- |
-| Create a rule | Between 11 pm and 6 am, turn on the hallway light when someone walks in. Check whether it can dim. If it can, set it to 15%. |
-| Edit a schedule | Move the weekday curtain timer from 7 to 7:30 am. Leave weekends and card positions alone. |
-| Diagnose a trigger | The living room light came on at 11 last night. Which rule ran? Tell me if the logs don’t explain it. |
-| Check dependencies | Which rules read or write the “Home occupied” variable? List them without deleting anything. |
+| Get a reminder about an open door | If the front door stays open for two minutes, have the Xiaomi speaker remind me. After 10 pm, send a Xiaomi Home notification instead. Check which parts Geek Mode supports and tell me what I’d need to set up in the app. |
+| Find out why a light came on | The living room light came on at 11 last night. Which rules ran then? Do the logs show whether one of them turned on the light? |
+| Replace a sensor | I replaced the hallway sensor. Find the rules that still use the old one and check whether the new model can do the same things. Show me the list before changing anything. |
 
 If a write times out, read the rule again before retrying. The hub may have saved the change even if the reply never arrived.
 
-## What changed in the Rust version
+<details>
+<summary>The Rust runtime and the original 0.3.0 benchmarks</summary>
+
 
 The two commands above still start the TypeScript server. For a NAS or a shared setup, you can choose the new Rust runtime. Both expose 32 MCP tools.
 
@@ -61,6 +106,8 @@ The two commands above still start the TypeScript server. For a NAS or a shared 
 Rust started faster and used less memory. It also saved recovery records to disk during writes. The older server finished the six calls faster in this test.
 
 Each server ran five times against the same synthetic hub. We measured 12 sequences per run after warm-up and took the median of the five medians. The test excludes model inference, network latency and physical device response. [Reproduce the benchmark](tests/rehearsal/README.md#english)
+
+</details>
 
 ## Deployment and language
 

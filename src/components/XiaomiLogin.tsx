@@ -7,7 +7,8 @@ import {useUi, type UiMessages} from '@/i18n/ui';
 
 interface AccountState {
     enabled: boolean;
-    status: 'disabled' | 'idle' | 'pending' | 'connecting' | 'connected' | 'expired' | 'failed' | 'paused';
+    status: 'disabled' | 'idle' | 'pending' | 'connecting' | 'connected' | 'expired' | 'failed' | 'paused' | 'retrying' | 'stopped';
+    retryAfterSeconds?: number;
     qr?: string;
 }
 
@@ -161,7 +162,7 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
     const pending = account?.status === 'pending';
     const connecting = account?.status === 'connecting';
     useEffect(() => {
-        const waiting = account?.enabled && (account.status === 'idle' || account.status === 'failed');
+        const waiting = account?.enabled && (['idle', 'failed', 'retrying', 'stopped'].includes(account.status));
         if (busy || (!waiting && (error || (!pending && !connecting)))) return;
         const n = generation.current;
         const timer = window.setTimeout(() => void check(n), waiting ? 10_000 : 2000);
@@ -207,6 +208,10 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
     return (
         <>
             <div aria-live="polite">
+                {account?.status === 'retrying' && <Typography.Text style={note}>
+                    {t.retryAutomatic.replace('{seconds}', String(account.retryAfterSeconds ?? 0))}
+                </Typography.Text>}
+                {account?.status === 'stopped' && <Typography.Text style={note}>{t.stoppedAutomatic}</Typography.Text>}
                 {paused && <Typography.Text style={note}>{t.paused}</Typography.Text>}
                 {!paused && (active ? (
                     <>

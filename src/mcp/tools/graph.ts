@@ -146,7 +146,7 @@ export function registerGraphTools(
     {
       title: toolText("mijia_validate_graph_capabilities", "title", "校验规则设备能力"),
       outputSchema: ValidationOutput.extend({ inspectedDeviceCount: z.number(), inspectedUrnCount: z.number() }),
-      description: toolText("mijia_validate_graph_capabilities", "description", `根据真实 MIOT Spec 校验规则的 DID、URN、字段权限、类型、枚举值、数值范围以及变量引用。创建或更新设备节点前必须先通过本校验和 mijia_validate_graph。
+      description: toolText("mijia_validate_graph_capabilities", "description", `按型号规格校验设备、参数和变量。geek_unavailable 提示当前编辑器不可选，valid 只表示通过静态校验，不保证实际执行。创建或更新设备节点前必须先通过本校验和 mijia_validate_graph。
 
 二选一：
   - id: 校验网关中已保存的规则（服务端读取，无需上传整图）

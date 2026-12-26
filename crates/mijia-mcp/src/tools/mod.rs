@@ -213,6 +213,11 @@ impl Operations {
                 let mut value = status(self.connections.as_ref(), args["verify"] == true).await;
                 if let Some(automatic) = self.connections.automatic_login() {
                     value["autoLogin"] = json!(automatic);
+                    if automatic == "pending"
+                        && let Some(seconds) = self.connections.retry_after_seconds()
+                    {
+                        value["retryAfterSeconds"] = json!(seconds);
+                    }
                 }
                 Ok(value)
             }

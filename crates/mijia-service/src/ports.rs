@@ -97,6 +97,10 @@ pub trait Connections: Send + Sync {
     fn automatic_login(&self) -> Option<&'static str> {
         None
     }
+    /// Only set while a failed automatic connection is waiting to retry.
+    fn retry_after_seconds(&self) -> Option<u64> {
+        None
+    }
     /// Serializes mutations with connection transitions, never ordinary reads.
     fn writer(&self) -> &tokio::sync::Mutex<()>;
     fn active(&self) -> Option<Lease>;
