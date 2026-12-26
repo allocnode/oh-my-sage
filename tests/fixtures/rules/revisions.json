@@ -1,0 +1,13 @@
+{
+  "nodes": [
+    {"id":"2","type":"onLoad","cfg":{"name":"onLoad","version":1,"pos":{"x":-0,"y":0.125}},"inputs":{},"outputs":{"output":["10.input"]},"props":{"😀":0.000001,"\ue000":1e-7,"10":"ten","2":-0,"01":"é","4294967295":null,"a":"行"}},
+    {"id":"10","type":"delay","cfg":{"name":"delay","version":1},"props":{"timeout":1500},"inputs":{"input":null},"outputs":{"output":[]}}
+  ],
+  "canonical": "[{\"cfg\":{\"name\":\"onLoad\",\"version\":1},\"id\":\"2\",\"inputs\":{},\"outputs\":{\"output\":[\"10.input\"]},\"props\":{\"2\":0,\"10\":\"ten\",\"01\":\"é\",\"4294967295\":null,\"a\":\"行\",\"😀\":0.000001,\"\ue000\":1e-7},\"type\":\"onLoad\"},{\"cfg\":{\"name\":\"delay\",\"version\":1},\"id\":\"10\",\"inputs\":{\"input\":null},\"outputs\":{\"output\":[]},\"props\":{\"timeout\":1500},\"type\":\"delay\"}]",
+  "layout": "[[\"10\",\"\"],[\"2\",\"[0,0.125,null,null]\"]]",
+  "hash": "c68caca24a1504d4",
+  "layoutHash": "89a298f3ae2f3c9a",
+  "reversed": {"hash":"7cd429b5937b2911","layoutHash":"89a298f3ae2f3c9a"},
+  "moved": {"id":"2","pos":{"x":20,"y":-1,"width":528,"height":164},"hash":"c68caca24a1504d4","layoutHash":"a7150ce706248f1e"},
+  "empty": {"hash":"4f53cda18c2baa0c","layoutHash":"4f53cda18c2baa0c"}
+}

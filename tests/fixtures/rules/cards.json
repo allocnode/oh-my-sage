@@ -1,0 +1,43 @@
+{
+  "scope": "Rdemo",
+  "devices": {"lamp1":{"name":"Lamp","urn":"urn:test:lamp"}},
+  "properties": [{"siid":2,"piid":1,"dtype":"bool","access":["read","write","notify"]}],
+  "nodes": [
+    {"id":"sensor","type":"deviceInput","cfg":{"name":"deviceInput","version":1,"urn":"urn:test:lamp"},"props":{"did":"lamp1","siid":2,"piid":1,"operator":"=","v1":true,"preload":false,"dtype":"boolean"},"inputs":{},"outputs":{"output":["all.input0","held.input"]}},
+    {"id":"set","type":"deviceOutput","cfg":{"name":"deviceOutput","version":1,"urn":"urn:test:lamp","simplified":true},"props":{"did":"lamp1","siid":2,"piid":1,"value":false},"inputs":{"trigger":null},"outputs":{"output":[]}},
+    {"id":"query","type":"deviceGet","cfg":{"name":"deviceGet","version":1,"urn":"urn:test:lamp"},"props":{"did":"lamp1","siid":2,"piid":1,"operator":"=","v1":true,"dtype":"boolean"},"inputs":{"input":null},"outputs":{"output":["set.trigger"],"output2":[]}},
+    {"id":"capture","type":"deviceInputSetVar","cfg":{"name":"deviceInputSetVar","version":1,"urn":"urn:test:lamp"},"props":{"did":"lamp1","siid":2,"piid":1,"dtype":"boolean","scope":"Rdemo","id":"sample","preload":false},"inputs":{},"outputs":{"output":[]}},
+    {"id":"read","type":"deviceGetSetVar","cfg":{"name":"deviceGetSetVar","version":1,"urn":"urn:test:lamp"},"props":{"did":"lamp1","siid":2,"piid":1,"id":"sample","scope":"Rdemo","dtype":"boolean"},"inputs":{"input":null},"outputs":{"output":[]}},
+    {"id":"alarm","type":"alarmClock","cfg":{"name":"alarmClock","version":1,"happenType":"now","tempOffset":0},"props":{"type":"periodicAlarm","hour":7,"minute":10,"second":0,"filter":{"inHoliday":false}},"inputs":{},"outputs":{"output":["events.input1"]}},
+    {"id":"range","type":"timeRange","cfg":{"name":"timeRange","version":1},"props":{"start":{"hour":0,"minute":0,"second":0},"end":{"hour":8,"minute":30,"second":0},"filter":{}},"inputs":{},"outputs":{"output":["all.input1"]}},
+    {"id":"wait","type":"delay","cfg":{"name":"delay","version":1,"unit":"h","value":1,"pos":{"x":1,"y":4}},"props":{"timeout":3600000},"inputs":{"input":null},"outputs":{"output":["query.input"]}},
+    {"id":"order","type":"eventSequence","cfg":{"name":"eventSequence","version":1},"props":{"timeout":5000},"inputs":{"input1":null,"input2":null},"outputs":{"output":[]}},
+    {"id":"held","type":"statusLast","cfg":{"name":"statusLast","version":1,"unit":"s","value":3},"props":{"timeout":3000},"inputs":{"input":null},"outputs":{"output":[]}},
+    {"id":"events","type":"signalOr","cfg":{"name":"signalOr","version":1},"props":{},"inputs":{"input0":null,"input1":null,"input2":null},"outputs":{"output":["test.trigger"]}},
+    {"id":"any","type":"logicOr","cfg":{"name":"logicOr","version":1},"props":{},"inputs":{"input0":null,"input1":null},"outputs":{"output":["inverse.input"]}},
+    {"id":"all","type":"logicAnd","cfg":{"name":"logicAnd","version":1},"props":{},"inputs":{"input0":null,"input1":null},"outputs":{"output":["any.input0"]}},
+    {"id":"inverse","type":"logicNot","cfg":{"name":"logicNot","version":1},"props":{},"inputs":{"input":null},"outputs":{"output":["test.condition"]}},
+    {"id":"test","type":"condition","cfg":{"name":"condition","version":1},"props":{},"inputs":{"trigger":null,"condition":null},"outputs":{"met":["wait.input"],"unmet":[]}},
+    {"id":"flag","type":"register","cfg":{"name":"register","version":1},"props":{},"inputs":{"setTrue":null,"setFalse":null},"outputs":{"output":["any.input1"]}},
+    {"id":"repeat","type":"loop","cfg":{"name":"loop","version":1,"unit":"min","value":2},"props":{"interval":120000},"inputs":{"start":null,"stop":null},"outputs":{"output":["limit.input"]}},
+    {"id":"limit","type":"onlyNTimes","cfg":{"name":"onlyNTimes","version":1},"props":{"n":2},"inputs":{"input":null,"zero":null},"outputs":{"output":["count.input"]}},
+    {"id":"count","type":"counter","cfg":{"name":"counter","version":1},"props":{"n":3},"inputs":{"input":null,"zero":null},"outputs":{"output":["mode.input"]}},
+    {"id":"mode","type":"modeSwitch","cfg":{"name":"modeSwitch","version":1},"props":{},"inputs":{"input":null},"outputs":{"output0":[],"output1":["flag.setTrue"],"output2":[]}},
+    {"id":"start","type":"onLoad","cfg":{"name":"onLoad","version":1},"props":{},"inputs":{},"outputs":{"output":["events.input0","repeat.start"]}},
+    {"id":"change","type":"varChange","cfg":{"name":"varChange","version":1},"props":{"id":"x","scope":"global","operator":"=","v1":1,"varType":"number","preload":false},"inputs":{},"outputs":{"output":["check.input"]}},
+    {"id":"check","type":"varGet","cfg":{"name":"varGet","version":1},"props":{"id":"x","scope":"global","operator":"=","v1":1,"varType":"number"},"inputs":{"input":null},"outputs":{"output":[],"output2":["message.input"]}},
+    {"id":"calc","type":"varSetNumber","cfg":{"name":"varSetNumber","version":1},"props":{"id":"y","scope":"Rdemo","elements":[{"type":"const","value":"1+"},{"type":"var","id":"x","scope":"global"}]},"inputs":{"input":null},"outputs":{"output":[]}},
+    {"id":"message","type":"varSetString","cfg":{"name":"varSetString","version":1},"props":{"id":"s","scope":"Rdemo","elements":[{"type":"const","value":"a -> b"}]},"inputs":{"input":null},"outputs":{"output":[]}},
+    {"id":"note","type":"nop","cfg":{"name":"nop","version":0,"background":"#80CAFF","contents":[{"attributes":{"bold":true},"insert":"Purpose"},{"insert":"\n# id: ignored\n"}]},"props":{},"inputs":{},"outputs":{"output":[]}}
+  ],
+  "extra": [
+    {"id":"memo","type":"nop","cfg":{"name":"nop","version":0,"contents":"legacy note"},"props":{},"inputs":{},"outputs":{}},
+    {"id":"future","type":"extensionCard","cfg":{"name":"extensionCard","version":3,"flag":null},"props":{"nested":{"null":null,"empty":[]}},"inputs":{},"outputs":{"side":[]},"extension":{"empty":{},"flag":false}}
+  ],
+  "dates": [
+    {"line":"a at 07:10:00","filter":{}},
+    {"line":"a at 07:10:00 days=0,1,2,3,4,5,6","filter":{"day":[0,1,2,3,4,5,6]}},
+    {"line":"a at 07:10:00 days=workday","filter":{"inHoliday":false}},
+    {"line":"a at 07:10:00 days=holiday","filter":{"inHoliday":true}}
+  ]
+}
