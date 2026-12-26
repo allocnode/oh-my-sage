@@ -1,0 +1,32 @@
+[
+  {
+    "case": "disconnected status",
+    "request": {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mijia_status","arguments":{}}},
+    "response": {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"connected\":false}"}],"structuredContent":{"connected":false}}}
+  },
+  {
+    "case": "explicit verification without a hub",
+    "request": {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mijia_status","arguments":{"verify":true}}},
+    "response": {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"connected\":false,\"responsive\":false}"}],"structuredContent":{"connected":false,"responsive":false}}}
+  },
+  {
+    "case": "disconnected rule read",
+    "request": {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mijia_get_graph","arguments":{"id":"demo"}}},
+    "response": {"jsonrpc":"2.0","id":3,"result":{"isError":true,"content":[{"type":"text","text":"Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: 网关未连接，请先调用 mijia_auth (get_graph)"}]}}
+  },
+  {
+    "case": "synthetic list",
+    "request": {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"mijia_get_graphs","arguments":{"response_format":"json"}}},
+    "response": {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\"count\":1,\"graphs\":[{\"id\":\"demo\",\"name\":\"Morning\",\"enable\":true}]}"}],"structuredContent":{"count":1,"graphs":[{"id":"demo","name":"Morning","enable":true}]}}}
+  },
+  {
+    "case": "ambiguous validation input",
+    "request": {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mijia_validate_graph","arguments":{"id":"demo","graph":{"id":"demo","nodes":[]}}}},
+    "response": {"jsonrpc":"2.0","id":5,"result":{"isError":true,"content":[{"type":"text","text":"Error: 必须提供 id 或 graph 之一 (validate_graph)"}]}}
+  },
+  {
+    "case": "conditional read of an empty graph",
+    "request": {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"mijia_get_graph","arguments":{"id":"demo","ifNoneMatch":"4f53cda18c2baa0c"}}},
+    "response": {"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"{\"id\":\"demo\",\"unchanged\":true,\"hash\":\"4f53cda18c2baa0c\"}"}],"structuredContent":{"id":"demo","unchanged":true,"hash":"4f53cda18c2baa0c"}}}
+  }
+]

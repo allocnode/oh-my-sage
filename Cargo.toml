@@ -5,6 +5,8 @@ members = [
     "crates/mijia-service",
     "crates/mijia-gateway",
     "crates/mijia-state",
+    "crates/mijia-mcp",
+    "crates/mijia-geek-mcp",
 ]
 
 [workspace.package]

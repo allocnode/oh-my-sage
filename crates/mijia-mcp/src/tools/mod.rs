@@ -1,0 +1,311 @@
+//! Tool implementations shared by stdio and HTTP with injected adapters.
+mod display;
+mod read;
+mod write;
+
+use mijia_rules::{
+    GraphId,
+    text::{self, Context},
+};
+use mijia_service::{
+    Error, Result,
+    commit::Coordinator,
+    drafts::Drafts,
+    inventory::Inventory,
+    ports::{Clock, Connections, IdSource, LoginCode, Models, ReadMethod, State},
+};
+use rmcp::model::CallToolResult;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use crate::{catalog, result};
+
+struct Connected {
+    inventory: Arc<Inventory>,
+    writer: Coordinator,
+}
+
+pub struct Operations {
+    connections: Arc<dyn Connections>,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdSource>,
+    models: Arc<dyn Models>,
+    state: Arc<dyn State>,
+    drafts: Drafts,
+    address: Option<String>,
+    cache: Mutex<Option<Arc<Connected>>>,
+}
+
+fn decode<T: DeserializeOwned>(value: Value, field: &'static str) -> Result<T> {
+    serde_json::from_value(value).map_err(|_| Error::Invalid(field))
+}
+
+fn string<'a>(value: &'a Value, field: &'static str) -> Result<&'a str> {
+    value[field]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(Error::Invalid(field))
+}
+
+fn array(value: &Value, field: &'static str) -> Vec<Value> {
+    value[field].as_array().cloned().unwrap_or_default()
+}
+
+/// Validate both sources before handing a single-use code to the connector.
+pub fn gateway_url(input: &str) -> Result<String> {
+    mijia_service::gateway_url::parse(input).map(|(address, _)| address)
+}
+
+async fn status(connections: &dyn Connections, verify: bool) -> Value {
+    let lease = connections.active().filter(|l| l.hub.is_connected());
+    if !verify {
+        return json!({"connected":lease.is_some()});
+    }
+    let Some(lease) = lease else {
+        return json!({"connected":false,"responsive":false});
+    };
+    let now = Instant::now();
+    let result = lease
+        .hub
+        .read(
+            ReadMethod::GetVarScopeList,
+            json!({}),
+            Duration::from_secs(5),
+        )
+        .await;
+    let mut value = json!({"connected":lease.hub.is_connected(),"responsive":result.is_ok(),"latencyMs":now.elapsed().as_millis()});
+    if let Err(error) = result {
+        value["error"] = json!(error.to_string());
+    }
+    value
+}
+
+impl Operations {
+    pub(crate) fn connections(&self) -> &dyn Connections {
+        self.connections.as_ref()
+    }
+
+    pub fn new(
+        connections: Arc<dyn Connections>,
+        models: Arc<dyn Models>,
+        state: Arc<dyn State>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdSource>,
+        address: Option<String>,
+    ) -> Self {
+        let drafts = Drafts::new(state.clone(), clock.clone(), ids.clone());
+        Self {
+            connections,
+            models,
+            state,
+            clock,
+            ids,
+            address,
+            drafts,
+            cache: Mutex::new(None),
+        }
+    }
+
+    fn connected(&self) -> Result<Arc<Connected>> {
+        let lease = self.connections.active().ok_or(Error::Disconnected)?;
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| Error::Unavailable("inventory cache"))?;
+        if let Some(current) = cache.as_ref()
+            && current.inventory.generation() == lease.generation
+            && Arc::ptr_eq(&current.inventory.lease().hub, &lease.hub)
+        {
+            return Ok(current.clone());
+        }
+        let inventory = Arc::new(Inventory::new(
+            lease,
+            self.clock.clone(),
+            self.models.clone(),
+        ));
+        let writer = Coordinator::new(
+            self.connections.clone(),
+            inventory.clone(),
+            self.state.clone(),
+            self.clock.clone(),
+        );
+        let active = Arc::new(Connected { inventory, writer });
+        *cache = Some(active.clone());
+        Ok(active)
+    }
+
+    async fn auth(&self, args: &mut Value) -> Result<Value> {
+        // 在所有提前返回路径中也清除由本层拥有的登录码。
+        let Value::String(input) = args["passcode"].take() else {
+            return Err(Error::Invalid("passcode"));
+        };
+        let code = LoginCode::parse(input)?;
+        let replace = args["reconnect"] == true;
+        if self.connections.active().is_some() && !replace {
+            return Err(Error::Conflict("网关已连接且可直接使用"));
+        }
+        let address = args["gateway_url"]
+            .as_str()
+            .or(self.address.as_deref())
+            .ok_or(Error::Invalid("missing gateway_url"))?;
+        let normalized = gateway_url(address)?;
+        self.connections
+            .login(normalized.clone(), code, replace)
+            .await?;
+        Ok(json!({"success":true,"connected":true,"gateway_url":normalized}))
+    }
+
+    /// The adapter checks schema declarations without printing rejected values.
+    /// This method does not register additional names with either transport.
+    pub async fn invoke(&self, name: &str, mut args: Value) -> CallToolResult {
+        let Ok(contract) = catalog::contract(name) else {
+            return result::error("Error: 未知工具");
+        };
+        if !contract.input.is_valid(&args) {
+            if name == "mijia_auth"
+                && let Some(Value::String(code)) = args.get_mut("passcode")
+            {
+                use zeroize::Zeroize;
+                code.zeroize();
+            }
+            let revision = contract
+                .definition
+                .input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .is_some_and(|keys| keys.iter().any(|key| key == "baseHash"));
+            return result::error(if revision {
+                "Error: 请核对参数，必须传入读取规则时的 baseHash，挪动卡片还需 baseLayoutHash"
+            } else {
+                "Error: 工具参数无效"
+            });
+        }
+        if let Some(fields) = contract.definition.input_schema["properties"].as_object() {
+            for (key, field) in fields {
+                if args.get(key).is_none()
+                    && let Some(default) = field.get("default")
+                {
+                    args[key] = default.clone();
+                }
+            }
+        }
+        let limit = args["max_bytes"]
+            .as_u64()
+            .unwrap_or(result::DISPLAY_LIMIT as u64) as usize;
+        let markdown = args["response_format"] == "markdown";
+        let mutating = contract.write && args["dryRun"] != true;
+        let outcome = match name {
+            "mijia_auth" => self.auth(&mut args).await,
+            "mijia_status" => Ok(status(self.connections.as_ref(), args["verify"] == true).await),
+            "mijia_disconnect" => self
+                .connections
+                .disconnect()
+                .await
+                .map(|()| json!({"success":true,"connected":false})),
+            "mijia_graph_draft_begin"
+            | "mijia_graph_draft_append"
+            | "mijia_graph_draft_edit"
+            | "mijia_graph_draft_status"
+            | "mijia_graph_draft_commit"
+            | "mijia_graph_draft_discard" => self.draft(name, &args).await,
+            _ if contract.write => self.write(name, args).await,
+            _ => self.read(name, &args).await,
+        };
+        let mut value = match outcome {
+            Ok(value) => value,
+            Err(error) => return self.failure(name, error),
+        };
+        // Older write tools have a closed success schema. Keep the warning
+        // in display text without changing that object.
+        let notice = if mutating
+            && contract
+                .definition
+                .output_schema
+                .as_ref()
+                .is_some_and(|s| s["properties"].get("warnings").is_none())
+        {
+            value
+                .as_object_mut()
+                .and_then(|map| map.shift_remove("warnings"))
+        } else {
+            None
+        };
+        if !contract.output.is_valid(&value) {
+            if !mutating {
+                return result::error("Error: 网关返回的数据不完整");
+            }
+            return result::confirmed_receipt(&value);
+        }
+        let display = notice
+            .map(|warnings| format!("{warnings}\n{value}"))
+            .or_else(|| markdown.then(|| display::markdown(name, &value)).flatten());
+        result::reply(value, mutating, display.as_deref(), limit)
+    }
+
+    fn failure(&self, name: &str, error: Error) -> CallToolResult {
+        if name == "mijia_auth" {
+            let detail = json!({
+                "success": false, "connected": self.connections.active().is_some(),
+                "error": error.to_string()
+            });
+            return result::error(&detail.to_string());
+        }
+        let tool = name.trim_start_matches("mijia_");
+        let message = match error {
+            Error::Invalid(message @ "必须提供 id 或 graph 之一") => {
+                format!("Error: {message} ({tool})")
+            }
+            Error::Disconnected => format!(
+                "Error: 网关未连接。请先调用 mijia_auth 进行认证。原始错误: 网关未连接，请先调用 mijia_auth ({tool})"
+            ),
+            Error::Reconciled(prior) => {
+                format!("回读已确认上次操作：{prior}。本次未写入，请先核对规则和变量")
+            }
+            Error::Blocked(prior) => {
+                format!("本次未写入，请先核对上次未完成的操作：{prior}")
+            }
+            Error::Unknown(prior) => format!(
+                "操作结果未知，相关写入已暂停：{prior}。请只读核对原网关，不要重复提交或清理"
+            ),
+            Error::Partial(detail) => {
+                format!("操作部分完成：{detail}。先通过只读查询核对当前状态，不要重复提交")
+            }
+            other => format!("Error: {other} ({tool})"),
+        };
+        result::error(&message)
+    }
+}
+
+impl Connected {
+    async fn context(&self, id: &GraphId, text: &str, nodes: &[Value]) -> Result<Context> {
+        let mut tokens = text::device_tokens(text);
+        tokens.extend(
+            nodes
+                .iter()
+                .filter_map(|n| n["props"]["did"].as_str().map(str::to_owned)),
+        );
+        let mut ctx = Context::empty(id.scope());
+        if tokens.is_empty() {
+            return Ok(ctx);
+        }
+        ctx.devices = self.inventory.devices(&tokens).await?.as_ref().clone();
+        let mut ids = HashSet::new();
+        for token in tokens {
+            let did = ctx.resolve(&token).map_err(Error::Invalid)?;
+            ids.insert(did);
+        }
+        let ids = ids.into_iter().collect::<Vec<_>>();
+        let details = self.inventory.detail(&ids).await?;
+        for (did, record) in ids.into_iter().zip(details) {
+            if record["found"] == true {
+                ctx.devices.insert(did, record);
+            }
+        }
+        Ok(ctx)
+    }
+}
