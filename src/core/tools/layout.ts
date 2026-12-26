@@ -15,6 +15,7 @@
  * 最后对全部卡片做碰撞复检。
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import type { GraphNode } from '../types/graph';
 
 // ==================== 常量 ====================
@@ -618,8 +619,8 @@ export function layoutReport(nodes: GraphNode[]): LayoutReport {
         regions,
         missingPositions,
         model: {
-            sizes: '确定重叠按已保存的卡片尺寸；可能重叠按类型尺寸上限（原生画布可能把卡片画得更大）并要求至少 24 像素间距',
-            routes: '连线按水平三次贝塞尔曲线近似，穿卡和交叉数量为估计值',
+            sizes: mcpText("确定重叠按已保存的卡片尺寸；可能重叠按类型尺寸上限（原生画布可能把卡片画得更大）并要求至少 24 像素间距"),
+            routes: mcpText("连线按水平三次贝塞尔曲线近似，穿卡和交叉数量为估计值"),
             verifiedInNativeUi: false,
         },
     };

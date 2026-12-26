@@ -1,8 +1,10 @@
 //! MCP contract, request routing and transport adapters.
+use mijia_rules::language::msg;
 
 mod catalog;
 pub mod client;
 pub mod http;
+pub mod locale;
 pub mod result;
 pub mod stdio;
 pub mod tools;
@@ -45,7 +47,7 @@ impl ServerHandler for Handler {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("oh-my-sage", env!("CARGO_PKG_VERSION")))
             .with_protocol_version(ProtocolVersion::V_2025_06_18)
-            .with_instructions("先用 mijia_status 检查连接。已连接时直接复用，优先读取结构化结果。")
+            .with_instructions(msg("先用 mijia_status 检查连接。已连接时直接复用，优先读取结构化结果。", "Check mijia_status first. Reuse an active connection and prefer structured results."))
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {

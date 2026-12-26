@@ -1,3 +1,4 @@
+import {webJson} from '@/server/locale';
 /**
  * 规则 API 路由
  * 从网关获取米家自动化规则 (Graph)
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
 
 /** 网关未连接时的统一响应，前端据 code 回到登录页 */
 function notConnected(extra: Record<string, unknown> = {}): NextResponse {
-    return NextResponse.json({
+    return webJson({
         success: false,
         error: '未连接到网关',
         code: GATEWAY_NOT_CONNECTED,
@@ -49,7 +50,7 @@ export async function GET() {
             lastUpdateTime: graph.updateTime,
         }));
 
-        return NextResponse.json({
+        return webJson({
             success: true,
             count: graphSummaries.length,
             graphs: graphSummaries,
@@ -57,7 +58,7 @@ export async function GET() {
     } catch (error) {
         console.error('获取规则列表错误:', error);
 
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '获取规则列表失败',
             message: error instanceof Error ? error.message : '未知错误',
@@ -80,7 +81,7 @@ export async function PATCH(request: NextRequest) {
 
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== 'object') {
-            return NextResponse.json({
+            return webJson({
                 success: false,
                 error: '请求体不是有效的 JSON 对象',
             }, {status: 400});
@@ -88,14 +89,14 @@ export async function PATCH(request: NextRequest) {
         const {id, enable} = body;
 
         if (typeof id !== 'string' || !id) {
-            return NextResponse.json({
+            return webJson({
                 success: false,
                 error: '缺少规则 ID',
             }, {status: 400});
         }
 
         if (typeof enable !== 'boolean') {
-            return NextResponse.json({
+            return webJson({
                 success: false,
                 error: 'enable 参数必须为布尔值',
             }, {status: 400});
@@ -104,11 +105,11 @@ export async function PATCH(request: NextRequest) {
         const result = gateway instanceof NativeGateway
             ? await gateway.editGraph(id, body.lastUpdateTime, enable)
             : await toggleGraph(gateway, id, enable);
-        return NextResponse.json(result, {status: toggleResultStatus(result)});
+        return webJson(result, {status: toggleResultStatus(result)});
     } catch (error) {
         console.error('修改规则状态错误:', error);
 
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '修改规则状态失败',
             message: error instanceof Error ? error.message : '未知错误',
@@ -132,7 +133,7 @@ export async function DELETE(request: NextRequest) {
         const id = searchParams.get('id');
 
         if (typeof id !== 'string' || !id) {
-            return NextResponse.json({
+            return webJson({
                 success: false,
                 error: '缺少规则 ID',
             }, {status: 400});
@@ -143,17 +144,17 @@ export async function DELETE(request: NextRequest) {
             ? await gateway.editGraph(id, updated === null ? undefined : Number(updated))
             : await deleteGraph(gateway, id);
         if (!result.success) {
-            return NextResponse.json(result, {status: 500});
+            return webJson(result, {status: 500});
         }
 
-        return NextResponse.json({
+        return webJson({
             success: true,
             message: ('message' in result && result.message) || '规则已删除',
         });
     } catch (error) {
         console.error('删除规则错误:', error);
 
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '删除规则失败',
             message: error instanceof Error ? error.message : '未知错误',

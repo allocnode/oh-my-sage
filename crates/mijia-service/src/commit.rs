@@ -1,5 +1,7 @@
 //! One bounded queue for an authenticated hub, shared with session transitions.
 //! Every decision is re-evaluated inside the queue. Previews use only readers.
+use mijia_rules::language::msg;
+use mijia_rules::localized_format;
 mod recovery;
 
 use mijia_rules::{
@@ -213,24 +215,32 @@ impl Coordinator {
                 if remaining.is_empty() {
                     return self.clear_confirmed(record).await;
                 }
-                return Err(Error::Partial(format!(
+                return Err(Error::Partial(localized_format!(
                     "规则 {id} 已删除，{scope} 仍有 {} 个变量。可用 mijia_get_variables 查看该作用域，未重发删除请求",
+                    "Rule {id} has been deleted. Scope {scope} still contains {} variables. Check with mijia_get_variables. The delete request was not repeated.",
                     remaining.len()
                 )));
             }
             let hint = match &record.expected {
-                Expected::Graph { id, .. } => format!(
-                    "请用 mijia_get_graph 读取规则 {id} 的卡片和连线，核对启用状态。不要重复创建"
+                Expected::Graph { id, .. } => localized_format!(
+                    "请用 mijia_get_graph 读取规则 {id} 的卡片和连线，核对启用状态。不要重复创建",
+                    "Use mijia_get_graph to verify the cards, links and enabled state of rule {id}. Do not create it again."
                 ),
                 Expected::Variable { scope, id, .. } | Expected::AbsentVariable(scope, id) => {
-                    format!(
-                        "请用 mijia_get_variables 核对 {scope} 下的变量 {id}，并检查引用它的卡片"
+                    localized_format!(
+                        "请用 mijia_get_variables 核对 {scope} 下的变量 {id}，并检查引用它的卡片",
+                        "Check variable {id} in scope {scope} using mijia_get_variables, then inspect its references"
                     )
                 }
-                _ => "请检查保留的卡片和变量".into(),
+                _ => msg(
+                    "请检查保留的卡片和变量",
+                    "Check the remaining cards and variables",
+                )
+                .into(),
             };
-            return Err(Error::Partial(format!(
+            return Err(Error::Partial(localized_format!(
                 "已回读确认 {}，后续步骤尚未确认。{hint}",
+                "Readback confirmed {}. Later steps remain unconfirmed. {hint}",
                 record.description()
             )));
         }
@@ -295,8 +305,9 @@ impl Coordinator {
         {
             warn(
                 &mut result.receipt,
-                format!(
+                localized_format!(
                     "网关操作已确认，本地恢复记录未能清除：{}。请勿重复提交",
+                    "Hub operation confirmed but the local recovery record could not be cleared: {}. Do not resubmit.",
                     record.description()
                 ),
             );
@@ -634,7 +645,7 @@ impl Coordinator {
         };
         if preview {
             return Ok(Applied {
-                receipt: json!({"id":id,"message":"预览，未删除"}),
+                receipt: json!({"id":id,"message":msg("预览，未删除", "Preview only. Nothing deleted.")}),
                 terminal: None,
             });
         }
@@ -925,8 +936,9 @@ impl Coordinator {
                 if !observed_vars.is_empty() {
                     warn(
                         &mut receipt,
-                        format!(
+                        localized_format!(
                             "回读确认变量已存在，未认定归属：{}",
+                            "Variable already exists. Ownership not established: {}",
                             observed_vars.join("，")
                         ),
                     );
@@ -986,7 +998,9 @@ impl Coordinator {
         let reservation = drafts.reserve_for(id, Some(active_identity(hub)?)).await?;
         let commit = match reservation {
             Reservation::Saved(graph_id) => {
-                return Ok(json!({"graphId":graph_id,"message":"草稿已提交"}));
+                return Ok(
+                    json!({"graphId":graph_id,"message":msg("草稿已提交", "Draft committed")}),
+                );
             }
             Reservation::Active(commit) => *commit,
         };
@@ -1071,17 +1085,23 @@ impl Coordinator {
                 Err(error)
             }
             Ok(applied) => {
-                let mut receipt = json!({"graphId":graph_id,"nodeCount":commit.draft.nodes.len(),"message":"草稿已提交"});
+                let mut receipt = json!({"graphId":graph_id,"nodeCount":commit.draft.nodes.len(),"message":msg("草稿已提交", "Draft committed")});
                 if let Some(warnings) = applied.receipt.get("warnings") {
                     receipt["warnings"] = warnings.clone();
                 }
                 match drafts.finish(commit, true).await {
                     Ok(true) => {}
                     Ok(false) => {
-                        receipt["note"] = json!("规则已保存，草稿已过期或被丢弃，请勿重复提交");
+                        receipt["note"] = json!(msg(
+                            "规则已保存，草稿已过期或被丢弃，请勿重复提交",
+                            "Rule saved. The draft expired or was discarded. Do not resubmit."
+                        ));
                     }
                     Err(_) => {
-                        receipt["note"] = json!("规则已保存，草稿状态未能更新，请勿重复提交");
+                        receipt["note"] = json!(msg(
+                            "规则已保存，草稿状态未能更新，请勿重复提交",
+                            "Rule saved. Draft status could not be updated. Do not resubmit."
+                        ));
                         return Ok(receipt);
                     }
                 }

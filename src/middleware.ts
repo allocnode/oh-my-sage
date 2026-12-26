@@ -1,3 +1,5 @@
+import {apiText} from '@/i18n/api';
+import {resolveLocale} from '@/i18n/locale';
 /**
  * Next.js Middleware：/api/* 请求守卫
  * 判定逻辑在 server/security/requestGuard.ts（纯函数，Edge Runtime 兼容）
@@ -24,9 +26,11 @@ export function middleware(request: NextRequest): NextResponse {
     });
 
     if (decision.ok) return NextResponse.next();
+    const locale = resolveLocale(headers.get('accept-language'));
+    const error = apiText(decision.error, locale);
     return NextResponse.json(
-        decision.authRequired ? {error: decision.error, authRequired: true} : {error: decision.error},
-        {status: decision.status},
+        decision.authRequired ? {error, authRequired: true} : {error},
+        {status: decision.status, headers: {'Vary': 'Accept-Language', 'Content-Language': locale}},
     );
 }
 

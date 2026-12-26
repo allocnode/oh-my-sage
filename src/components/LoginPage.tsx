@@ -4,6 +4,7 @@ import React, {useState, useCallback, useRef} from 'react';
 import {App, Input, Button, Typography} from 'antd';
 import {KeyOutlined, LockOutlined, ThunderboltFilled} from '@ant-design/icons';
 import XiaomiLogin from './XiaomiLogin';
+import {useUi} from '@/i18n/ui';
 
 const {Text} = Typography;
 
@@ -16,6 +17,7 @@ interface LoginPageProps {
 }
 
 export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}: LoginPageProps) {
+    const t = useUi();
     const {message} = App.useApp();
     const [passcode, setPasscode] = useState('');
     const [token, setToken] = useState('');
@@ -36,14 +38,14 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                 setToken('');
                 onRecheck?.();
             } else {
-                message.error(result.error || '访问令牌错误');
+                message.error(result.error || t.tokenInvalid);
             }
         } catch {
-            message.error('验证失败，请检查网络后重试');
+            message.error(t.tokenCheckFailed);
         } finally {
             setLoading(false);
         }
-    }, [token, loading, message, onRecheck]);
+    }, [token, loading, message, onRecheck, t]);
 
     const doLogin = useCallback(async (code: string) => {
         if (code.length !== 6 || isLoggingRef.current) return;
@@ -57,21 +59,21 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
             });
             const result = await response.json();
             if (result.success) {
-                message.success('连接成功');
+                message.success(t.connected);
                 onLoginSuccess();
             } else {
                 if (response.status === 401 && result.authRequired) onRecheck?.();
-                message.error(result.message || result.error || '连接失败');
+                message.error(result.message || result.error || t.connectionFailed);
                 isLoggingRef.current = false;
             }
         } catch {
-            message.error('连接失败，请检查网络后重试');
+            message.error(t.checkNetwork);
             isLoggingRef.current = false;
         } finally {
             setPasscode('');
             setLoading(false);
         }
-    }, [onLoginSuccess, onRecheck, message]);
+    }, [onLoginSuccess, onRecheck, message, t]);
 
     const handlePasscodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value.replace(/\D/g, '');
@@ -135,7 +137,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                     Oh My Sage
                 </h1>
                 <Text style={{color: 'var(--text-secondary)', fontSize: 13, display: 'block', marginBottom: 24}}>
-                    米家自动化极客版
+                    {t.product}
                 </Text>
 
                 {needToken ? (
@@ -143,7 +145,8 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                         <div style={{marginBottom: 20}}>
                             <Input.Password
                                 prefix={<KeyOutlined style={{color: 'var(--text-muted)'}}/>}
-                                placeholder="输入访问令牌"
+                                aria-label={t.tokenPlaceholder}
+                                placeholder={t.tokenPlaceholder}
                                 size="large"
                                 value={token}
                                 onChange={(e) => setToken(e.target.value)}
@@ -153,7 +156,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                                 style={{borderRadius: 'var(--radius-md)'}}
                             />
                             <Text style={{color: 'var(--text-secondary)', fontSize: 12, marginTop: 8, display: 'block'}}>
-                                验证访问令牌后，此浏览器会记住登录状态
+                                {t.remember}
                             </Text>
                         </div>
                         <Button
@@ -165,7 +168,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                             disabled={!token.trim()}
                             style={{borderRadius: 'var(--radius-md)', height: 44, fontSize: 15, fontWeight: 600}}
                         >
-                            验证令牌
+                            {t.verifyToken}
                         </Button>
                     </>
                 ) : (
@@ -173,8 +176,8 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                         <div style={{marginBottom: 20}}>
                             <Input
                                 prefix={<LockOutlined style={{color: 'var(--text-muted)'}}/>}
-                                placeholder="6 位极客版登录码"
-                                aria-label="极客版登录码"
+                                placeholder={t.codePlaceholder}
+                                aria-label={t.hubCode}
                                 autoComplete="off"
                                 maxLength={6}
                                 size="large"
@@ -188,7 +191,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                                 }}
                             />
                             <Text style={{color: 'var(--text-secondary)', fontSize: 12, marginTop: 8, display: 'block'}}>
-                                在米家 App 的中枢设置中获取，输入后自动连接
+                                {t.howToConnect}
                             </Text>
                         </div>
 
@@ -204,7 +207,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                                 height: 44, fontSize: 15, fontWeight: 600,
                             }}
                         >
-                            {loading ? '正在连接网关...' : '连接网关'}
+                            {loading ? t.connecting : t.connect}
                         </Button>
                     </XiaomiLogin>
                 )}

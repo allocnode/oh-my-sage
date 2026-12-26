@@ -1,5 +1,6 @@
 use mijia_gateway::transport::WebSocketConnector;
 use mijia_mcp::{http::Options, tools::gateway_url};
+use mijia_service::language::msg;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
@@ -42,24 +43,31 @@ pub fn parse(
         && flag == "--env-file"
         && mode == "--http"
     {
-        let file =
-            std::fs::File::open(path).map_err(|_| "cannot read local service configuration")?;
+        let file = std::fs::File::open(path).map_err(|_| {
+            msg(
+                "无法读取本地服务配置",
+                "cannot read local service configuration",
+            )
+        })?;
         if !file
             .metadata()
             .is_ok_and(|meta| meta.is_file() && meta.len() < 65_536)
         {
-            return Err("invalid local service file");
+            return Err(msg("本地服务配置文件无效", "invalid local service file"));
         }
         let mut input = Zeroizing::new(String::new());
         use std::io::Read;
         file.take(65_536)
             .read_to_string(&mut input)
-            .map_err(|_| "invalid configuration encoding")?;
+            .map_err(|_| msg("配置文件编码无效", "invalid configuration encoding"))?;
         let settings = service_settings(&input)?;
         return server(true, |key| settings.get(key).map(|v| v.to_string()));
     }
     if args.iter().any(|arg| arg != "--http") {
-        return Err("unsupported argument; see --help");
+        return Err(msg(
+            "不支持的启动参数，请查看 --help",
+            "unsupported argument; see --help",
+        ));
     }
     server(!args.is_empty(), env)
 }
@@ -70,11 +78,17 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
         .as_deref()
         .map(gateway_url)
         .transpose()
-        .map_err(|_| "invalid GATEWAY_URL")?;
+        .map_err(|_| msg("GATEWAY_URL 无效", "invalid GATEWAY_URL"))?;
     let connector = if env("MIJIA_LIVE_GATEWAY").as_deref() == Some("1") {
         Some(
-            WebSocketConnector::new(address.as_deref(), env("MIJIA_TRUSTED_HUB_DID"))
-                .map_err(|_| "invalid GATEWAY_URL or MIJIA_TRUSTED_HUB_DID")?,
+            WebSocketConnector::new(address.as_deref(), env("MIJIA_TRUSTED_HUB_DID")).map_err(
+                |_| {
+                    msg(
+                        "GATEWAY_URL 或 MIJIA_TRUSTED_HUB_DID 无效",
+                        "invalid GATEWAY_URL or MIJIA_TRUSTED_HUB_DID",
+                    )
+                },
+            )?,
         )
     } else {
         None
@@ -100,7 +114,7 @@ fn service_settings(input: &str) -> Result<HashMap<&str, &str>, &'static str> {
         }
         let (name, value) = line
             .split_once('=')
-            .ok_or("invalid local service setting")?;
+            .ok_or(msg("本地服务配置项无效", "invalid local service setting"))?;
         if !matches!(
             name,
             "MCP_HTTP_HOST"
@@ -113,13 +127,19 @@ fn service_settings(input: &str) -> Result<HashMap<&str, &str>, &'static str> {
                 | "MIJIA_ACCOUNT_FILE"
         ) || settings.insert(name, value).is_some()
         {
-            return Err("unexpected or duplicate service setting");
+            return Err(msg(
+                "存在不支持或重复的服务配置项",
+                "unexpected or duplicate service setting",
+            ));
         }
     }
     if settings.get("MCP_HTTP_HOST") != Some(&"127.0.0.1")
         || !settings.contains_key("MCP_HTTP_PORT")
     {
-        return Err("local services require loopback and port settings");
+        return Err(msg(
+            "请为本机服务设置回环地址和端口",
+            "local services require loopback and port settings",
+        ));
     }
     Ok(settings)
 }

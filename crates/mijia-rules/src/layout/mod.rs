@@ -1,5 +1,6 @@
 //! Pure layout and advisory geometry. The hub remains the owner of each
 //! existing position unless the caller explicitly requests full layout.
+use crate::language::msg;
 mod placement;
 mod routes;
 
@@ -222,7 +223,7 @@ pub struct Report {
 pub fn report(nodes: &[Value]) -> Report {
     let mut result = Report {
         node_count: nodes.len(),
-        model: json!({"sizes":"按已保存尺寸检查重叠，按保守尺寸预留 24 像素","routes":"贝塞尔曲线近似，穿卡及交叉是估计值","verifiedInNativeUi":false}),
+        model: json!({"sizes":msg("按已保存尺寸检查重叠，按保守尺寸预留 24 像素", "Overlaps use saved sizes. Conservative sizes include 24 pixels of clearance."),"routes":msg("贝塞尔曲线近似，穿卡及交叉是估计值", "Routes use approximate Bézier curves. Crossings and links through cards are estimates."),"verifiedInNativeUi":false}),
         ..Default::default()
     };
     let positions: Vec<_> = nodes.iter().map(Rect::stored).collect();

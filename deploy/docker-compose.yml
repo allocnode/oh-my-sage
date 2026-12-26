@@ -16,6 +16,7 @@
 # 普通端口映射即可，无需 network_mode: host。
 
 x-gateway: &gateway
+  OH_MY_SAGE_LANG: ${OH_MY_SAGE_LANG:-}
   GATEWAY_URL: ${GATEWAY_URL:-}
   MIJIA_LIVE_GATEWAY: ${MIJIA_LIVE_GATEWAY:-0}
   MIJIA_TRUSTED_HUB_DID: ${MIJIA_TRUSTED_HUB_DID:-}

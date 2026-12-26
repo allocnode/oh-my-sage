@@ -1,9 +1,10 @@
+import {webJson, webText} from '@/server/locale';
 /**
  * Session API
  * 管理 Session 列表
  */
 
-import {NextRequest, NextResponse} from 'next/server';
+import {NextRequest} from 'next/server';
 import {getSessionStore} from '@/server/session/store';
 
 export const runtime = 'nodejs';
@@ -18,13 +19,13 @@ export async function GET() {
         const store = getSessionStore();
         const sessions = await store.listSessions();
 
-        return NextResponse.json({
+        return webJson({
             success: true,
             sessions,
         });
     } catch (error) {
         console.error('获取 Session 列表失败:', error);
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '获取 Session 列表失败',
             message: error instanceof Error ? error.message : '未知错误',
@@ -43,15 +44,15 @@ export async function POST(request: NextRequest) {
         const {title} = body;
 
         const store = getSessionStore();
-        const session = await store.createSession(title);
+        const session = await store.createSession(title || webText('新对话'));
 
-        return NextResponse.json({
+        return webJson({
             success: true,
             session,
         });
     } catch (error) {
         console.error('创建 Session 失败:', error);
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '创建 Session 失败',
             message: error instanceof Error ? error.message : '未知错误',
@@ -69,7 +70,7 @@ export async function DELETE(request: NextRequest) {
         const id = searchParams.get('id');
 
         if (!id) {
-            return NextResponse.json({
+            return webJson({
                 success: false,
                 error: '缺少 Session ID',
             }, {status: 400});
@@ -78,13 +79,13 @@ export async function DELETE(request: NextRequest) {
         const store = getSessionStore();
         await store.deleteSession(id);
 
-        return NextResponse.json({
+        return webJson({
             success: true,
             message: 'Session 已删除',
         });
     } catch (error) {
         console.error('删除 Session 失败:', error);
-        return NextResponse.json({
+        return webJson({
             success: false,
             error: '删除 Session 失败',
             message: error instanceof Error ? error.message : '未知错误',

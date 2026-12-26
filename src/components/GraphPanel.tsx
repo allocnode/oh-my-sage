@@ -18,6 +18,7 @@ import {
     CloseCircleOutlined,
     ClockCircleOutlined,
 } from '@ant-design/icons';
+import {useUi, type UiMessages} from '@/i18n/ui';
 
 const {Text} = Typography;
 
@@ -39,32 +40,33 @@ interface GraphPanelProps {
 /**
  * 格式化时间
  */
-function formatTime(timestamp?: number): string {
-    if (!timestamp) return '未知';
+function formatTime(t: UiMessages, timestamp?: number): string {
+    if (!timestamp) return t.unknown;
 
     const date = new Date(timestamp);
+    if (!Number.isFinite(date.getTime())) return t.unknown;
     const now = new Date();
     const diff = now.getTime() - date.getTime();
 
     // 1分钟内
     if (diff < 60 * 1000) {
-        return '刚刚';
+        return t.justNow;
     }
 
     // 1小时内
     if (diff < 60 * 60 * 1000) {
         const minutes = Math.floor(diff / (60 * 1000));
-        return `${minutes}分钟前`;
+        return t.minutesAgo(minutes);
     }
 
     // 24小时内
     if (diff < 24 * 60 * 60 * 1000) {
         const hours = Math.floor(diff / (60 * 60 * 1000));
-        return `${hours}小时前`;
+        return t.hoursAgo(hours);
     }
 
     // 更早
-    return date.toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'});
+    return date.toLocaleDateString(t.lang, {month: 'numeric', day: 'numeric'});
 }
 
 export default function GraphPanel({
@@ -74,25 +76,26 @@ export default function GraphPanel({
                                        onToggle,
                                        onDelete,
                                    }: GraphPanelProps) {
+    const t = useUi();
     return (
         <div style={{height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column'}}>
             {/* 头部 */}
             <div style={{padding: '12px 0', borderBottom: '1px solid var(--border-subtle)'}}>
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                    <Text strong>自动化规则</Text>
+                    <Text strong>{t.automations}</Text>
                     <Button
                         icon={<SyncOutlined/>}
                         size="small"
                         onClick={onRefresh}
                         loading={loading}
                     >
-                        刷新
+                        {t.refresh}
                     </Button>
                 </div>
                 {graphs.length > 0 && (
                     <div style={{marginTop: 8}}>
-                        <Tag color="success">启用: {graphs.filter(g => g.enable).length}</Tag>
-                        <Tag color="default">禁用: {graphs.filter(g => !g.enable).length}</Tag>
+                        <Tag color="success">{t.enabled}: {graphs.filter(g => g.enable).length}</Tag>
+                        <Tag color="default">{t.disabled}: {graphs.filter(g => !g.enable).length}</Tag>
                     </div>
                 )}
             </div>
@@ -106,7 +109,7 @@ export default function GraphPanel({
                 ) : graphs.length === 0 ? (
                     <div style={{padding: 24}}>
                         <Empty
-                            description="暂无自动化规则"
+                            description={t.noRules}
                             image={Empty.PRESENTED_IMAGE_SIMPLE}
                         />
                     </div>
@@ -144,7 +147,7 @@ export default function GraphPanel({
                                             {graph.name}
                                         </Text>
                                         <Tag color={graph.enable ? 'success' : 'default'}>
-                                            {graph.enable ? '启用' : '禁用'}
+                                            {graph.enable ? t.enabled : t.disabled}
                                         </Tag>
                                     </div>
 
@@ -158,7 +161,7 @@ export default function GraphPanel({
                                         <Space size={4}>
                                             <ClockCircleOutlined style={{fontSize: 11, color: '#8c8c8c'}}/>
                                             <Text type="secondary" style={{fontSize: 11}}>
-                                                {formatTime(graph.lastUpdateTime)}
+                                                {formatTime(t, graph.lastUpdateTime)}
                                             </Text>
                                         </Space>
                                     </div>
@@ -167,14 +170,15 @@ export default function GraphPanel({
                                         <Space size={8}>
                                             <Switch
                                                 size="small"
+                                                aria-label={t.toggleRule(graph.name)}
                                                 checked={graph.enable}
                                                 onChange={(checked) => onToggle(graph.id, checked)}
                                             />
                                             <Popconfirm
-                                                title="确定删除此规则？"
+                                                title={t.confirmDeleteRule}
                                                 onConfirm={() => onDelete(graph.id)}
-                                                okText="删除"
-                                                cancelText="取消"
+                                                okText={t.remove}
+                                                cancelText={t.cancel}
                                             >
                                                 <Button
                                                     type="text"
@@ -182,7 +186,7 @@ export default function GraphPanel({
                                                     danger
                                                     icon={<DeleteOutlined/>}
                                                 >
-                                                    删除
+                                                    {t.remove}
                                                 </Button>
                                             </Popconfirm>
                                         </Space>

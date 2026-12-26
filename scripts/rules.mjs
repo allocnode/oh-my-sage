@@ -17,6 +17,7 @@
  *   node scripts/rules.mjs call <工具名> [JSON参数]          直接调用任意 MCP 工具
  */
 
+import { cliText } from "./native-artifact.mjs";
 import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -44,7 +45,7 @@ function parseArgs(argv) {
 
 async function connect() {
   const url = process.env.OH_MY_SAGE_URL;
-  if (!url) fail("请设置 OH_MY_SAGE_URL，例如 http://127.0.0.1:3790/mcp");
+  if (!url) fail(cliText("请设置 OH_MY_SAGE_URL，例如 http://127.0.0.1:3790/mcp", "Set OH_MY_SAGE_URL, for example http://127.0.0.1:3790/mcp"));
   const token = process.env.OH_MY_SAGE_TOKEN;
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
@@ -85,7 +86,7 @@ async function pull(client, ids, dir) {
   for (const id of targets) {
     const data = await callTool(client, "mijia_get_graph", { id, format: "text" });
     await writeFile(join(dir, `${id}.rule`), fileContent(data), "utf8");
-    console.log(`拉取 ${id} ${data.name}（${data.nodeCount} 个节点）`);
+    console.log(cliText("拉取 {0} {1}（{2} 个节点）", "Pulled {0} {1} ({2} nodes)", id, data.name, data.nodeCount));
   }
 }
 
@@ -94,13 +95,13 @@ async function push(client, files, dryRun) {
     const content = await readFile(file, "utf8");
     const id = HEADER_ID.exec(content)?.[1]?.trim();
     const baseHash = HEADER_BASE.exec(content)?.[1];
-    if (!id || !baseHash) fail(`${file} 缺少 # id 或 # base 文件头，请先 pull`);
+    if (!id || !baseHash) fail(cliText("{0} 缺少 # id 或 # base 文件头，请先 pull", "Missing # id or # base header in {0}. Run pull first.", file));
     const data = await callTool(client, "mijia_put_graph_text", { id, baseHash, text: stripHeader(content), dryRun: Boolean(dryRun) });
     console.log(`${file}: ${data.message}`);
-    if (data.added?.length) console.log(`  新增: ${data.added.join(", ")}`);
-    if (data.changed?.length) console.log(`  修改: ${data.changed.join(", ")}`);
-    if (data.removed?.length) console.log(`  删除: ${data.removed.join(", ")}`);
-    if (data.noteChanged) console.log("  备注已更新");
+    if (data.added?.length) console.log(cliText("  新增: {0}", "  Added: {0}", data.added.join(", ")));
+    if (data.changed?.length) console.log(cliText("  修改: {0}", "  Changed: {0}", data.changed.join(", ")));
+    if (data.removed?.length) console.log(cliText("  删除: {0}", "  Removed: {0}", data.removed.join(", ")));
+    if (data.noteChanged) console.log(cliText("  备注已更新", "  Note updated"));
     if (!dryRun && data.text) await writeFile(file, fileContent(data), "utf8");
   }
 }
@@ -113,29 +114,40 @@ async function status(client, dir) {
     const baseHash = HEADER_BASE.exec(content)?.[1];
     if (!id) continue;
     const data = await callTool(client, "mijia_get_graph", { id, ifNoneMatch: baseHash });
-    console.log(`${data.unchanged ? "一致" : "网关已变化"}  ${name}`);
+    console.log(`${data.unchanged ? cliText("一致", "In sync") : cliText("网关已变化", "Gateway changed")}  ${name}`);
   }
 }
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
+  if (command === "--help" || command === "-h") {
+    console.log(cliText(
+      "米家极客版规则文件。设置 OH_MY_SAGE_URL 和可选的 OH_MY_SAGE_TOKEN，语言由 OH_MY_SAGE_LANG 指定。",
+      "Xiaomi Home rule files. Set OH_MY_SAGE_URL and optionally OH_MY_SAGE_TOKEN. Select a language with OH_MY_SAGE_LANG."
+    ));
+    console.log("node scripts/rules.mjs pull [ID...] [--dir PATH]\n"
+      + "node scripts/rules.mjs status [--dir PATH]\n"
+      + "node scripts/rules.mjs push FILE... [--dry-run]\n"
+      + "node scripts/rules.mjs call TOOL [JSON]");
+    return;
+  }
   const { positional, flags } = parseArgs(rest);
   const dir = resolve(flags.dir || "rules");
-  if (!command) fail("用法见文件头注释：pull | push | status | call");
+  if (!command) fail(cliText("用法见文件头注释：pull | push | status | call", "Usage: node scripts/rules.mjs pull | push | status | call"));
   const client = await connect();
   try {
     if (command === "pull") await pull(client, positional, dir);
     else if (command === "push") {
-      if (positional.length === 0) fail("push 需要至少一个 .rule 文件");
+      if (positional.length === 0) fail(cliText("push 需要至少一个 .rule 文件", "push requires at least one .rule file"));
       await push(client, positional, flags.dryRun);
     } else if (command === "status") await status(client, dir);
     else if (command === "call") {
       const [name, json] = positional;
-      if (!name) fail("call 需要工具名");
+      if (!name) fail(cliText("call 需要工具名", "call requires a tool name"));
       const result = await client.callTool({ name, arguments: json ? JSON.parse(json) : {} });
       process.stdout.write(`${(result.content || []).map((item) => item.text || "").join("\n")}\n`);
       if (result.isError) process.exitCode = 1;
-    } else fail(`未知命令 ${command}`);
+    } else fail(cliText("未知命令 {0}", "Unknown command {0}", command));
   } finally {
     await client.close();
   }

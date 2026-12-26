@@ -57,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmake \
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY src/i18n/mcp-catalog.json ./src/i18n/mcp-catalog.json
 COPY tests/fixtures/mcp/catalog.json ./tests/fixtures/mcp/catalog.json
 RUN cargo build --release --locked --bin mijia-geek-mcp
 

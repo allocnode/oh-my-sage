@@ -1,3 +1,5 @@
+use crate::language::msg;
+use crate::localized_format;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -105,7 +107,10 @@ pub fn edited_fields(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             issues.push(error(
                 node,
                 "invalid_id",
-                "新增节点 ID 只能包含英文字母和数字",
+                msg(
+                    "新增节点 ID 只能包含英文字母和数字",
+                    "New node IDs must contain only ASCII letters and digits",
+                ),
             ));
         }
         if let Some(pos) = node["cfg"].get("pos")
@@ -125,7 +130,10 @@ pub fn edited_fields(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                 issues.push(error(
                     node,
                     "invalid_position",
-                    "卡片需要有效的 x、y 和正数尺寸",
+                    msg(
+                        "卡片需要有效的 x、y 和正数尺寸",
+                        "Cards require valid x and y coordinates and positive dimensions",
+                    ),
                 ));
             }
         }
@@ -135,7 +143,14 @@ pub fn edited_fields(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
         }
         match node["type"].as_str() {
             Some("statusLast" | "eventSequence") if !whole(&p["timeout"], true) => {
-                issues.push(error(node, "invalid_duration", "需要大于 0 的整数毫秒数"))
+                issues.push(error(
+                    node,
+                    "invalid_duration",
+                    msg(
+                        "需要大于 0 的整数毫秒数",
+                        "Expected a positive whole number of milliseconds",
+                    ),
+                ))
             }
             Some(kind @ ("delay" | "loop")) => {
                 let key = if kind == "delay" {
@@ -146,7 +161,11 @@ pub fn edited_fields(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                 if let Some(value) = p.get(key)
                     && !whole(value, kind == "loop")
                 {
-                    issues.push(error(node, "invalid_duration", "无效时长"));
+                    issues.push(error(
+                        node,
+                        "invalid_duration",
+                        msg("无效时长", "Invalid duration"),
+                    ));
                 }
             }
             _ => (),
@@ -171,7 +190,7 @@ pub fn edited_fields(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             issues.push(error(
                 node,
                 "invalid_time",
-                "请检查时分秒、经纬度和日出日落的整数分钟偏移",
+                msg("请检查时分秒、经纬度和日出日落的整数分钟偏移", "Check time, latitude, longitude and the sunrise or sunset offset in whole minutes"),
             ));
         }
         if let Some(filter) = p.get("filter")
@@ -190,7 +209,7 @@ pub fn edited_fields(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             issues.push(error(
                 node,
                 "invalid_day_filter",
-                "请检查日期过滤条件：星期编号为 0 到 6，day 与 inHoliday 不能同时出现",
+                msg("请检查日期过滤条件：星期编号为 0 到 6，day 与 inHoliday 不能同时出现", "Check the date filter. Weekdays use 0 through 6. Do not combine day and inHoliday."),
             ));
         }
     }
@@ -209,7 +228,11 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
     let mut map = HashMap::new();
     for node in nodes {
         if map.insert(id(node), node).is_some() {
-            issues.push(error(node, "duplicate_id", "节点 ID 重复"));
+            issues.push(error(
+                node,
+                "duplicate_id",
+                msg("节点 ID 重复", "Duplicate node ID"),
+            ));
         }
     }
     let mut incoming: HashMap<&str, Vec<(String, &Value)>> = HashMap::new();
@@ -222,7 +245,10 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                     issues.push(error(
                         node,
                         "invalid_format",
-                        format!("outputs.{port} 的目标必须是 节点ID.端口名"),
+                        localized_format!(
+                            "outputs.{port} 的目标必须是 节点ID.端口名",
+                            "Targets of outputs.{port} must use nodeId.portName"
+                        ),
                     ));
                     continue;
                 };
@@ -231,12 +257,19 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                     issues.push(error(
                         node,
                         "ambiguous_target",
-                        format!("连线 {target} 无法唯一确定目标节点和端口"),
+                        localized_format!(
+                            "连线 {target} 无法唯一确定目标节点和端口",
+                            "Link {target} does not uniquely identify a target node and port"
+                        ),
                     ));
                     continue;
                 }
                 if !map.contains_key(to) {
-                    issues.push(error(node, "target_not_found", format!("节点 {to} 不存在")));
+                    issues.push(error(
+                        node,
+                        "target_not_found",
+                        localized_format!("节点 {to} 不存在", "Node {to} does not exist"),
+                    ));
                     continue;
                 }
                 let sources = incoming.entry(target).or_insert_with(|| {
@@ -256,11 +289,18 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             issues.push(error(
                 node,
                 "invalid_id",
-                "新增节点 ID 只能包含英文字母和数字",
+                msg(
+                    "新增节点 ID 只能包含英文字母和数字",
+                    "New node IDs must contain only ASCII letters and digits",
+                ),
             ));
         }
         let Some(kind) = node["type"].as_str().filter(|s| !s.is_empty()) else {
-            issues.push(error(node, "missing_type", "缺少 type"));
+            issues.push(error(
+                node,
+                "missing_type",
+                msg("缺少 type", "Missing type"),
+            ));
             continue;
         };
         for (key, code) in [
@@ -269,7 +309,11 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             ("outputs", "missing_outputs"),
         ] {
             if !node[key].is_object() {
-                issues.push(error(node, code, format!("缺少 {key} 对象")));
+                issues.push(error(
+                    node,
+                    code,
+                    localized_format!("缺少 {key} 对象", "Missing {key} object"),
+                ));
             }
         }
         let Some(outputs) = node["outputs"].as_object() else {
@@ -277,32 +321,55 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
         };
         for v in outputs.values() {
             if !v.is_array() {
-                issues.push(error(node, "invalid_output", "outputs 必须是数组"));
+                issues.push(error(
+                    node,
+                    "invalid_output",
+                    msg("outputs 必须是数组", "outputs must be an array"),
+                ));
             }
         }
         let Some(inputs) = node["inputs"].as_object() else {
             continue;
         };
         if (state(kind) || kind == "deviceInput") && !inputs.is_empty() {
-            issues.push(error(node, "state_has_inputs", "源节点不能有输入"));
+            issues.push(error(
+                node,
+                "state_has_inputs",
+                msg("源节点不能有输入", "Source nodes cannot have inputs"),
+            ));
         }
         match kind {
             "nop" => {
                 if !inputs.is_empty() {
-                    issues.push(error(node, "nop_has_inputs", "备注不接收输入"));
+                    issues.push(error(
+                        node,
+                        "nop_has_inputs",
+                        msg("备注不接收输入", "Note cards cannot accept inputs"),
+                    ));
                 }
                 if outputs
                     .values()
                     .any(|v| v.as_array().is_some_and(|values| !values.is_empty()))
                 {
-                    issues.push(error(node, "nop_has_outputs", "备注不能连接下游节点"));
+                    issues.push(error(
+                        node,
+                        "nop_has_outputs",
+                        msg(
+                            "备注不能连接下游节点",
+                            "Note cards cannot have outgoing links",
+                        ),
+                    ));
                 }
                 if notes::plain(&node["cfg"]["contents"]).trim().is_empty() {
-                    issues.push(warn(node, "nop_empty", "备注内容为空"));
+                    issues.push(warn(node, "nop_empty", msg("备注内容为空", "Empty note")));
                 }
             }
             "loop" if !inputs.contains_key("start") || !inputs.contains_key("stop") => {
-                issues.push(error(node, "loop_wrong_inputs", "loop 需要 start 和 stop"))
+                issues.push(error(
+                    node,
+                    "loop_wrong_inputs",
+                    msg("loop 需要 start 和 stop", "loop requires start and stop"),
+                ))
             }
             "condition" => {
                 for (port, code) in [
@@ -310,31 +377,52 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                     ("condition", "cond_no_condition"),
                 ] {
                     if !incoming.contains_key(format!("{name}.{port}").as_str()) {
-                        issues.push(error(node, code, format!("condition {port} 无信号来源")));
+                        issues.push(error(
+                            node,
+                            code,
+                            localized_format!(
+                                "condition {port} 无信号来源",
+                                "condition {port} has no signal source"
+                            ),
+                        ));
                     }
                 }
             }
             "varGet" | "deviceGet" | "deviceGetSetVar" => {
                 if !outputs.contains_key("output") {
-                    issues.push(error(node, "missing_output", "缺少 output"));
+                    issues.push(error(
+                        node,
+                        "missing_output",
+                        msg("缺少 output", "Missing output"),
+                    ));
                 }
                 if kind != "deviceGetSetVar" && !outputs.contains_key("output2") {
-                    issues.push(error(node, "missing_output2", "缺少 output2"));
+                    issues.push(error(
+                        node,
+                        "missing_output2",
+                        msg("缺少 output2", "Missing output2"),
+                    ));
                 }
             }
-            "delay" if !inputs.contains_key("input") => {
-                issues.push(error(node, "delay_wrong_input", "delay 需要 input"))
-            }
+            "delay" if !inputs.contains_key("input") => issues.push(error(
+                node,
+                "delay_wrong_input",
+                msg("delay 需要 input", "delay requires input"),
+            )),
             "timeRange" => {
                 if outputs.contains_key("output2") {
-                    issues.push(error(node, "tr_has_output2", "timeRange 没有 output2"));
+                    issues.push(error(
+                        node,
+                        "tr_has_output2",
+                        msg("timeRange 没有 output2", "timeRange has no output2"),
+                    ));
                 }
                 for (port, wire) in links(node) {
                     if port == "output" && !valid_range_target(wire, &map) {
                         issues.push(error(
                             node,
                             "tr_wrong_target",
-                            format!("timeRange.output 只能连 condition.condition，或经 logicOr/logicAnd/logicNot 连到 condition.condition / deviceOutput.trigger，当前连到 \"{wire}\""),
+                            localized_format!("timeRange.output 只能连 condition.condition，或经 logicOr/logicAnd/logicNot 连到 condition.condition / deviceOutput.trigger，当前连到 \"{wire}\"", "timeRange.output must connect to condition.condition, or through logicOr, logicAnd or logicNot to condition.condition or deviceOutput.trigger. Current link: \"{wire}\""),
                         ));
                     }
                 }
@@ -352,7 +440,10 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                     issues.push(error(
                         node,
                         "output2_to_state",
-                        format!("output2 不能连到状态源 {to}"),
+                        localized_format!(
+                            "output2 不能连到状态源 {to}",
+                            "output2 cannot connect to state source {to}"
+                        ),
                     ));
                 }
             }
@@ -360,7 +451,11 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
         if matches!(kind, "deviceInputSetVar" | "deviceGetSetVar")
             && matches!(node["props"]["dtype"].as_str(), Some("int" | "float"))
         {
-            issues.push(warn(node, "var_dtype", "数值变量应使用 number"));
+            issues.push(warn(
+                node,
+                "var_dtype",
+                msg("数值变量应使用 number", "Use number for numeric variables"),
+            ));
         }
     }
     for wire in order {
@@ -382,7 +477,10 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             issues.push(error(
                 node,
                 code,
-                format!("{source} → {wire}：没有可接收的输入端口 \"{port}\""),
+                localized_format!(
+                    "{source} → {wire}：没有可接收的输入端口 \"{port}\"",
+                    "{source} → {wire}: no matching input port \"{port}\""
+                ),
             ));
         }
         if source_only {
@@ -392,7 +490,7 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
             issues.push(warn(
                 node,
                 "multiple_incoming",
-                format!("{wire} 接了多条线，米家 App 可能无法编辑，请用 signalOr 汇合"),
+                localized_format!("{wire} 接了多条线，米家 App 可能无法编辑，请用 signalOr 汇合", "Multiple links to {wire} can prevent edits in Xiaomi Home. Combine them with signalOr."),
             ));
         }
         if kind == "statusLast" && port == "input" {
@@ -401,7 +499,10 @@ pub fn structure_for_edit(before: &[Value], nodes: &[Value]) -> Vec<Issue> {
                     issues.push(warn(
                         node,
                         "event_to_status_last",
-                        format!("{source} 是瞬时事件，无法保持状态"),
+                        localized_format!(
+                            "{source} 是瞬时事件，无法保持状态",
+                            "{source} is a momentary event and cannot retain state"
+                        ),
                     ));
                 }
             }

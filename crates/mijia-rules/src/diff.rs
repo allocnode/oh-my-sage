@@ -1,3 +1,4 @@
+use crate::localized_format;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -258,9 +259,11 @@ impl Changes {
                 if matches!(node["type"].as_str(), Some("timeRange" | "alarmClock"))
                     && node["props"].get("filter") != previous["props"].get("filter")
                 {
-                    changes.warnings.push(format!(
+                    changes.warnings.push(localized_format!(
                         "{name} 的日期过滤从 {} 改为 {}",
-                        previous["props"]["filter"], node["props"]["filter"]
+                        "Date filter for {name} changed from {} to {}",
+                        previous["props"]["filter"],
+                        node["props"]["filter"]
                     ));
                 }
             }

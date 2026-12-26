@@ -1,10 +1,11 @@
 'use client';
 
 import React, {useState, useRef, useEffect, useCallback} from 'react';
-import {App, Input, Button, Space, Typography, Spin, Tag, Collapse} from 'antd';
+import {App, Grid, Input, Button, Space, Typography, Spin, Tag, Collapse} from 'antd';
 import {SendOutlined, LoadingOutlined, ToolOutlined, RobotOutlined, QuestionCircleOutlined, StopOutlined, RollbackOutlined, ThunderboltOutlined} from '@ant-design/icons';
 import Markdown from './Markdown';
 import {takeSseEvents} from './sse';
+import {useUi} from '@/i18n/ui';
 
 const {Text} = Typography;
 const {TextArea} = Input;
@@ -98,6 +99,8 @@ export default function Chat({
                                  onApiFailure,
                                  onTurnFinished,
                              }: ChatProps = {}) {
+    const t = useUi();
+    const compactInput = Grid.useBreakpoint().xs === true;
     const {message} = App.useApp();
     // 切换 Session 时父组件以 key 重建本组件，这里只需按初始消息初始化
     const [messages, setMessages] = useState<ChatMessage[]>(() => toChatMessages(initialMessages));
@@ -182,11 +185,11 @@ export default function Chat({
                     break;
                 case 'waiting_input': {
                     const opts = Array.isArray(output.options) ? output.options : [];
-                    if (opts.length > 0) setWaitingInput({question: output.question || '请选择', options: opts});
+                    if (opts.length > 0) setWaitingInput({question: output.question || t.choose, options: opts});
                     break;
                 }
                 case 'error':
-                    message.error(output.error || '发生错误');
+                    message.error(output.error || t.error);
                     break;
             }
         };
@@ -196,7 +199,7 @@ export default function Chat({
             try {
                 handleOutput(JSON.parse(data) as AgentOutput);
             } catch (parseError) {
-                console.warn('流式数据解析失败:', data, parseError);
+                console.warn(t.streamParseFailed, data, parseError);
             }
         };
 
@@ -230,7 +233,7 @@ export default function Chat({
             }
 
             const reader = response.body?.getReader();
-            if (!reader) throw new Error('无法读取响应流');
+            if (!reader) throw new Error(t.streamFailed);
 
             const decoder = new TextDecoder();
             let buffer = '';
@@ -284,7 +287,7 @@ export default function Chat({
             if (error.name === 'AbortError') return;
             setInput(messageText);
             setMessages(prev => prev.filter(m => m.id !== userMessage.id));
-            message.error('发送失败: ' + error.message);
+            message.error(t.sendFailed + ' ' + error.message);
         } finally {
             abortControllerRef.current = null;
             setIsLoading(false);
@@ -294,7 +297,7 @@ export default function Chat({
             }
             if (streamStarted) onTurnFinished?.(currentToolCalls);
         }
-    }, [isLoading, currentSessionId, onSessionCreated, onApiFailure, onTurnFinished, message]);
+    }, [isLoading, currentSessionId, onSessionCreated, onApiFailure, onTurnFinished, message, t]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -363,7 +366,7 @@ export default function Chat({
                                 key: '1',
                                 label: (
                                     <div style={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6}}>
-                                        <span style={{fontSize: 12, color: 'var(--text-muted)'}}>执行过程</span>
+                                        <span style={{fontSize: 12, color: 'var(--text-muted)'}}>{t.steps}</span>
                                         {toolCalls.map((tc, i) => (
                                             <Tag key={`${msg.id}-tc-${i}`} color={tc.success ? 'success' : 'error'}>{tc.tool}</Tag>
                                         ))}
@@ -373,7 +376,7 @@ export default function Chat({
                                     <div style={{fontSize: 12}}>
                                         {msg.process!.thinking && (
                                             <div style={{marginBottom: 8}}>
-                                                <div style={{color: 'var(--text-muted)', marginBottom: 4, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1}}>思考</div>
+                                                <div style={{color: 'var(--text-muted)', marginBottom: 4, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1}}>{t.reasoning}</div>
                                                 <div style={{
                                                     padding: 10, borderRadius: 'var(--radius-sm)',
                                                     background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.15)',
@@ -481,7 +484,7 @@ export default function Chat({
                                 label: (
                                     <div style={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6}}>
                                         <Spin indicator={<LoadingOutlined style={{fontSize: 12, color: '#818cf8'}} spin/>}/>
-                                        <span style={{fontSize: 12, color: 'var(--text-muted)'}}>执行中</span>
+                                        <span style={{fontSize: 12, color: 'var(--text-muted)'}}>{t.running}</span>
                                         {toolCalls.map((tc, i) => (
                                             <Tag key={i} color={tc.success ? 'success' : 'processing'}>{tc.tool}</Tag>
                                         ))}
@@ -551,11 +554,11 @@ export default function Chat({
                     }}>
                         <RobotOutlined style={{fontSize: 14, color: '#fff'}}/>
                     </div>
-                    <Text strong style={{color: 'var(--text-bright)', fontSize: 14}}>智者</Text>
+                    <Text strong style={{color: 'var(--text-bright)', fontSize: 14}}>{t.assistant}</Text>
                     {isLoading && (
                         <div style={{display: 'flex', alignItems: 'center', gap: 6}}>
                             <Spin indicator={<LoadingOutlined style={{fontSize: 13, color: '#818cf8'}} spin/>}/>
-                            <Text style={{fontSize: 12, color: 'var(--text-muted)'}}>思考中...</Text>
+                            <Text style={{fontSize: 12, color: 'var(--text-muted)'}}>{t.thinking}</Text>
                         </div>
                     )}
                 </Space>
@@ -578,14 +581,14 @@ export default function Chat({
                             <RobotOutlined style={{fontSize: 32, color: '#fff'}}/>
                         </div>
                         <div className="gradient-text" style={{fontSize: 22, fontWeight: 700, marginBottom: 8}}>
-                            你好！我是智者
+                            {t.welcome}
                         </div>
                         <Text style={{color: 'var(--text-muted)', fontSize: 14, display: 'block', marginBottom: 28}}>
-                            米家自动化极客版 AI 助手
+                            {t.assistantIntro}
                         </Text>
                         <Space direction="vertical" size={10}>
                             <Button
-                                onClick={() => sendMessage('帮我查看设备状态')}
+                                onClick={() => sendMessage(t.checkPrompt)}
                                 style={{
                                     background: 'var(--bg-surface)',
                                     border: '1px solid var(--border-default)',
@@ -595,10 +598,10 @@ export default function Chat({
                                     height: 'auto',
                                 }}
                             >
-                                查看设备状态
+                                {t.checkDevices}
                             </Button>
                             <Button
-                                onClick={() => sendMessage('帮我创建自动化规则')}
+                                onClick={() => sendMessage(t.createPrompt)}
                                 style={{
                                     background: 'var(--bg-surface)',
                                     border: '1px solid var(--border-default)',
@@ -608,7 +611,7 @@ export default function Chat({
                                     height: 'auto',
                                 }}
                             >
-                                创建自动化规则
+                                {t.createRule}
                             </Button>
                         </Space>
                     </div>
@@ -635,7 +638,7 @@ export default function Chat({
                                             onClick={() => handleReset(msg.seq!, msg.content)}
                                             style={{fontSize: 11, color: 'var(--text-muted)', padding: '0 6px'}}
                                         >
-                                            重做
+                                            {t.redo}
                                         </Button>
                                     </div>
                                 )}
@@ -661,7 +664,7 @@ export default function Chat({
                             <div style={{marginBottom: 14}}>
                                 <Space style={{marginBottom: 8}}>
                                     <QuestionCircleOutlined style={{color: '#818cf8'}}/>
-                                    <Text strong style={{fontSize: 14, color: 'var(--text-bright)'}}>需要你的选择</Text>
+                                    <Text strong style={{fontSize: 14, color: 'var(--text-bright)'}}>{t.choiceNeeded}</Text>
                                 </Space>
                                 <div className="markdown-content">{renderMarkdown(waitingInput.question)}</div>
                             </div>
@@ -687,7 +690,7 @@ export default function Chat({
                             ))}
                         </div>
                         <Text style={{fontSize: 12, color: 'var(--text-muted)', display: 'block', marginTop: 10}}>
-                            也可直接输入自定义回复
+                            {t.customReply}
                         </Text>
                     </div>
                 )}
@@ -704,7 +707,8 @@ export default function Chat({
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            placeholder={waitingInput ? "选择上方选项，或输入自定义回复..." : "输入消息... (Enter 发送, Shift+Enter 换行)"}
+                            aria-label={waitingInput ? t.replyPlaceholder : t.messagePlaceholder}
+                            placeholder={waitingInput ? t.replyPlaceholder : compactInput ? t.shortPlaceholder : t.messagePlaceholder}
                             autoSize={{minRows: 1, maxRows: 4}}
                             disabled={isLoading && !waitingInput}
                             style={{
@@ -728,7 +732,7 @@ export default function Chat({
                                     color: '#ef4444',
                                 }}
                             >
-                                停止
+                                {t.stop}
                             </Button>
                         ) : (
                             <Button
@@ -741,7 +745,7 @@ export default function Chat({
                                     height: 40,
                                 }}
                             >
-                                发送
+                                {t.send}
                             </Button>
                         )}
                     </Space.Compact>

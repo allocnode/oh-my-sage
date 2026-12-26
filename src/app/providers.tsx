@@ -3,16 +3,19 @@
 import React from 'react';
 import {ConfigProvider, App, theme as antdTheme} from 'antd';
 import zhCN from 'antd/locale/zh_CN';
+import enUS from 'antd/locale/en_US';
+import type {Locale} from '@/i18n/locale';
+import {UiLocale} from '@/i18n/ui';
 import {AntdRegistry} from '@ant-design/nextjs-registry';
 
 /**
  * 客户端 Provider：Ant Design 样式注册（服务端渲染时把首屏样式写进 HTML，避免无样式闪烁）、主题、App 上下文
  */
-export default function Providers({children}: { children: React.ReactNode }) {
+export default function Providers({children, locale}: {children: React.ReactNode; locale: Locale}) {
     return (
         <AntdRegistry hashPriority="high">
             <ConfigProvider
-                locale={zhCN}
+                locale={locale === 'en' ? enUS : zhCN}
                 theme={{
                     algorithm: antdTheme.darkAlgorithm,
                     token: {
@@ -58,7 +61,9 @@ export default function Providers({children}: { children: React.ReactNode }) {
                     },
                 }}
             >
-                <App>{children}</App>
+                <UiLocale.Provider value={locale}>
+                    <App>{children}</App>
+                </UiLocale.Provider>
             </ConfigProvider>
         </AntdRegistry>
     );

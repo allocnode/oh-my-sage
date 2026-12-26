@@ -1,3 +1,4 @@
+import { mcpText } from "../../i18n/mcp.js";
 /**
  * Core - 备注节点（nop）富文本与 Markdown 互转
  *
@@ -112,7 +113,7 @@ export function markdownToLines(md: string): NoteLine[] {
             text = text.replace(/^\d+\. /, '');
         }
         const parts = text.split('**');
-        if (parts.length % 2 === 0) throw new Error(`备注粗体标记 ** 不成对：${raw}`);
+        if (parts.length % 2 === 0) throw new Error(mcpText("备注粗体标记 ** 不成对：{0}", raw));
         const runs = parts.map((part, index) => ({ text: part, bold: index % 2 === 1 }));
         lines.push({ runs: mergeRuns(runs), ...(list ? { list } : {}) });
     }
@@ -177,10 +178,10 @@ export function applyNoteOperations(md: string, operations: NoteOperation[]): st
             continue;
         }
         if (operation.replace !== undefined) {
-            if (operation.with === undefined) throw new Error('备注 replace 需要同时提供 with');
-            if (operation.replace === '') throw new Error('备注 replace 不能是空字符串');
+            if (operation.with === undefined) throw new Error(mcpText("备注 replace 需要同时提供 with"));
+            if (operation.replace === '') throw new Error(mcpText("备注 replace 不能是空字符串"));
             const count = text.split(operation.replace).length - 1;
-            if (count !== 1) throw new Error(`备注中「${operation.replace}」出现 ${count} 次，必须恰好 1 次`);
+            if (count !== 1) throw new Error(mcpText("备注中「{0}」出现 {1} 次，必须恰好 1 次", operation.replace, count));
             // 用函数替换，避免 with 中的 $&、$1 等被当作替换模式
             const replacement = operation.with;
             text = text.replace(operation.replace, () => replacement);
@@ -206,7 +207,7 @@ export function applyNoteOperations(md: string, operations: NoteOperation[]): st
             text = lines.join('\n');
             continue;
         }
-        throw new Error('备注操作必须是 set、replace、changelog 或 append 之一');
+        throw new Error(mcpText("备注操作必须是 set、replace、changelog 或 append 之一"));
     }
     return text;
 }

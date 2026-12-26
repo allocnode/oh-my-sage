@@ -14,6 +14,50 @@ TOKEN=""
 NAME="oh-my-sage-mcp"
 UNINSTALL=0
 
+# Use the same language precedence as the MCP launcher, including Bash 3.2 on macOS.
+installer_language() {
+  local override="${OH_MY_SAGE_LANG:-}" preferred="${LANGUAGE:-}" locale code
+  case "${override%%[-_.@]*}" in
+    [zZ][hH]) echo zh; return ;;
+    [eE][nN]) echo en; return ;;
+  esac
+  locale="${LC_ALL:-${LC_MESSAGES:-${preferred%%:*}}}"
+  locale="${locale:-${LANG:-}}"
+  if [ -z "$locale" ] && [[ "${OSTYPE:-}" == darwin* ]]; then
+    locale="$(defaults read -g AppleLocale 2>/dev/null || true)"
+  fi
+  code="${locale%%[-_.@]*}"
+  case "$code" in
+    [zZ][hH]) echo zh ;;
+    [a-zA-Z][a-zA-Z]|[a-zA-Z][a-zA-Z][a-zA-Z]) echo en ;;
+    *) echo zh ;;
+  esac
+}
+LANGUAGE_CHOICE="$(installer_language)"
+say() {
+  if [ "$LANGUAGE_CHOICE" = en ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi
+}
+
+usage() {
+  if [ "$LANGUAGE_CHOICE" = en ]; then
+    cat <<'HELP'
+Install the local oh-my-sage MCP service for the current user.
+Uses launchd on macOS or systemd --user on Linux. Listens only on 127.0.0.1.
+  bash install-local.sh [-g http://<hub IP>] [-p port] [-t token] [-n service-name]
+  bash install-local.sh -u [-n service-name]   # uninstall
+Use OH_MY_SAGE_LANG=zh or en to override the system language.
+HELP
+  else
+    cat <<'HELP'
+为当前用户安装 oh-my-sage 本机常驻服务，仅监听 127.0.0.1。
+macOS 使用 launchd，Linux 使用 systemd --user。
+  bash install-local.sh [-g http://<网关 IP>] [-p 端口] [-t 访问密码] [-n 服务名]
+  bash install-local.sh -u [-n 服务名]   # 卸载
+默认跟随系统语言，也可将 OH_MY_SAGE_LANG 设为 zh 或 en。
+HELP
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     -g|--gateway) GATEWAY_URL="$2"; shift 2 ;;
@@ -21,8 +65,8 @@ while [ $# -gt 0 ]; do
     -t|--token) TOKEN="$2"; shift 2 ;;
     -n|--name) NAME="$2"; shift 2 ;;
     -u|--uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
-    *) echo "未知参数: $1" >&2; exit 1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) say "未知参数: $1" "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
@@ -43,14 +87,14 @@ if [ "$UNINSTALL" = 1 ]; then
     rm -f "$UNIT"
     systemctl --user daemon-reload
   fi
-  echo "已卸载 $NAME"
+  say "已卸载 $NAME" "Uninstalled $NAME"
   exit 0
 fi
 
 # ==================== 前置检查 ====================
-[ -f "$ENTRY" ] || { echo "未找到 $ENTRY。从仓库安装时请先执行 npm run build:mcp；也可以 npm install -g oh-my-sage-mcp 后运行包里的这个脚本" >&2; exit 1; }
-NODE="$(command -v node)" || { echo "未找到 node" >&2; exit 1; }
-[ -n "$GATEWAY_URL" ] || echo "提示：未设置 -g 网关地址，首次调用 mijia_auth 时需要传 gateway_url" >&2
+[ -f "$ENTRY" ] || { say "未找到 $ENTRY。从仓库安装时请先执行 npm run build:mcp；也可以 npm install -g oh-my-sage-mcp 后运行包里的这个脚本" "Cannot find $ENTRY. Run npm run build:mcp at the repository root or install oh-my-sage-mcp globally with npm and run its bundled installer." >&2; exit 1; }
+NODE="$(command -v node)" || { say "未找到 node" "Node.js not found" >&2; exit 1; }
+[ -n "$GATEWAY_URL" ] || say "提示：未设置 -g 网关地址，首次调用 mijia_auth 时需要传 gateway_url" "No -g address provided. Pass gateway_url when calling mijia_auth for the first time." >&2
 
 # ==================== 注册服务 ====================
 if [ "$OS" = Darwin ]; then
@@ -109,7 +153,7 @@ EOF
   systemctl --user daemon-reload
   systemctl --user enable "$NAME.service"
   systemctl --user restart "$NAME.service"
-  echo "提示：如需未登录时也运行，执行 loginctl enable-linger $USER"
+  say "提示：如需未登录时也运行，执行 loginctl enable-linger $USER" "To run the service while signed out, use loginctl enable-linger $USER"
 fi
 
 # ==================== 健康检查 ====================
@@ -118,8 +162,8 @@ for _ in $(seq 1 20); do
   if curl -fsS "$URL/healthz" >/dev/null 2>&1; then OK=1; break; fi
   sleep 0.5
 done
-[ "${OK:-0}" = 1 ] || { echo "服务未在 $URL/healthz 响应，请查看日志" >&2; exit 1; }
-echo "已启动：$URL/mcp"
+[ "${OK:-0}" = 1 ] || { say "服务未在 $URL/healthz 响应，请查看日志" "The service did not respond at $URL/healthz. Check the logs." >&2; exit 1; }
+say "已启动：$URL/mcp" "Started $URL/mcp"
 
 # ==================== 客户端配置 ====================
 HEADERS=""
@@ -127,7 +171,7 @@ HEADERS=""
       \"headers\": { \"Authorization\": \"Bearer $TOKEN\" }"
 cat <<EOF
 
-客户端配置（Streamable HTTP，通用 mcpServers 写法）：
+$(say '客户端配置（Streamable HTTP，通用 mcpServers 写法）：' 'Client configuration (Streamable HTTP, mcpServers format)')
 {
   "mcpServers": {
     "oh-my-sage": {
@@ -136,7 +180,7 @@ cat <<EOF
   }
 }
 
-示例：OpenCode（opencode.json，使用自己的 mcp 键）：
+$(say '示例：OpenCode（opencode.json，使用自己的 mcp 键）：' 'OpenCode example (opencode.json, mcp key)')
 {
   "mcp": {
     "oh-my-sage": {

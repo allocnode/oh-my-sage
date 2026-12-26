@@ -3,6 +3,7 @@
  * 封装 ECJPAKE + AES-GCM + WebSocket 通信
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import WebSocket from 'ws';
 import crypto from 'crypto';
 import {deflateRawSync, inflateRawSync} from 'zlib';
@@ -383,7 +384,7 @@ export class GatewayClient {
     private authRejectedError(responseType: number): Error {
         if (responseType === DATA_TYPE.ERROR) {
             return new Error(
-                '登录码已被使用或无效，请重新获取一个新的登录码后再试（登录码是一次性的，每次连接都需要新的登录码）。'
+                mcpText("登录码已被使用或无效，请重新获取一个新的登录码后再试（登录码是一次性的，每次连接都需要新的登录码）。")
             );
         }
         return new Error(`Unexpected response type: ${responseType}`);

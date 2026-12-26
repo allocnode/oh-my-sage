@@ -9,6 +9,7 @@ import GraphPanel from '@/components/GraphPanel';
 import SessionPanel from '@/components/SessionPanel';
 import LoginPage from '@/components/LoginPage';
 import {hasWriteToolCall} from '@/components/writeTools';
+import {useUi} from '@/i18n/ui';
 
 const {Header, Sider, Content} = Layout;
 const {Text} = Typography;
@@ -48,6 +49,7 @@ async function readJson(response: Response): Promise<any> {
 }
 
 export default function HomePage() {
+    const t = useUi();
     const {message} = App.useApp();
     const screens = Grid.useBreakpoint();
     // lg 以下（含首次渲染断点未知时）用抽屉显示侧栏和会话列表
@@ -84,17 +86,17 @@ export default function HomePage() {
         if (status === 401 && body?.authRequired) {
             setNeedToken(true);
             setPhase('login');
-            message.warning('需要访问令牌');
+            message.warning(t.tokenRequired);
             return true;
         }
         if (body?.code === 'GATEWAY_NOT_CONNECTED') {
             setNeedToken(false);
             setPhase('login');
-            message.warning('网关连接已断开，请重新连接');
+            message.warning(t.disconnected);
             return true;
         }
         return false;
-    }, [message]);
+    }, [message, t]);
 
     const loadDevices = useCallback(async (force = false) => {
         setDevicesLoading(true);
@@ -105,14 +107,14 @@ export default function HomePage() {
                 setDevices(result.devices || []);
                 setStats(result.stats || {total: 0, online: 0, offline: 0, rooms: 0});
             } else if (!handleApiFailure(response.status, result)) {
-                message.error(result.message || result.error || '加载设备失败');
+                message.error(result.message || result.error || t.deviceLoadFailed);
             }
         } catch (error) {
-            message.error('加载设备失败: ' + String(error));
+            message.error(t.deviceLoadFailed + ' ' + String(error));
         } finally {
             setDevicesLoading(false);
         }
-    }, [handleApiFailure, message]);
+    }, [handleApiFailure, message, t]);
 
     const loadSessions = useCallback(async () => {
         setSessionsLoading(true);
@@ -125,11 +127,11 @@ export default function HomePage() {
                 handleApiFailure(response.status, result);
             }
         } catch (error) {
-            console.error('加载 Session 列表失败:', error);
+            console.error(t.chatsLoadFailed, error);
         } finally {
             setSessionsLoading(false);
         }
-    }, [handleApiFailure]);
+    }, [handleApiFailure, t]);
 
     const loadGraphs = useCallback(async () => {
         setGraphsLoading(true);
@@ -143,11 +145,11 @@ export default function HomePage() {
                 handleApiFailure(response.status, result);
             }
         } catch (error) {
-            console.error('加载规则列表失败:', error);
+            console.error(t.rulesLoadFailed, error);
         } finally {
             setGraphsLoading(false);
         }
-    }, [handleApiFailure]);
+    }, [handleApiFailure, t]);
 
     const enterApp = useCallback(async () => {
         setPhase('ready');
@@ -175,10 +177,10 @@ export default function HomePage() {
             }
             if (response.status === 401 && status.authRequired) setNeedToken(true);
         } catch (error) {
-            console.error('检查服务状态失败:', error);
+            console.error(t.statusFailed, error);
         }
         setPhase('login');
-    }, [enterApp]);
+    }, [enterApp, t]);
 
     useEffect(() => {
         void checkStatus();
@@ -205,11 +207,11 @@ export default function HomePage() {
             if (result.success) {
                 setCurrentMessages(result.messages || []);
             } else if (!handleApiFailure(response.status, result)) {
-                message.error(result.error || '加载 Session 消息失败');
+                message.error(result.error || t.chatLoadFailed);
             }
         } catch (error) {
             if (request !== latestSessionRequestRef.current) return;
-            message.error('加载 Session 消息失败');
+            message.error(t.chatLoadFailed);
         }
     };
 
@@ -220,12 +222,12 @@ export default function HomePage() {
             if (result.success) {
                 setSessions(prev => prev.filter(s => s.id !== sessionId));
                 if (activeSessionId === sessionId) switchSession(undefined);
-                message.success('Session 已删除');
+                message.success(t.chatDeleted);
             } else if (!handleApiFailure(response.status, result)) {
-                message.error(result.error || result.message || '删除 Session 失败');
+                message.error(result.error || result.message || t.deleteChatFailed);
             }
         } catch (error) {
-            message.error('删除 Session 失败');
+            message.error(t.deleteChatFailed);
         }
     };
 
@@ -262,14 +264,14 @@ export default function HomePage() {
             if (request !== latestSessionRequestRef.current) return;
             if (result.success) {
                 setCurrentMessages(result.messages || []);
-                message.success('已回退到指定位置，修改消息后重新发送即可');
+                message.success(t.rolledBack);
             } else if (!handleApiFailure(response.status, result)) {
-                message.error(result.error || '回退失败');
+                message.error(result.error || t.rollbackFailed);
             }
         } catch (error) {
-            message.error('回退失败: ' + String(error));
+            message.error(t.rollbackFailed + ' ' + String(error));
         }
-    }, [handleApiFailure, message]);
+    }, [handleApiFailure, message, t]);
 
     const handleToggleGraph = async (id: string, enable: boolean) => {
         try {
@@ -282,12 +284,12 @@ export default function HomePage() {
             if (result.success) {
                 setGraphs(prev => prev.map(g => g.id === id ? {...g, enable} : g));
                 void loadGraphs();
-                message.success(enable ? '规则已启用' : '规则已禁用');
+                message.success(enable ? t.ruleEnabled : t.ruleDisabled);
             } else if (!handleApiFailure(response.status, result)) {
-                message.error(result.error || result.message || '操作失败');
+                message.error(result.error || result.message || t.operationFailed);
             }
         } catch (error) {
-            message.error('切换规则状态失败');
+            message.error(t.toggleFailed);
         }
     };
 
@@ -300,12 +302,12 @@ export default function HomePage() {
             const result = await readJson(response);
             if (result.success) {
                 setGraphs(prev => prev.filter(g => g.id !== id));
-                message.success('规则已删除');
+                message.success(t.ruleDeleted);
             } else if (!handleApiFailure(response.status, result)) {
-                message.error(result.error || result.message || '删除失败');
+                message.error(result.error || result.message || t.deleteFailed);
             }
         } catch (error) {
-            message.error('删除规则失败');
+            message.error(t.deleteRuleFailed);
         }
     };
 
@@ -345,7 +347,7 @@ export default function HomePage() {
             items={[
                 {
                     key: 'devices',
-                    label: <span><HomeOutlined style={{marginRight: 4}}/>设备</span>,
+                    label: <span><HomeOutlined style={{marginRight: 4}}/>{t.deviceTab}</span>,
                     children: (
                         <DevicePanel
                             devices={devices}
@@ -357,7 +359,7 @@ export default function HomePage() {
                 },
                 {
                     key: 'graphs',
-                    label: <span><ApartmentOutlined style={{marginRight: 4}}/>规则</span>,
+                    label: <span><ApartmentOutlined style={{marginRight: 4}}/>{t.ruleTab}</span>,
                     children: (
                         <GraphPanel
                             graphs={graphs}
@@ -399,10 +401,10 @@ export default function HomePage() {
                 zIndex: 100,
             }}>
                 <Space size={isWide ? 12 : 8}>
-                    <Tooltip title={sidebarToggleOpen ? '收起设备与规则' : '展开设备与规则'}>
+                    <Tooltip title={sidebarToggleOpen ? t.hidePanels : t.showPanels}>
                         <Button
                             type="text"
-                            aria-label={sidebarToggleOpen ? '收起设备与规则' : '展开设备与规则'}
+                            aria-label={sidebarToggleOpen ? t.hidePanels : t.showPanels}
                             icon={sidebarToggleOpen ? <MenuFoldOutlined/> : <MenuUnfoldOutlined/>}
                             onClick={() => (isWide ? setCollapsed(c => !c) : setSidebarOpen(o => !o))}
                             style={{color: 'var(--text-secondary)'}}
@@ -425,7 +427,7 @@ export default function HomePage() {
           </span>
                     {isWide && (
                         <Text style={{color: 'var(--text-muted)', fontSize: 12}}>
-                            米家自动化极客版 AI Agent
+                            {t.description}
                         </Text>
                     )}
                 </Space>
@@ -438,12 +440,12 @@ export default function HomePage() {
                         boxShadow: '0 0 8px rgba(16,185,129,0.5)',
                     }}/>
                     <Text style={{color: 'var(--text-secondary)', fontSize: 12}}>
-                        {stats.online}/{stats.total}{isWide ? ' 设备在线' : ''}
+                        {isWide ? t.onlineCount(stats.online, stats.total) : `${stats.online}/${stats.total}`}
                     </Text>
                     {!isWide && (
                         <Button
                             type="text"
-                            aria-label="会话列表"
+                            aria-label={t.chatList}
                             icon={<MessageOutlined/>}
                             onClick={() => setSessionsOpen(true)}
                             style={{color: 'var(--text-secondary)'}}
@@ -469,11 +471,11 @@ export default function HomePage() {
                     >
                         {!collapsed ? sidebarTabs : (
                             <div style={{padding: '16px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8}}>
-                                <Tooltip title="设备" placement="right">
-                                    <Button type="text" aria-label="设备" icon={<HomeOutlined/>} onClick={() => openSidebarTab('devices')} style={{color: 'var(--text-secondary)'}}/>
+                                <Tooltip title={t.deviceTab} placement="right">
+                                    <Button type="text" aria-label={t.deviceTab} icon={<HomeOutlined/>} onClick={() => openSidebarTab('devices')} style={{color: 'var(--text-secondary)'}}/>
                                 </Tooltip>
-                                <Tooltip title="规则" placement="right">
-                                    <Button type="text" aria-label="规则" icon={<ApartmentOutlined/>} onClick={() => openSidebarTab('graphs')} style={{color: 'var(--text-secondary)'}}/>
+                                <Tooltip title={t.ruleTab} placement="right">
+                                    <Button type="text" aria-label={t.ruleTab} icon={<ApartmentOutlined/>} onClick={() => openSidebarTab('graphs')} style={{color: 'var(--text-secondary)'}}/>
                                 </Tooltip>
                                 <ApiOutlined style={{fontSize: 18, color: 'var(--text-muted)', marginTop: 8}}/>
                             </div>
@@ -532,7 +534,7 @@ export default function HomePage() {
                         open={sidebarOpen}
                         onClose={() => setSidebarOpen(false)}
                         width="min(320px, 85vw)"
-                        title="设备与规则"
+                        title={t.panels}
                         styles={{body: {padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0}}}
                     >
                         {sidebarTabs}
@@ -542,7 +544,7 @@ export default function HomePage() {
                         open={sessionsOpen}
                         onClose={() => setSessionsOpen(false)}
                         width="min(320px, 85vw)"
-                        title="会话"
+                        title={t.chats}
                         styles={{body: {padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0}}}
                     >
                         {sessionPanel}

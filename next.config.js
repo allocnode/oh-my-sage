@@ -7,6 +7,8 @@ const nextConfig = {
   
   // Webpack 配置
   webpack: (config, { isServer }) => {
+    // NodeNext uses .js specifiers for TypeScript modules shared with the MCP build.
+    config.resolve.extensionAlias = {...config.resolve.extensionAlias, '.js': ['.js', '.ts', '.tsx']};
     if (!isServer) {
       // 客户端不包含这些模块
       config.resolve.fallback = {

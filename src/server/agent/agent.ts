@@ -1,3 +1,5 @@
+import type {Locale} from '@/i18n/locale';
+import {apiText} from '@/i18n/api';
 /**
  * oh-my-sage - Agent 核心
  * 实现工具驱动的 Agent 循环
@@ -6,7 +8,7 @@
 import {streamText, generateText, CoreMessage} from 'ai';
 import {createModel, ModelConfig, getModelConfigFromEnv} from '../ai/model';
 import {createCoreTools} from '../ai/tools-adapter';
-import {SYSTEM_PROMPT} from '../ai/prompts';
+import {SYSTEM_PROMPT, ENGLISH_PROMPT} from '../ai/prompts';
 import type {GatewayClient} from '@/core';
 import type {NativeGateway} from '../gateway/native';
 import {getSessionStore, SessionMessage, ToolCall} from '../session/store';
@@ -212,13 +214,13 @@ export class Agent {
     /** 上下文压缩阈值（token 估算值），来自 LLM_CONTEXT_TOKENS */
     private contextTokens = getContextTokenBudget();
 
-    constructor(gateway: GatewayClient | NativeGateway, modelConfig?: ModelConfig) {
+    constructor(gateway: GatewayClient | NativeGateway, modelConfig?: ModelConfig, private readonly locale: Locale = 'zh') {
         this.modelConfig = modelConfig || getModelConfigFromEnv();
-        this.tools = createCoreTools(gateway);
+        this.tools = createCoreTools(gateway, locale);
 
         // 渐进式披露第一层：只添加 skill catalog（name + description）
         const skillsCatalog = formatSkillCatalogForPrompt();
-        this.systemPrompt = SYSTEM_PROMPT + skillsCatalog;
+        this.systemPrompt = locale === 'en' ? ENGLISH_PROMPT + skillsCatalog : SYSTEM_PROMPT + skillsCatalog;
     }
 
     /**
@@ -336,7 +338,9 @@ export class Agent {
             messages: [
                 {
                     role: 'user',
-                    content: `请将以下对话历史压缩为一段简洁的摘要，保留所有关键信息（用户需求、已做的操作、设备/规则的状态、未完成的事项等）。规则 ID、设备 did、变量 ID 和节点 ID 必须原样保留。用中文输出，不要超过 500 字。\n\n对话历史：\n${historyText}`,
+                    content: this.locale === 'en'
+                        ? `Summarize the conversation in English in at most 250 words. Preserve goals, confirmed and pending changes, state, and every device, rule, variable and node ID exactly.\n\n${historyText}`
+                        : `请将以下对话历史压缩为一段简洁的摘要，保留所有关键信息（用户需求、已做的操作、设备/规则的状态、未完成的事项等）。规则 ID、设备 did、变量 ID 和节点 ID 必须原样保留。用中文输出，不要超过 500 字。\n\n对话历史：\n${historyText}`,
                 },
             ],
             temperature: 0.3,
@@ -413,7 +417,7 @@ export class Agent {
                     toolCallId,
                     tool: started.tool,
                     args: started.args ?? {},
-                    result: {success: false, error: '请求已中止或出错，工具可能已执行，结果未知'},
+                    result: {success: false, error: apiText('请求已中止或出错，工具可能已执行，结果未知', this.locale)},
                     success: false,
                 });
             }
@@ -552,7 +556,7 @@ export class Agent {
                     case 'error':
                         // 已执行的工具调用和已输出的文本照样保存
                         await saveTurn();
-                        yield {type: 'error', error: String(chunk.error)};
+                        yield {type: 'error', error: apiText(String(chunk.error), this.locale)};
                         return;
                 }
             }
@@ -565,7 +569,7 @@ export class Agent {
             await saveTurn();
             if (abortSignal?.aborted) return;
             console.log("Agent run got error", error);
-            yield {type: 'error', error: String(error)};
+            yield {type: 'error', error: apiText(String(error), this.locale)};
         } finally {
             // 调用方提前停止迭代（客户端断开）时也会执行到这里
             await saveTurn();

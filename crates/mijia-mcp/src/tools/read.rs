@@ -1,4 +1,5 @@
 use futures_util::{StreamExt, stream};
+use mijia_rules::language::msg;
 use mijia_rules::{
     GraphId,
     validation::{self, Variables},
@@ -21,12 +22,16 @@ impl Operations {
             "mijia_validate_graph" | "mijia_validate_graph_capabilities"
         ) {
             if args.get("graph").is_some() == args.get("id").is_some() || args["id"] == "" {
-                return Err(Error::Invalid("必须提供 id 或 graph 之一"));
+                return Err(Error::Invalid(msg(
+                    "必须提供 id 或 graph 之一",
+                    "Provide either id or graph",
+                )));
             }
             if let Some(graph) = args.get("graph") {
-                let nodes = graph["nodes"]
-                    .as_array()
-                    .ok_or(Error::Invalid("graph.nodes 必须是数组"))?;
+                let nodes = graph["nodes"].as_array().ok_or(Error::Invalid(msg(
+                    "graph.nodes 必须是数组",
+                    "graph.nodes must be an array",
+                )))?;
                 if name == "mijia_validate_graph" {
                     return Ok(validation::report(&validation::structure(nodes)));
                 }

@@ -3,6 +3,7 @@
  * 规则哈希、紧凑摘要、节点级补丁，避免每次修改都整图重传
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import type { Graph, GraphNode, ValidationError } from '../types/graph';
 import type { ToolResponse } from '../types';
@@ -158,8 +159,8 @@ export function applyGraphPatch(nodes: GraphNode[], patch: GraphPatch): { nodes:
         ...(patch.removeIds || []),
     ];
     for (const id of allIds) {
-        if (typeof id !== 'string' || !id) return fail('补丁中存在缺少 id 的条目');
-        if (seen.has(id)) return fail(`节点 ${id} 在 upsert/merge/removeIds 中重复出现`);
+        if (typeof id !== 'string' || !id) return fail(mcpText("补丁中存在缺少 id 的条目"));
+        if (seen.has(id)) return fail(mcpText("节点 {0} 在 upsert/merge/removeIds 中重复出现", id));
         seen.add(id);
     }
 
@@ -169,7 +170,7 @@ export function applyGraphPatch(nodes: GraphNode[], patch: GraphPatch): { nodes:
     // 删除
     const removeIds = new Set(patch.removeIds || []);
     for (const id of removeIds) {
-        if (!existingIds.has(id)) return fail(`要删除的节点 ${id} 不存在`);
+        if (!existingIds.has(id)) return fail(mcpText("要删除的节点 {0} 不存在", id));
     }
     if (removeIds.size > 0) {
         result = result.filter((node) => !removeIds.has(node.id));
@@ -191,7 +192,7 @@ export function applyGraphPatch(nodes: GraphNode[], patch: GraphPatch): { nodes:
             continue;
         }
         if (result[index].type !== node.type) {
-            return fail(`节点 ${node.id} 已存在且类型为 ${result[index].type}，upsert 不能改类型；如需替换请先 removeIds 再 upsert`);
+            return fail(mcpText("节点 {0} 已存在且类型为 {1}，upsert 不能改类型；如需替换请先 removeIds 再 upsert", node.id, result[index].type));
         }
         const previousPos = (result[index].cfg as Record<string, unknown> | undefined)?.pos;
         node.cfg = node.cfg || {};
@@ -204,7 +205,7 @@ export function applyGraphPatch(nodes: GraphNode[], patch: GraphPatch): { nodes:
     // 局部合并
     for (const entry of patch.merge || []) {
         const node = result.find((item) => item.id === entry.id);
-        if (!node) return fail(`要合并的节点 ${entry.id} 不存在`);
+        if (!node) return fail(mcpText("要合并的节点 {0} 不存在", entry.id));
         const change = structuredClone(entry);
         if (change.props) node.props = shallowMerge(node.props, change.props);
         if (change.cfg) {
@@ -261,10 +262,10 @@ export async function patchGraph(
         const currentHash = graphHash(existingNodes);
         const currentLayout = layoutHash(existingNodes);
         if (input.baseHash !== undefined && input.baseHash !== currentHash) {
-            return { success: false, error: `规则已被修改（hash 不一致），请重新读取后再改；当前 hash=${currentHash}` };
+            return { success: false, error: mcpText("规则已被修改（hash 不一致），请重新读取后再改；当前 hash={0}", currentHash) };
         }
         if (input.baseLayoutHash !== undefined && input.baseLayoutHash !== currentLayout) {
-            return { success: false, error: `卡片位置已被修改（layoutHash 不一致），请重新读取后再改；当前 layoutHash=${currentLayout}` };
+            return { success: false, error: mcpText("卡片位置已被修改（layoutHash 不一致），请重新读取后再改；当前 layoutHash={0}", currentLayout) };
         }
 
         const patched = applyGraphPatch(existingNodes, input);
@@ -277,7 +278,7 @@ export async function patchGraph(
             return {
                 success: true,
                 data: { graphId: id, hash: currentHash, layoutHash: currentLayout, changedIds: [], layoutChangedIds: [], nodeCount: existingNodes.length },
-                message: '无变化',
+                message: mcpText("无变化"),
             };
         }
 
@@ -300,10 +301,10 @@ export async function patchGraph(
                 layoutChangedIds: positionChangedIds(existingNodes, finalNodes),
                 nodeCount: finalNodes.length,
             },
-            message: `规则 ${id} 已更新（逻辑变化 ${patched.changedIds.length} 个节点，位置变化 ${patched.layoutChangedIds.length} 个节点）`,
+            message: mcpText("规则 {0} 已更新（逻辑变化 {1} 个节点，位置变化 {2} 个节点）", id, patched.changedIds.length, patched.layoutChangedIds.length),
         };
     } catch (error) {
-        return { success: false, error: `修改规则失败: ${error}` };
+        return { success: false, error: mcpText("修改规则失败: {0}", error) };
     }
 }
 
@@ -326,7 +327,7 @@ export async function validateGraphById(gateway: GatewayClient, id: string): Pro
         const capability = await validateGraphCapabilitiesWithGateway(gateway, graph);
         return { structural, capability };
     } catch (error) {
-        const item: ValidationError = { nodeId: '(graph)', type: 'capability_unavailable', level: 'error', message: `能力校验失败: ${error}` };
+        const item: ValidationError = { nodeId: '(graph)', type: 'capability_unavailable', level: 'error', message: mcpText("能力校验失败: {0}", error) };
         return { structural, capability: { valid: false, errors: [item], warnings: [], inspectedDids: [], inspectedUrns: [] } };
     }
 }

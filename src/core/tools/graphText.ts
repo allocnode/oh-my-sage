@@ -5,6 +5,7 @@
  * 并且只返回 Agent 需要的那部分，避免整图 JSON 在对话里来回传。
  */
 
+import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import type { Graph, GraphNode, ValidationError } from '../types/graph';
 import type { DeviceListResponse } from '../types/device';
@@ -144,7 +145,7 @@ export async function getGraphText(
             },
         };
     } catch (error) {
-        return { success: false, error: `生成规则文本失败: ${error}` };
+        return { success: false, error: mcpText("生成规则文本失败: {0}", error) };
     }
 }
 
@@ -198,7 +199,7 @@ export function summarizeLayout(report: LayoutReport): LayoutSummary {
         edgesThroughCards: report.edgesThroughCards.length,
         crossings: report.crossings,
         regions: report.regions.length,
-        note: '穿卡与交叉为估计值；保存会整条重写规则，规则可能重新加载，进行中的延时不保证延续',
+        note: mcpText("穿卡与交叉为估计值；保存会整条重写规则，规则可能重新加载，进行中的延时不保证延续"),
     };
 }
 
@@ -245,7 +246,7 @@ export async function checkGraphLayout(gateway: GatewayClient, id: string, input
         let nodes = saved;
         if (positions) {
             const missing = Object.keys(positions).filter((nodeId) => !saved.some((node) => node.id === nodeId));
-            if (missing.length > 0) return { success: false, error: `positions 中的节点 ${missing.join(', ')} 不存在` };
+            if (missing.length > 0) return { success: false, error: mcpText("positions 中的节点 {0} 不存在", missing.join(', ')) };
             nodes = saved.map((node) => positions[node.id]
                 ? { ...node, cfg: { ...node.cfg, pos: { ...((node.cfg as Record<string, unknown>).pos as object || {}), ...positions[node.id] } } }
                 : node);
@@ -279,7 +280,7 @@ export async function checkGraphLayout(gateway: GatewayClient, id: string, input
             },
         };
     } catch (error) {
-        return { success: false, error: `布局检查失败: ${error}` };
+        return { success: false, error: mcpText("布局检查失败: {0}", error) };
     }
 }
 
@@ -331,7 +332,7 @@ async function planVariables(gateway: GatewayClient, variables: RuleTextVariable
         } catch (error) {
             // 本规则作用域还不存在：创建第一个变量时网关会自动建立
             if (scope === ownScope) return { scope, vars: new Map<string, Variable>() };
-            return { scope, error: `读取变量作用域 ${scope} 失败，未创建任何变量: ${error instanceof Error ? error.message : error}` };
+            return { scope, error: mcpText("读取变量作用域 {0} 失败，未创建任何变量: {1}", scope, error instanceof Error ? error.message : error) };
         }
     }));
     const failed = lists.find((item) => item.error);
@@ -341,7 +342,7 @@ async function planVariables(gateway: GatewayClient, variables: RuleTextVariable
     for (const variable of variables) {
         const existing = byScope.get(variable.scope)!.get(variable.id);
         if (existing) {
-            if (existing.type !== variable.type) return { toCreate: [], error: `变量 ${variable.scope}/${variable.id} 已存在且类型为 ${existing.type}，与声明的 ${variable.type} 不一致` };
+            if (existing.type !== variable.type) return { toCreate: [], error: mcpText("变量 {0}/{1} 已存在且类型为 {2}，与声明的 {3} 不一致", variable.scope, variable.id, existing.type, variable.type) };
             continue;
         }
         toCreate.push(variable);
@@ -361,7 +362,7 @@ async function ensureVariables(gateway: GatewayClient, variables: RuleTextVariab
     let error: string | undefined;
     results.forEach((result, index) => {
         if (result.status === 'fulfilled' || /timeout/i.test(String(result.reason))) created.push(toCreate[index]);
-        if (result.status === 'rejected' && !error) error = `创建变量 ${toCreate[index].scope}/${toCreate[index].id} 失败: ${result.reason}`;
+        if (result.status === 'rejected' && !error) error = mcpText("创建变量 {0}/{1} 失败: {2}", toCreate[index].scope, toCreate[index].id, result.reason);
     });
     return error ? { created, error } : { created };
 }
@@ -383,7 +384,7 @@ function newStructuralWarnings(id: string, before: GraphNode[], issues: Validati
 }
 
 function formatErrors(errors: ValidationError[]): string {
-    return errors.slice(0, 10).map((item) => `[${item.nodeId}] ${item.message}`).join('；') + (errors.length > 10 ? '；…' : '');
+    return errors.slice(0, 10).map((item) => `[${item.nodeId}] ${item.message}`).join(mcpText("；")) + (errors.length > 10 ? mcpText("；…") : '');
 }
 
 /** 定时与时间段节点的日期过滤语义变化（如法定工作日被改成每天），只在 diff 里列 changed 不够显眼 */
@@ -397,7 +398,7 @@ function filterWarnings(before: GraphNode[], after: GraphNode[], changed: string
         if (node.type !== 'alarmClock' && node.type !== 'timeRange') continue;
         const was = describeDayFilter((previous.props as Record<string, unknown>)?.filter);
         const now = describeDayFilter((node.props as Record<string, unknown>)?.filter);
-        if (was !== now) warnings.push(`${id} 的日期过滤由「${was}」改为「${now}」；如需保留，请沿用原节点的日期写法（省略 days= 表示每天，其他设置保留原来的 days= 或 +{...}）`);
+        if (was !== now) warnings.push(mcpText("{0} 的日期过滤由「{1}」改为「{2}」；如需保留，请沿用原节点的日期写法（省略 days= 表示每天，其他设置保留原来的 days= 或 +{...}）", id, was, now));
     }
     return warnings;
 }
@@ -420,7 +421,7 @@ function changeText(before: GraphNode[], after: GraphNode[], ids: string[], ctx:
                 const newLines = newMd.split('\n');
                 const removedLines = oldLines.filter((line) => line.trim() && !newLines.includes(line)).map((line) => `- ${line}`);
                 const addedLines = newLines.filter((line) => line.trim() && !oldLines.includes(line)).map((line) => `+ ${line}`);
-                notes.push(`<<< ${id} 改动`, ...removedLines, ...addedLines, '>>>');
+                notes.push(mcpText("<<< {0} 改动", id), ...removedLines, ...addedLines, '>>>');
                 continue;
             }
         }
@@ -460,18 +461,18 @@ async function commitNodes(
     const nodesWritten = logicChanged || moved.length > 0;
     // 只改名称或启用状态时不重写节点，也不因规则里原有的结构问题拒绝
     const errors = issues.filter((item) => item.level === 'error');
-    if ((nodesWritten || variables.length > 0) && errors.length > 0) return { success: false, error: `规则校验失败（${errors.length} 个错误）：${formatErrors(errors)}` };
+    if ((nodesWritten || variables.length > 0) && errors.length > 0) return { success: false, error: mcpText("规则校验失败（{0} 个错误）：{1}", errors.length, formatErrors(errors)) };
 
     // 本次摆放或移动的卡片不允许与任何卡片重叠；原有卡片之间的重叠属于既有布局，只报告
     const touched = new Set([...arranged.placedIds, ...moved]);
     const newOverlaps = arranged.report.overlaps.filter(([a, b]) => touched.has(a) || touched.has(b));
     if (newOverlaps.length > 0) {
-        return { success: false, error: `卡片重叠：${newOverlaps.slice(0, 10).map(([a, b]) => `${a}↔${b}`).join('，')}；请调整坐标，或用 layout.mode="full" 重排` };
+        return { success: false, error: mcpText("卡片重叠：{0}；请调整坐标，或用 layout.mode=\"full\" 重排", newOverlaps.slice(0, 10).map(([a, b]) => `${a}↔${b}`).join(mcpText("，"))) };
     }
     const layout = summarizeLayout(arranged.report);
 
     if (!nodesWritten && variables.length === 0 && !nameChanged && !enableChanged) {
-        return { success: true, data: { ...base, hash: graphHash(before), layoutHash: layoutHash(before), nodeCount: before.length, createdVariables: [], message: '无变化', ...(options.returnText ? { text: nodesToText(before, options.ctx) } : {}) }, message: '无变化' };
+        return { success: true, data: { ...base, hash: graphHash(before), layoutHash: layoutHash(before), nodeCount: before.length, createdVariables: [], message: mcpText("无变化"), ...(options.returnText ? { text: nodesToText(before, options.ctx) } : {}) }, message: mcpText("无变化") };
     }
     if (options.dryRun) {
         // 预览与真实写入走同样的变量检查和设备能力/变量校验，只是不写网关；本次将创建的变量视为已存在
@@ -482,24 +483,24 @@ async function commitNodes(
         const previewWarnings = [...warnings];
         if (nodesWritten) {
             const capability = await validateGraphCapabilitiesWithGateway(gateway, { ...existing, id, nodes }, { declaredVariables: variables });
-            if (!capability.valid) return { success: false, error: `规则能力校验失败: ${capability.errors.map((item) => item.message).join('；')}` };
+            if (!capability.valid) return { success: false, error: mcpText("规则能力校验失败: {0}", capability.errors.map((item) => item.message).join(mcpText("；"))) };
             previewWarnings.push(...capability.warnings.map((item) => `[${item.nodeId}] ${item.message}`));
         }
-        const message = '预览，未写入（已做结构、设备能力与变量校验）';
+        const message = mcpText("预览，未写入（已做结构、设备能力与变量校验）");
         return { success: true, data: { ...base, ...(previewWarnings.length ? { warnings: previewWarnings } : {}), hash: graphHash(nodes), layoutHash: layoutHash(nodes), nodeCount: nodes.length, createdVariables: [], layout, message }, message };
     }
 
     const ensured = await ensureVariables(gateway, variables, options.ctx.scope);
     if (ensured.error) {
         const failures = await rollbackVariables(gateway, ensured.created);
-        return { success: false, error: `${ensured.error}${failures.length ? `；回滚失败: ${failures.join('，')}` : ''}` };
+        return { success: false, error: `${ensured.error}${failures.length ? mcpText("；回滚失败: {0}", failures.join(mcpText("，"))) : ''}` };
     }
     let finalNodes = before;
     if (nodesWritten || nameChanged || enableChanged) {
         const written = await writeGraphNodes(gateway, id, existing, { ...(nodesWritten ? { nodes } : {}), ...meta });
         if (!written.success) {
             const failures = await rollbackVariables(gateway, ensured.created);
-            return { success: false, error: `${written.error}${failures.length ? `；变量回滚失败: ${failures.join('，')}` : ''}` };
+            return { success: false, error: `${written.error}${failures.length ? mcpText("；变量回滚失败: {0}", failures.join(mcpText("，"))) : ''}` };
         }
         // 直接用写入的内容计算 hash，不再回读（与 getGraph 读回的内容一致，由单元测试保证）
         finalNodes = written.data?.nodes || (nodesWritten ? nodes : before);
@@ -515,12 +516,12 @@ async function commitNodes(
         }
     }
     const created = ensured.created.map((variable) => `${variable.scope}/${variable.id}`);
-    const parts = [`新增 ${added.length}`, `修改 ${changed.length}`, `删除 ${removed.length}`];
-    if (moved.length) parts.push(`移动 ${moved.length}`);
-    if (created.length) parts.push(`新建变量 ${created.length}`);
-    if (nameChanged) parts.push(`名称改为「${options.name}」`);
-    if (enableChanged) parts.push(options.enable ? '已启用' : '已停用');
-    const message = `规则 ${id} 已更新：${parts.join('，')}`;
+    const parts = [mcpText("新增 {0}", added.length), mcpText("修改 {0}", changed.length), mcpText("删除 {0}", removed.length)];
+    if (moved.length) parts.push(mcpText("移动 {0}", moved.length));
+    if (created.length) parts.push(mcpText("新建变量 {0}", created.length));
+    if (nameChanged) parts.push(mcpText("名称改为「{0}」", options.name));
+    if (enableChanged) parts.push(options.enable ? mcpText("已启用") : mcpText("已停用"));
+    const message = mcpText("规则 {0} 已更新：{1}", id, parts.join(mcpText("，")));
     return {
         success: true,
         data: {
@@ -540,9 +541,9 @@ async function commitNodes(
 /** 读取时的并发检查：逻辑 hash 与布局 hash */
 function staleError(existing: Graph, input: { baseHash?: string; baseLayoutHash?: string }): string | null {
     const currentHash = graphHash(existing.nodes);
-    if (input.baseHash !== undefined && input.baseHash !== currentHash) return `规则已被修改（hash 不一致），请重新读取后再改；当前 hash=${currentHash}`;
+    if (input.baseHash !== undefined && input.baseHash !== currentHash) return mcpText("规则已被修改（hash 不一致），请重新读取后再改；当前 hash={0}", currentHash);
     const currentLayout = layoutHash(existing.nodes);
-    if (input.baseLayoutHash !== undefined && input.baseLayoutHash !== currentLayout) return `卡片位置已被修改（layoutHash 不一致），请重新读取后再改；当前 layoutHash=${currentLayout}`;
+    if (input.baseLayoutHash !== undefined && input.baseLayoutHash !== currentLayout) return mcpText("卡片位置已被修改（layoutHash 不一致），请重新读取后再改；当前 layoutHash={0}", currentLayout);
     return null;
 }
 
@@ -562,7 +563,7 @@ export async function putGraphText(
         const parsed = textToNodes(input.text, ctx);
         return await commitNodes(gateway, existing, parsed.nodes, parsed.variables, { dryRun: input.dryRun, returnText: true, ctx, layout: input.layout, verifyLayout: input.verifyLayout });
     } catch (error) {
-        return { success: false, error: `写入规则文本失败: ${error instanceof Error ? error.message : error}` };
+        return { success: false, error: mcpText("写入规则文本失败: {0}", error instanceof Error ? error.message : error) };
     }
 }
 
@@ -597,10 +598,10 @@ function applyPositions(nodes: GraphNode[], positions: PatchV2Input['positions']
     if (!positions) return { nodes };
     const known = new Set(nodes.map((node) => node.id));
     for (const [nodeId, pos] of Object.entries(positions)) {
-        if (!known.has(nodeId)) return { nodes, error: `positions 中的节点 ${nodeId} 不存在` };
+        if (!known.has(nodeId)) return { nodes, error: mcpText("positions 中的节点 {0} 不存在", nodeId) };
         const values = [pos.x, pos.y, pos.width, pos.height].filter((value) => value !== undefined);
-        if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) return { nodes, error: `节点 ${nodeId} 的坐标必须是数字` };
-        if ((pos.width !== undefined && pos.width <= 0) || (pos.height !== undefined && pos.height <= 0)) return { nodes, error: `节点 ${nodeId} 的宽高必须大于 0` };
+        if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) return { nodes, error: mcpText("节点 {0} 的坐标必须是数字", nodeId) };
+        if ((pos.width !== undefined && pos.width <= 0) || (pos.height !== undefined && pos.height <= 0)) return { nodes, error: mcpText("节点 {0} 的宽高必须大于 0", nodeId) };
     }
     return {
         nodes: nodes.map((node) => {
@@ -620,7 +621,7 @@ function dedupeVariables(variables: RuleTextVariable[]): { variables: RuleTextVa
         const key = `${variable.scope}/${variable.id}`;
         const previous = byKey.get(key);
         if (!previous) byKey.set(key, variable);
-        else if (previous.type !== variable.type) return { variables, error: `变量 ${key} 声明了两次且类型不一致（${previous.type} / ${variable.type}）` };
+        else if (previous.type !== variable.type) return { variables, error: mcpText("变量 {0} 声明了两次且类型不一致（{1} / {2}）", key, previous.type, variable.type) };
     }
     return { variables: [...byKey.values()] };
 }
@@ -646,11 +647,11 @@ export async function patchGraphV2(gateway: GatewayClient, id: string, input: Pa
         const addIds = input.add ? batchNodeIds(input.add, ctx) : new Set<string>();
         const replaceIds = input.replace ? batchNodeIds(input.replace, ctx) : new Set<string>();
         for (const nodeId of addIds) {
-            if (replaceIds.has(nodeId)) return { success: false, error: `节点 ${nodeId} 同时出现在 add 和 replace 中` };
-            if (known.has(nodeId)) return { success: false, error: `add 中的节点 ${nodeId} 已存在；修改已有节点请用 replace 或 merge` };
+            if (replaceIds.has(nodeId)) return { success: false, error: mcpText("节点 {0} 同时出现在 add 和 replace 中", nodeId) };
+            if (known.has(nodeId)) return { success: false, error: mcpText("add 中的节点 {0} 已存在；修改已有节点请用 replace 或 merge", nodeId) };
         }
         for (const nodeId of replaceIds) {
-            if (!known.has(nodeId)) return { success: false, error: `replace 中的节点 ${nodeId} 不存在；新增节点请用 add` };
+            if (!known.has(nodeId)) return { success: false, error: mcpText("replace 中的节点 {0} 不存在；新增节点请用 add", nodeId) };
         }
         if (batchText) upsert.push(...parseBatchAdd(batchText, existing.nodes, ctx, variables));
 
@@ -662,13 +663,13 @@ export async function patchGraphV2(gateway: GatewayClient, id: string, input: Pa
             const noteIndex = input.noteId ? nodes.findIndex((node) => node.id === input.noteId) : nodes.findIndex((node) => node.type === 'nop');
             if (noteIndex === -1) {
                 const noteId = input.noteId || 'note1';
-                if (nodes.some((node) => node.id === noteId)) return { success: false, error: `节点 ${noteId} 已存在且不是备注` };
+                if (nodes.some((node) => node.id === noteId)) return { success: false, error: mcpText("节点 {0} 已存在且不是备注", noteId) };
                 const md = applyNoteOperations('', input.note);
                 nodes = [...nodes, { id: noteId, type: 'nop', cfg: { name: 'nop', version: 0, background: '#80CAFF', contents: markdownToNoteContents(md) }, props: {}, inputs: {}, outputs: { output: [] } }];
             } else {
                 const note = nodes[noteIndex];
                 const md = noteToMarkdown((note.cfg as Record<string, unknown>).contents);
-                if (md === null) return { success: false, error: `备注 ${note.id} 含有不支持的格式，无法按段落操作；请用 merge 改 cfg.contents` };
+                if (md === null) return { success: false, error: mcpText("备注 {0} 含有不支持的格式，无法按段落操作；请用 merge 改 cfg.contents", note.id) };
                 const nextMd = applyNoteOperations(md, input.note);
                 nodes = nodes.map((node, index) => index === noteIndex ? { ...node, cfg: { ...node.cfg, contents: markdownToNoteContents(nextMd) } } : node);
             }
@@ -683,7 +684,7 @@ export async function patchGraphV2(gateway: GatewayClient, id: string, input: Pa
 
         return await commitNodes(gateway, existing, nodes, unique.variables, { dryRun: input.dryRun, ctx, layout: input.layout, verifyLayout: input.verifyLayout, name: input.name, enable: input.enable });
     } catch (error) {
-        return { success: false, error: `修改规则失败: ${error instanceof Error ? error.message : error}` };
+        return { success: false, error: mcpText("修改规则失败: {0}", error instanceof Error ? error.message : error) };
     }
 }
 
@@ -772,7 +773,7 @@ function variableMatches(node: GraphNode, query: string, scope: string): boolean
 
 export async function queryRules(gateway: GatewayClient, query: RuleQuery): Promise<ToolResponse<{ scanned: number; hits: RuleQueryHit[] }>> {
     if (!query.variable && !query.device && !query.nodeType && !query.contains) {
-        return { success: false, error: '至少提供 variable、device、nodeType、contains 之一' };
+        return { success: false, error: mcpText("至少提供 variable、device、nodeType、contains 之一") };
     }
     try {
         // 设备表与规则扫描同时进行；规则按更新时间缓存，只重读有变化的
@@ -783,12 +784,12 @@ export async function queryRules(gateway: GatewayClient, query: RuleQuery): Prom
             if (devList[query.device]) did = query.device;
             else {
                 const byName = Object.entries(devList).filter(([, device]) => device.name.trim() === query.device!.trim());
-                if (byName.length > 1) return { success: false, error: `设备名称「${query.device}」不唯一：${byName.map(([key]) => key).join(', ')}` };
+                if (byName.length > 1) return { success: false, error: mcpText("设备名称「{0}」不唯一：{1}", query.device, byName.map(([key]) => key).join(', ')) };
                 did = byName[0]?.[0] ?? query.device;
             }
         }
         const property = query.property ? /^(\d+)\/(\d+)$/.exec(query.property) : null;
-        if (query.property && !property) return { success: false, error: 'property 写法为 siid/piid' };
+        if (query.property && !property) return { success: false, error: mcpText("property 写法为 siid/piid") };
 
         const fetched = scanned.map((item) => item.nodes);
         const hits: RuleQueryHit[] = [];
@@ -814,7 +815,7 @@ export async function queryRules(gateway: GatewayClient, query: RuleQuery): Prom
         }
         return { success: true, data: { scanned: summaries.length, hits } };
     } catch (error) {
-        return { success: false, error: `查询规则失败: ${error}` };
+        return { success: false, error: mcpText("查询规则失败: {0}", error) };
     }
 }
 
@@ -884,6 +885,6 @@ export async function getGraphLog(gateway: GatewayClient, query: LogQuery): Prom
             : `${entry.time} ${query.graph ? '' : `${entry.graph} `}${entry.node} = ${entry.detail}`).join('\n');
         return { success: true, data: { lines, total: entries.length } };
     } catch (error) {
-        return { success: false, error: `读取日志失败: ${error}` };
+        return { success: false, error: mcpText("读取日志失败: {0}", error) };
     }
 }

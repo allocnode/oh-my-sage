@@ -1,12 +1,14 @@
 ---
 name: mijia-automation
-description: 米家自动化极客版规则与变量管理指南。当用户想要创建智能场景、设备联动、定时任务、条件触发，或创建、读取、修改、删除自动化变量时使用此 Skill。
+description: 米家自动化极客版规则与变量管理指南。当用户想要创建智能场景、设备联动、定时任务、条件触发，或创建、读取、修改、删除自动化变量时使用此 Skill。 Use this skill to create, troubleshoot and edit Xiaomi Home Geek Mode (Mijia) rules, schedules, device triggers and variables.
 metadata:
   author: oh-my-sage
   version: "4.0"
 ---
 
 # 米家自动化规则创建
+
+**English** · Read the [English guide](references/english.md) before editing a rule. In the web agent, use `read_skill_file` with `skillName="mijia-automation"` and `filePath="references/english.md"`.
 
 ## 复用中枢连接
 

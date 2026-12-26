@@ -1,3 +1,4 @@
+use mijia_service::language::msg;
 use std::{
     sync::{
         Arc, RwLock,
@@ -248,7 +249,10 @@ impl Connections for Sessions {
             let _turn = self.transitions.lock().await;
             if !replace && self.active().is_some() {
                 // 排队期间另一位客户端已登录，不能把本次请求的地址当作实际网关。
-                return Err(Error::Conflict("网关已连接且可直接使用"));
+                return Err(Error::Conflict(msg(
+                    "网关已连接且可直接使用",
+                    "The hub is already connected and ready",
+                )));
             }
             self.connect_locked(address, code).await
         })

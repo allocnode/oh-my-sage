@@ -1,3 +1,5 @@
+import {requestLocale} from '@/server/locale';
+import {localizeResponse, apiText} from '@/i18n/api';
 /**
  * Chat API
  * 使用已建立的 WebSocket 连接进行对话
@@ -14,7 +16,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function jsonResponse(body: unknown, status: number): Response {
-    return new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+    return new Response(JSON.stringify(localizeResponse(body, requestLocale())), {status, headers: {'Content-Type': 'application/json', 'Vary': 'Accept-Language', 'Content-Language': requestLocale()}});
 }
 
 /**
@@ -24,6 +26,7 @@ export async function POST(request: NextRequest) {
     try {
         const body = await request.json();
         const {message, sessionId} = body;
+        const locale = requestLocale();
 
         if (!message) {
             return jsonResponse({error: '缺少消息内容'}, 400);
@@ -48,12 +51,12 @@ export async function POST(request: NextRequest) {
             boundSessionId = sessionId;
         } else {
             // 如果没有 sessionId，创建一个新的
-            boundSessionId = (await store.createSession()).id;
+            boundSessionId = (await store.createSession(apiText('新对话',locale))).id;
         }
 
         // 使用已建立的连接
         const config = getModelConfigFromEnv();
-        const agent = new Agent(gateway, config);
+        const agent = new Agent(gateway, config, locale);
         // 历史由 agent.run 开始时读取一次
         agent.setSession(boundSessionId);
 

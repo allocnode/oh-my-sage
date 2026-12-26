@@ -3,6 +3,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Button, Divider, QRCode, Spin, Typography} from 'antd';
 import {MobileOutlined, QrcodeOutlined, ReloadOutlined} from '@ant-design/icons';
+import {useUi, type UiMessages} from '@/i18n/ui';
 
 interface AccountState {
     enabled: boolean;
@@ -35,7 +36,7 @@ export function xiaomiURL(value: unknown): string | undefined {
 type Method = 'scan' | 'phone';
 
 // 在用户点击时同步打开空白页，等待服务器生成登录链接。新标签不持有原页的引用。
-function preparePhoneTab(): Window | null {
+function preparePhoneTab(t: UiMessages): Window | null {
     let tab: Window | null = null;
     try {
         tab = window.open('about:blank', '_blank');
@@ -45,8 +46,8 @@ function preparePhoneTab(): Window | null {
         meta.name = 'referrer';
         meta.content = 'no-referrer';
         tab.document.head.appendChild(meta);
-        tab.document.title = '正在打开小米账号登录';
-        tab.document.body.textContent = '正在打开小米账号登录，请稍候…';
+        tab.document.title = t.openSignIn;
+        tab.document.body.textContent = t.openingSignIn;
         return tab;
     } catch {
         tab?.close();
@@ -77,10 +78,11 @@ const post = {method: 'POST', headers: {'Content-Type': 'application/json'}, bod
 
 async function cancelScan(): Promise<void> {
     const reply = await fetch('/api/account', {method: 'DELETE', keepalive: true});
-    if (!reply.ok) throw new Error('取消登录失败');
+    if (!reply.ok) throw new Error();
 }
 
 export default function XiaomiLogin({children, onRecheck, disabled}: LoginOptions) {
+    const t = useUi();
     const [account, setAccount] = useState<AccountState>();
     const [method, setMethod] = useState<Method>('scan');
     const [tabBlocked, setTabBlocked] = useState(false);
@@ -95,9 +97,9 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
     const apply = useCallback((next: AccountState) => {
         scan.current = next.status === 'pending' && (scan.current || Boolean(next.qr));
         setAccount(next);
-        setError(next.status === 'pending' && next.qr && !xiaomiURL(next.qr) ? '登录链接无效，请重新发起。' : '');
+        setError(next.status === 'pending' && next.qr && !xiaomiURL(next.qr) ? t.invalidSignIn : '');
         if (next.status === 'connected') recheck.current?.();
-    }, []);
+    }, [t]);
 
     useEffect(() => {
         const n = generation.current;
@@ -126,7 +128,7 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
     }, [apply]);
 
     const check = useCallback(async (n: number, start?: Method) => {
-        const tab = start === 'phone' ? preparePhoneTab() : null;
+        const tab = start === 'phone' ? preparePhoneTab(t) : null;
         let opened = false;
         try {
             if (start && scan.current) await cancelScan();
@@ -149,12 +151,12 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
             }
             apply(state);
         } catch {
-            if (n === generation.current) setError('暂时无法获取登录状态，请重试。');
+            if (n === generation.current) setError(t.checkSignInFailed);
         } finally {
             if (!opened) closeBlankTab(tab);
             if (n === generation.current) setBusy(false);
         }
-    }, [apply]);
+    }, [apply, t]);
 
     const pending = account?.status === 'pending';
     const connecting = account?.status === 'connecting';
@@ -182,7 +184,7 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
             scan.current = false;
             apply({enabled: true, status: 'idle'});
         } catch {
-            if (n === generation.current) setError('取消登录失败，请稍后重试。');
+            if (n === generation.current) setError(t.cancelFailed);
         } finally {
             if (n === generation.current) setBusy(false);
         }
@@ -205,54 +207,54 @@ export default function XiaomiLogin({children, onRecheck, disabled}: LoginOption
     return (
         <>
             <div aria-live="polite">
-                {paused && <Typography.Text style={note}>自动登录已暂停，可用极客版登录码连接。</Typography.Text>}
+                {paused && <Typography.Text style={note}>{t.paused}</Typography.Text>}
                 {!paused && (active ? (
                     <>
                         {qr && method === 'phone' ? (
                             <>
                                 <MobileOutlined style={{fontSize: 32, color: 'var(--text-secondary)'}}/>
                                 <Typography.Text style={note}>
-                                    {tabBlocked ? '浏览器未打开登录页，请点击下方链接。' : '请在小米账号页面完成短信验证。'}
-                                    <br/>保留本页，确认登录后将自动连接中枢。
+                                    {tabBlocked ? t.popupBlocked : t.enterSms}
+                                    <br/>{t.keepPage}
                                 </Typography.Text>
                                 <Button block type="primary" size="large" style={{marginTop: 14}} href={qr}
-                                    target="_blank" rel="noopener noreferrer">前往小米官网继续验证</Button>
+                                    target="_blank" rel="noopener noreferrer">{t.openXiaomi}</Button>
                             </>
                         ) : qr ? (
                             <>
                                 <QRCode value={qr} size={196} color="#111827" bgColor="#fff"
                                     style={{margin: '0 auto', padding: 16, maxWidth: '100%'}}/>
-                                <Typography.Text style={note}>用米家 App 扫码，在手机上确认登录</Typography.Text>
+                                <Typography.Text style={note}>{t.scanHint}</Typography.Text>
                             </>
                         ) : (
                             <>
                                 {!error && <Spin/>}
-                                <Typography.Text style={note}>{pending ? '等待小米账号确认' : '正在连接中枢网关'}</Typography.Text>
+                                <Typography.Text style={note}>{pending ? t.awaitConfirmation : t.connectingHub}</Typography.Text>
                             </>
                         )}
                         {pending && <Button type="link" disabled={busy || refreshLocked} icon={<ReloadOutlined/>}
-                            onClick={() => start(method)}>{method === 'phone' ? '重新发起验证' : '刷新二维码'}</Button>}
-                        {(pending || connecting) && error && <Button type="link" onClick={() => void check(generation.current)}>重试</Button>}
-                        {account.status === 'connected' && <Button type="link" onClick={onRecheck}>重新检查连接</Button>}
-                        <Button type="link" disabled={busy} onClick={manual}>使用极客版登录码</Button>
+                            onClick={() => start(method)}>{method === 'phone' ? t.requestAgain : t.refreshQr}</Button>}
+                        {(pending || connecting) && error && <Button type="link" onClick={() => void check(generation.current)}>{t.retry}</Button>}
+                        {account.status === 'connected' && <Button type="link" onClick={onRecheck}>{t.checkAgain}</Button>}
+                        <Button type="link" disabled={busy} onClick={manual}>{t.manualLogin}</Button>
                     </>
                 ) : (
                     <>
                         <Button size="large" block type="primary" loading={busy && method === 'scan'}
                             disabled={busy || disabled || refreshLocked}
-                            icon={<QrcodeOutlined/>} onClick={() => start('scan')}>米家 App 扫码</Button>
+                            icon={<QrcodeOutlined/>} onClick={() => start('scan')}>{t.scanLogin}</Button>
                         <Button size="large" block style={{marginTop: 12}} loading={busy && method === 'phone'}
                             disabled={busy || disabled || refreshLocked}
-                            icon={<MobileOutlined/>} onClick={() => start('phone')}>手机验证码登录</Button>
-                        <Typography.Text style={note}>手机号和验证码只在小米官网填写。</Typography.Text>
-                        {expired && <Typography.Text style={note}>登录请求已过期，请重新发起。</Typography.Text>}
-                        {failed && <Typography.Text style={note}>未能连接中枢，请核对家庭和网关状态。</Typography.Text>}
+                            icon={<MobileOutlined/>} onClick={() => start('phone')}>{t.smsLogin}</Button>
+                        <Typography.Text style={note}>{t.onlyOnXiaomi}</Typography.Text>
+                        {expired && <Typography.Text style={note}>{t.signInExpired}</Typography.Text>}
+                        {failed && <Typography.Text style={note}>{t.hubUnavailable}</Typography.Text>}
                     </>
                 ))}
                 {error && <Typography.Text role="alert" style={{...note, color: '#fda4af'}}>{error}</Typography.Text>}
             </div>
             {!active && <>
-                <Divider plain style={{color: 'var(--text-secondary)', margin: '22px 0'}}>或使用极客版登录码</Divider>
+                <Divider plain style={{color: 'var(--text-secondary)', margin: '22px 0'}}>{t.orManual}</Divider>
                 {children}
             </>}
         </>

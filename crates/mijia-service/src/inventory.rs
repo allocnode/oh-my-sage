@@ -1,3 +1,5 @@
+use mijia_rules::language::msg;
+use mijia_rules::localized_format;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -228,7 +230,12 @@ impl Inventory {
                         .unwrap()
                         .extend(spec.as_object().expect("normalized model").clone()),
                     Some(Err(error)) => result["specError"] = json!(spec_error(error)),
-                    None => result["specError"] = json!("网关未提供设备规格 URN，无法校验属性"),
+                    None => {
+                        result["specError"] = json!(msg(
+                            "网关未提供设备规格 URN，无法校验属性",
+                            "The hub did not provide a URN. Cannot validate device properties."
+                        ))
+                    }
                 }
                 result
             })
@@ -330,12 +337,30 @@ impl Inventory {
 
 fn spec_error(error: &Error) -> &'static str {
     match error {
-        Error::Invalid(_) => "设备规格 URN 无效或不受支持",
-        Error::Timeout(_) => "查询设备规格超时，请稍后重试",
-        Error::Protocol("MIOT model mismatch") => "返回的规格与设备 URN 不匹配",
-        Error::Protocol(_) => "设备规格不完整或格式错误，无法校验属性",
-        Error::Unavailable("MIOT definition not found") => "规格库中找不到该设备 URN",
-        _ => "暂时无法获取设备规格，请稍后重试",
+        Error::Invalid(_) => msg(
+            "设备规格 URN 无效或不受支持",
+            "Invalid or unsupported device URN",
+        ),
+        Error::Timeout(_) => msg(
+            "查询设备规格超时，请稍后重试",
+            "Device specification lookup timed out. Try again later.",
+        ),
+        Error::Protocol("MIOT model mismatch") => msg(
+            "返回的规格与设备 URN 不匹配",
+            "The returned specification does not match the device URN",
+        ),
+        Error::Protocol(_) => msg(
+            "设备规格不完整或格式错误，无法校验属性",
+            "Incomplete or invalid specification. Cannot validate device properties.",
+        ),
+        Error::Unavailable("MIOT definition not found") => msg(
+            "规格库中找不到该设备 URN",
+            "Device URN not found in the specification library",
+        ),
+        _ => msg(
+            "暂时无法获取设备规格，请稍后重试",
+            "Unable to fetch device specifications. Try again later.",
+        ),
     }
 }
 
@@ -362,9 +387,15 @@ fn model_label(device: &Value) -> Option<String> {
     }
     let category = urn_name(&device["urn"], "device");
     match (category, label(&device["model"])) {
-        (Some(kind), Some(model)) => Some(format!("{kind}（型号 {model}）")),
-        (Some(kind), None) => Some(format!("设备类别 {kind}")),
-        (None, Some(model)) => Some(format!("型号 {model}")),
+        (Some(kind), Some(model)) => Some(localized_format!(
+            "{kind}（型号 {model}）",
+            "{kind} (model {model})"
+        )),
+        (Some(kind), None) => Some(localized_format!(
+            "设备类别 {kind}",
+            "Device category {kind}"
+        )),
+        (None, Some(model)) => Some(localized_format!("型号 {model}", "Model {model}")),
         (None, None) => None,
     }
 }
@@ -419,7 +450,7 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
         if !service_ids.insert(siid) {
             return Err(Error::Protocol("duplicate service"));
         }
-        let service_name = item_label(service, "service", "服务");
+        let service_name = item_label(service, "service", msg("服务", "Service"));
         let mut by_id = HashMap::new();
         for property in array(service, "properties")? {
             let piid = property["iid"]
@@ -428,7 +459,7 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
             let access = array(property, "access")?;
             let desc = format!(
                 "{service_name}-{}",
-                item_label(property, "property", "属性")
+                item_label(property, "property", msg("属性", "Property"))
             );
             let format = property["format"].as_str().filter(|s| !s.trim().is_empty());
             let dtype = format.unwrap_or("unknown");
@@ -437,9 +468,12 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
             let supported = supported_format(dtype);
             if !supported {
                 p["typeError"] = json!(if format.is_none() {
-                    "规格未声明有效的属性数据格式"
+                    msg(
+                        "规格未声明有效的属性数据格式",
+                        "No valid property data format declared",
+                    )
                 } else {
-                    "暂不支持该属性数据格式"
+                    msg("暂不支持该属性数据格式", "Unsupported property data format")
                 });
                 if property["type"].is_string() {
                     p["propertyUrn"] = property["type"].clone();
@@ -511,13 +545,13 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
                         // 输入属性缺失时无法验证参数类型和范围，不能将占位符用于写入。
                         continue 'capability;
                     } else {
-                        args.push(json!({"siid":siid,"piid":piid,"desc":format!("{service_name}-属性 {piid}"),"dtype":"unknown","access":[],"typeError":"同一服务中缺少该事件参数的属性定义"}));
+                        args.push(json!({"siid":siid,"piid":piid,"desc":localized_format!("{service_name}-属性 {piid}", "{service_name} - Property {piid}"),"dtype":"unknown","access":[],"typeError":msg("同一服务中缺少该事件参数的属性定义", "Missing property definition for this event argument in the same service")}));
                     }
                 }
                 let name = if key == "events" {
-                    item_label(item, "event", "事件")
+                    item_label(item, "event", msg("事件", "Event"))
                 } else {
-                    item_label(item, "action", "动作")
+                    item_label(item, "action", msg("动作", "Action"))
                 };
                 let mut entry = json!({"siid":siid, (id_key):id,"desc":format!("{service_name}-{name}"),(args_key):args});
                 if key == "events" {
