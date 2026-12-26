@@ -14,6 +14,12 @@ oh-my-sage 的 MCP Server 有三种部署方式，工具和功能完全相同，
 
 ---
 
+## 语言
+
+[English deployment guide](README.en.md)
+
+网页按浏览器的首选语言显示，命令行和 MCP 按进程的系统语言显示。支持中文和英文。设置 `OH_MY_SAGE_LANG=zh` 或 `OH_MY_SAGE_LANG=en` 可指定命令行和 MCP 的语言，使用 Compose 时把它写进 `deploy/.env`，重建服务生效。没有可识别的语言时默认中文，其他明确的语言使用英文。设备名、规则正文和变量名保留原样。
+
 ## 方式一：stdio
 
 由客户端按需拉起进程，无需部署脚本。客户端配置见下文 [客户端配置](#客户端配置)，一条命令添加的方法见 [主 README](../README.md#安装两条命令)。
