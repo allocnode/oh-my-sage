@@ -3,7 +3,7 @@
     {
       "name": "mijia_auth",
       "title": "连接米家网关",
-      "description": "连接米家网关并建立认证 Session。\n\n先调用 mijia_status：若已连接（例如 HTTP 模式下其他会话已登录），可直接使用，无需登录码。仅在需要登录时调用本工具。\n\n注意：登录码是一次性的：一个登录码只能用于一次认证尝试（成功或失败后即作废）。\n每次连接都必须向用户索取一个【新的】登录码，不可复用旧码。\n\n已连接时如需更换网关或重新登录，传 reconnect=true，不要先调用 mijia_disconnect：\n新连接认证成功后才会替换现有连接；失败时现有连接保持可用，不影响其他客户端。\n\nArgs:\n  - passcode (string): 6位数字登录码，从网关设备上获取\n  - gateway_url (string, optional): 网关地址。未提供时使用 MCP 配置的 GATEWAY_URL 环境变量；两者都没有时会返回错误，请提供地址\n  - reconnect (boolean, optional): 已连接时仍重新登录（更换网关或刷新登录），默认 false\n\nReturns:\n  - success: boolean - 连接是否成功\n  - message: string - 连接状态信息\n\nError Handling:\n  - \"登录码格式错误\" - passcode 不是6位数字\n  - \"未配置网关地址\" - 未提供 gateway_url 且未设置 GATEWAY_URL，请提供网关地址\n  - \"网关已连接且可直接使用\" - 已有连接（可能来自其他会话），直接调用其他工具即可\n  - \"网关连接失败\" - 无法连接到网关地址\n  - \"登录码已被使用或无效\" - 登录码一次性，需重新获取新登录码",
+      "description": "连接米家网关并建立认证 Session。\n\n先调用 mijia_status：若已连接（例如 HTTP 模式下其他会话已登录），可直接使用，无需登录码。仅在需要登录时调用本工具。\n\n注意：登录码是一次性的：一个登录码只能用于一次认证尝试（成功或失败后即作废）。\n仅手动登录需要向用户索取新码。自动模式等待服务恢复，不可复用旧码。\n\n已连接时如需更换网关或重新登录，传 reconnect=true，不要先调用 mijia_disconnect：\n新连接认证成功后才会替换现有连接；失败时现有连接保持可用，不影响其他客户端。\n\nArgs:\n  - passcode (string): 6位数字登录码，从网关设备上获取\n  - gateway_url (string, optional): 网关地址。未提供时使用 MCP 配置的 GATEWAY_URL 环境变量；两者都没有时会返回错误，请提供地址\n  - reconnect (boolean, optional): 已连接时仍重新登录（更换网关或刷新登录），默认 false\n\nReturns:\n  - success: boolean - 连接是否成功\n  - message: string - 连接状态信息\n\nError Handling:\n  - \"登录码格式错误\" - passcode 不是6位数字\n  - \"未配置网关地址\" - 未提供 gateway_url 且未设置 GATEWAY_URL，请提供网关地址\n  - \"网关已连接且可直接使用\" - 已有连接（可能来自其他会话），直接调用其他工具即可\n  - \"网关连接失败\" - 无法连接到网关地址\n  - \"登录码已被使用或无效\" - 登录码一次性，需重新获取新登录码",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -107,7 +107,7 @@
     {
       "name": "mijia_status",
       "title": "检查连接状态",
-      "description": "检查与米家网关的连接状态。\n\n已连接时可直接调用其他工具，无需 mijia_auth；未连接时需向用户索取新的登录码后调用 mijia_auth。\n\nArgs:\n  - verify (boolean, optional): 向网关实际发一次轻量只读请求，确认连接确实可用（不消耗登录码、不重新登录），默认 false\n\nReturns:\n  - connected: boolean - 本地记录的连接状态\n  - responsive: boolean - 仅 verify=true 时返回，网关是否实际响应\n  - latencyMs: number - 仅 verify=true 时返回，请求耗时\n  - error: string - 仅 verify=true 且未响应时返回",
+      "description": "检查与米家网关的连接状态。\n\n已连接时可直接调用其他工具，无需 mijia_auth；自动登录等待期间请勿重复认证。手动模式才需要新的登录码。\n\nArgs:\n  - verify (boolean, optional): 向网关实际发一次轻量只读请求，确认连接确实可用（不消耗登录码、不重新登录），默认 false\n\nReturns:\n  - connected: boolean - 本地记录的连接状态\n  - responsive: boolean - 仅 verify=true 时返回，网关是否实际响应\n  - latencyMs: number - 仅 verify=true 时返回，请求耗时\n  - error: string - 仅 verify=true 且未响应时返回",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -131,6 +131,10 @@
       "outputSchema": {
         "type": "object",
         "properties": {
+          "autoLogin": {
+            "type": "string",
+            "enum": ["pending", "active", "paused", "stopped"]
+          },
           "connected": {
             "type": "boolean"
           },

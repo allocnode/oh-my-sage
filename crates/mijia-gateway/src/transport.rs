@@ -168,7 +168,7 @@ impl Hub for PhysicalHub {
     }
 }
 
-const MODEL: &str = "xiaomi.gateway.hub1";
+pub(crate) const MODEL: &str = "xiaomi.gateway.hub1";
 
 pub struct WebSocketConnector {
     configured: Option<Url>,

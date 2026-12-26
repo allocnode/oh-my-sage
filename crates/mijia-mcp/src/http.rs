@@ -349,6 +349,15 @@ pub async fn serve(
     options: Options,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_with_startup(handler, options, shutdown, || ()).await
+}
+
+pub async fn serve_with_startup(
+    handler: Handler,
+    options: Options,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    ready: impl FnOnce() + Send,
+) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(options.address()).await?;
     let address = listener.local_addr()?;
     if options.host == "localhost" && !address.ip().is_loopback() {
@@ -357,6 +366,7 @@ pub async fn serve(
     let token = CancellationToken::new();
     let app = router(handler, options, token.clone());
     eprintln!("mijia-geek-mcp listening on {address}/mcp");
+    ready();
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown.await;

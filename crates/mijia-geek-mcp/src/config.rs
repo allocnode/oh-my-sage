@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 pub struct Gateway {
+    pub automatic: Option<crate::account::Automatic>,
     pub address: Option<String>,
     pub connector: Option<WebSocketConnector>,
 }
@@ -78,7 +79,11 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
     } else {
         None
     };
-    let gateway = Gateway { address, connector };
+    let gateway = Gateway {
+        automatic: crate::account::configured(&env, address.as_deref(), connector.is_some())?,
+        address,
+        connector,
+    };
     if http || env("MCP_TRANSPORT").is_some_and(|v| v.eq_ignore_ascii_case("http")) {
         return Ok(Command::Http(Options::parse(env)?, gateway));
     }
@@ -104,6 +109,8 @@ fn service_settings(input: &str) -> Result<HashMap<&str, &str>, &'static str> {
                 | "MCP_AUTH_TOKEN"
                 | "MIJIA_LIVE_GATEWAY"
                 | "MIJIA_TRUSTED_HUB_DID"
+                | "MIJIA_AUTO_LOGIN"
+                | "MIJIA_ACCOUNT_FILE"
         ) || settings.insert(name, value).is_some()
         {
             return Err("unexpected or duplicate service setting");
@@ -126,7 +133,8 @@ mod tests {
             parse(&[], |_| None),
             Ok(Command::Stdio(Gateway {
                 address: None,
-                connector: None
+                connector: None,
+                automatic: None
             }))
         ));
         assert!(matches!(
@@ -135,7 +143,8 @@ mod tests {
                 _,
                 Gateway {
                     address: None,
-                    connector: None
+                    connector: None,
+                    automatic: None
                 }
             ))
         ));
@@ -145,7 +154,8 @@ mod tests {
                 _,
                 Gateway {
                     address: None,
-                    connector: None
+                    connector: None,
+                    automatic: None
                 }
             ))
         ));
@@ -160,10 +170,10 @@ mod tests {
         assert!(parse(&[], |key| (key == "GATEWAY_URL").then(|| "invalid".into())).is_err());
         let bare = |key: &str| (key == "GATEWAY_URL").then(|| "127.0.0.1:4321/".into());
         assert!(
-            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None})) if s=="http://127.0.0.1:4321")
         );
         assert!(
-            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None})) if s=="http://127.0.0.1:4321")
         );
         for bad in [
             "http:///missing",
@@ -181,7 +191,7 @@ mod tests {
             let env = |key: &str| match key {
                 "MIJIA_LIVE_GATEWAY" => Some(value.to_string()),
                 "GATEWAY_URL" => Some("http://test.invalid".into()),
-                "MIJIA_TRUSTED_HUB_DID" => None,
+                "MIJIA_TRUSTED_HUB_DID" | "MIJIA_AUTO_LOGIN" => None,
                 other if other.starts_with("MCP_") => None,
                 _ => panic!("unexpected gateway setting"),
             };

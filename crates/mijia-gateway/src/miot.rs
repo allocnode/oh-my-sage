@@ -1,6 +1,6 @@
 //! The public model client accepts one model URN. It cannot access hub
 //! sessions, tool arguments, device names or device identifiers.
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use mijia_service::{
     Error, Result,
@@ -9,11 +9,14 @@ use mijia_service::{
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde_json::Value;
 
+mod cache;
+
 const SERVICE: &str = "https://miot-spec.org/miot-spec-v2/instance";
 const MAX_DEFINITION: usize = 4 * 1024 * 1024;
 
 pub struct Miot {
     client: Client,
+    cache: Option<PathBuf>,
 }
 
 fn definition_url(urn: &str) -> Result<Url> {
@@ -31,6 +34,12 @@ fn definition_url(urn: &str) -> Result<Url> {
 }
 
 impl Miot {
+    /// The private application state root. Never accept a path from a tool call.
+    pub fn with_cache(mut self, root: PathBuf) -> Self {
+        self.cache = Some(root);
+        self
+    }
+
     pub fn new() -> Result<Self> {
         let client = Client::builder()
             .https_only(true)
@@ -38,7 +47,10 @@ impl Miot {
             .redirect(Policy::none())
             .build()
             .map_err(|_| Error::Unavailable("MIOT client"))?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            cache: None,
+        })
     }
 }
 
@@ -46,6 +58,15 @@ impl Models for Miot {
     fn definition(&self, urn: String) -> Operation<'_, Arc<Value>> {
         Box::pin(async move {
             let url = definition_url(&urn)?;
+            let cache = self.cache.as_ref().filter(|_| cache::versioned(&urn));
+            if let Some(root) = cache {
+                let (dir, key) = (root.clone(), urn.clone());
+                if let Ok(Some(model)) =
+                    tokio::task::spawn_blocking(move || cache::load(&dir, &key)).await
+                {
+                    return Ok(Arc::new(model));
+                }
+            }
             let mut response = self.client.get(url).send().await.map_err(|error| {
                 if error.is_timeout() {
                     Error::Timeout("MIOT provider")
@@ -78,7 +99,12 @@ impl Models for Miot {
             if value["services"].as_array().is_none_or(Vec::is_empty) {
                 return Err(Error::Protocol("missing services"));
             }
-            Ok(Arc::new(value))
+            let value = Arc::new(value);
+            if let Some(root) = cache {
+                let (dir, model) = (root.clone(), value.clone());
+                let _ = tokio::task::spawn_blocking(move || cache::save(&dir, &urn, &model)).await;
+            }
+            Ok(value)
         })
     }
 }
