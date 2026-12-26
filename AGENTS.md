@@ -32,7 +32,13 @@ npx tsx --test <file>    # Run a single test file
 
 **Note**: No Jest/Vitest. Unit tests use the built-in `node:test` runner through `tsx` and never touch a real gateway. There is no plain `npm test` script; use `test:unit`.
 
-## Dual Architecture
+## Native runtime
+
+- The npm bin is `scripts/launch-mcp.mjs`. The default remains TypeScript. Use `--native` or `OH_MY_SAGE_RUNTIME=native` to opt into the Rust workspace under `crates/`.
+- Keep the tool contract in `tests/fixtures/mcp/catalog.json` aligned with the Web bridge and both MCP transports. Never pass Xiaomi account grants through tools, the model or logs.
+- Offline checks: `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, `node --test tests/native-install/launcher.test.mjs`. Keep the Cargo workspace version and the npm version in sync.
+
+## Web and TypeScript MCP
 
 ### Web Mode (`src/`)
 - `src/app/` - Next.js App Router, API routes, pages
@@ -46,7 +52,7 @@ npx tsx --test <file>    # Run a single test file
 
 ## MCP Development
 
-**Building**: `npm run build:mcp` outputs to `dist/mcp/`. `dist/mcp/mcp/cli.js` is the command-line entry (package `bin`, Docker `CMD`, `deploy/install-local.*`); `dist/mcp/mcp/index.js` only exports `createServer` and friends and starts nothing when imported (run directly it still forwards to `cli.js` so services installed by older versions keep working)
+**Building**: `npm run build:mcp` outputs to `dist/mcp/`. `dist/mcp/mcp/cli.js` is the TypeScript entry (npm launcher, Docker `CMD`, `deploy/install-local.*`); `dist/mcp/mcp/index.js` only exports `createServer` and friends and starts nothing when imported (run directly it still forwards to `cli.js` so services installed by older versions keep working)
 
 **Global command**: users get `oh-my-sage-mcp` from npm (`npx -y oh-my-sage-mcp` or `npm install -g`); `npm link` is only for testing a local build
 

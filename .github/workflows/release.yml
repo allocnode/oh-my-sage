@@ -18,7 +18,15 @@ permissions:
   id-token: write
 
 jobs:
+  native:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native.yml
+    with:
+      distribution: true
+
   publish:
+    needs: native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -33,7 +41,19 @@ jobs:
       - run: npm run lint
       - run: npx tsc --noEmit -p tsconfig.mcp.json
       - run: npm run test:unit
-      - run: npm run build:npm
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native
+      - name: Build npm with the tested native executables
+        env:
+          OH_MY_SAGE_NATIVE_DIR: ${{ runner.temp }}/native
+        run: |
+          for platform in linux-x64 linux-arm64 win32-x64; do
+            test -f "$OH_MY_SAGE_NATIVE_DIR/$platform/manifest.json"
+          done
+          npm run build:npm
 
       - name: Check the tag matches package.json
         id: meta
@@ -64,14 +84,23 @@ jobs:
           tarball-dir: ${{ runner.temp }}/tarball
           version: ${{ steps.meta.outputs.version }}
 
+      - name: Verify native mode from the installed tarball
+        env:
+          OH_MY_SAGE_RUNTIME: native
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/consumer"
+          test "$(npx --no-install oh-my-sage-mcp --version)" = "$VERSION"
+          node smoke-npm-package.mjs "$VERSION"
+
       - name: Publish to npm
         # 只在推送标签时发布；手动运行（workflow_dispatch）只做检查和打包冒烟测试
-        if: github.ref_type == 'tag' && steps.meta.outputs.published == 'false'
+        if: github.event_name == 'push' && github.ref_type == 'tag' && steps.meta.outputs.published == 'false'
         # 路径必须带 ./，否则 npm 会把 dist/npm 解析成 GitHub 仓库 github:dist/npm
         run: npm publish ./dist/npm --access public --provenance
 
       - name: Create the GitHub release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true

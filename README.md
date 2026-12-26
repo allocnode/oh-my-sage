@@ -38,7 +38,7 @@ Oh My Sage 直接连接局域网里的米家中枢网关。你说想要什么效
 ### 准备
 
 1. 一台米家中枢网关，在米家 App 里开启「自动化极客版」。
-2. 网关的局域网 IP：米家 App → 中枢网关（多个时选主中枢）→ 右上角「···」→「自动化极客版」，页面上能看到。同一个页面还会显示 **6 位登录码**，连接时再来取，它只能用一次。
+2. 网关的局域网 IP：米家 App → 中枢网关（多个时选主中枢）→ 右上角「···」→「自动化极客版」，页面上能看到。默认用这个页面上的 **6 位登录码** 连接，用一次就失效。若希望第一次就免输登录码，可配置 [Rust 常驻服务与小米账号登录](deploy/README.md#小米账号登录)。
 3. [Node.js](https://nodejs.org/) 20 或更高版本，终端里运行 `node -v` 能看到版本号即可。
 
 ### 安装（两条命令）
@@ -84,7 +84,9 @@ npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 
 ### 不想每次重启都输登录码
 
-上面的方式由 AI Agent 按需启动 MCP Server，AI Agent 一退出连接就断了。改成常驻服务后，网关只登录一次，所有 AI Agent 共用。
+上面的方式由 AI Agent 按需启动 MCP Server，AI Agent 一退出连接就断了。改成常驻服务后，网关只登录一次，所有 AI Agent 共用。默认方式下，服务本身重启后仍要重新登录。
+
+从 0.3.0 起，可选 [Rust 服务与共享网页](deploy/README.md#小米账号登录)。配置好中枢 IP 和设备 ID 后，用米家 App 扫码，或者在小米官网完成短信验证。服务会自动取码，重启或断线后也能用已保存的授权重新连接。无需 Home Assistant。
 
 ![三种部署方式：按需启动、本机常驻、私有服务器](docs/images/deploy.webp)
 
@@ -210,7 +212,7 @@ off set 客厅吸顶灯 2/1 = false
     </tr>
     <tr>
       <td><code>mijia_disconnect</code></td>
-      <td>断开网关连接（共享连接下所有客户端都会断开，需要新的登录码才能重连）</td>
+      <td>断开网关连接（共享连接下所有客户端都会断开，Rust 自动登录也会暂停，重启服务可恢复）</td>
     </tr>
     <tr>
       <td><code>mijia_status</code></td>
@@ -344,7 +346,7 @@ off set 客厅吸顶灯 2/1 = false
 
 ## 安全说明
 
-- **只在局域网里连网关**，通信用网关自己的登录码认证和加密，不经过云端。唯一的公网请求是校验设备能力时从 `miot-spec.org` 读取设备型号的公开定义；网页版另外会把对话发给你配置的大模型接口。
+- **规则读写走局域网**。手动登录不用小米云。可选的账号登录会访问小米账号和米家云，核对指定中枢并申请一次性登录码。设备校验可能从 `miot-spec.org` 读取公开规格，网页聊天使用你配置的大模型接口。
 - **常驻服务监听非本机地址时必须设置访问密码**（`MCP_AUTH_TOKEN`），否则拒绝启动。
 - **排障用的 `mijia_call_api` 只开放只读方法**，不能绕过校验写网关。
 - **删除前有检查**：变量还被规则使用时拒绝删除；删除规则时一起清理它自己的变量。
@@ -372,7 +374,8 @@ off set 客厅吸顶灯 2/1 = false
 ```
 .agents/skills/mijia-automation/  规则 Skill
 src/core/     共用核心：网关客户端、工具、校验、排版
-src/mcp/      MCP Server（stdio / Streamable HTTP）
+crates/       Rust 规则引擎、网关、状态恢复、MCP 和命令行
+src/mcp/      TypeScript MCP Server（stdio / Streamable HTTP）
 src/app/ src/components/ src/server/  网页版
 deploy/       常驻服务脚本与 Docker，见 deploy/README.md
 ```

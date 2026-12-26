@@ -30,6 +30,10 @@ jobs:
       - name: Typecheck (MCP)
         run: npx tsc --noEmit -p tsconfig.mcp.json
       - run: npm run test:unit
+      - run: node --test tests/native-install/launcher.test.mjs
+
+  native:
+    uses: ./.github/workflows/native.yml
 
   package:
     # 打包一次，在 ubuntu / windows × Node 20/22/24 上安装并真实启动（详见 package-smoke.yml）。
@@ -40,12 +44,24 @@ jobs:
       node: "[20, 22, 24]"
 
   docker:
-    name: docker build
+    name: docker build (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [typescript, native, web]
     steps:
       - uses: actions/checkout@v7
+      - name: Check the shared deployment
+        run: docker compose -f deploy/docker-compose.yml --profile web config --quiet
+        env:
+          MCP_AUTH_TOKEN: ci-placeholder
+          MCP_ALLOWED_HOSTS: localhost
+          WEB_AUTH_TOKEN: ci-web-placeholder
+          MCP_RUNTIME: native
       - uses: docker/build-push-action@v7
         with:
           context: .
+          target: ${{ matrix.target }}
           push: false
           tags: oh-my-sage-mcp:ci
