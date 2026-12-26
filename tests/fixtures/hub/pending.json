@@ -1,0 +1,12 @@
+{
+  "00000000-0000-4000-8000-000000000002": {
+    "operation": "00000000-0000-4000-8000-000000000002",
+    "hub": [7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],
+    "method": "deleteGraph",
+    "resources": [{"rule": "demo"}],
+    "expected": {"absentGraph": "demo"},
+    "acknowledged": [],
+    "terminal": true,
+    "confirmed": false
+  }
+}

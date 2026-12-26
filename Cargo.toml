@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/mijia-rules",
     "crates/mijia-service",
+    "crates/mijia-gateway",
+    "crates/mijia-state",
 ]
 
 [workspace.package]
