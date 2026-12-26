@@ -8,7 +8,7 @@ import { clearMiotSpecCache } from '../../src/core/tools/device';
 test('未声明 range 也要检查整数边界、between 两端、重复动作参数和未声明的类型', () => {
     const value = { siid: 2, piid: 1, desc: 'Level', dtype: 'uint8', access: ['read', 'write'] };
     const device = {
-        urn: 'urn:test:limits', properties: [value, { ...value, piid: 2, dtype: 'unknown' }], events: [],
+        urn: 'urn:test:limits', properties: [value, { ...value, piid: 2, dtype: 'unknown' }, { ...value, piid: 3, dtype: 'uint64' }], events: [],
         actions: [{ siid: 3, aiid: 4, desc: 'Set', in: [value] }],
     };
     const devices = new Map([['lamp', device]]);
@@ -25,6 +25,10 @@ test('未声明 range 也要检查整数边界、between 两端、重复动作�
     assert.deepEqual(check('deviceGet', { piid: 1, operator: 'between', v1: 0, v2: 255 }), []);
     assert.deepEqual(check('deviceGet', { piid: 1, operator: 'foo', v1: 1 }), ['invalid_operator']);
     assert.deepEqual(check('deviceOutput', { piid: 2, value: 0 }), ['unknown_property_type']);
+    assert.deepEqual(check('deviceOutput', { piid: 3, value: Number.MAX_SAFE_INTEGER }), []);
+    for (const n of [-1, 2.5, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.deepEqual(check('deviceOutput', { piid: 3, value: n }), ['action_input_type']);
+    }
     const param = { piid: 1, value: 5 };
     assert.deepEqual(check('deviceOutput', { siid: 3, aiid: 4, ins: [param, param] }), ['duplicate_action_input']);
 });

@@ -150,13 +150,21 @@ fn editor_visibility_matches_the_shared_corpus() {
             Arc::new(Value::Object(normalize(&case["spec"]).unwrap())),
         )]
         .into();
+        let services: Vec<_> = case["spec"]["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|service| service["iid"].as_u64().unwrap())
+            .collect();
         for full in [false, true] {
-            let result = describe_devices(vec![header.clone()], &models, &[2], full);
-            assert_eq!(
-                result["devices"][0]["geek"], case["expected"],
-                "{}",
-                case["name"]
-            );
+            for selected in [&[][..], services.as_slice()] {
+                let result = describe_devices(vec![header.clone()], &models, selected, full);
+                assert_eq!(
+                    result["devices"][0]["geek"], case["expected"],
+                    "{}",
+                    case["name"]
+                );
+            }
             let filtered = describe_devices(vec![header.clone()], &models, &[99], full);
             for role in ["trigger", "capture", "query", "set", "action"] {
                 assert_eq!(filtered["devices"][0]["geek"][role], "unavailable");

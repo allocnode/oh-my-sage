@@ -39,7 +39,7 @@ Missing hub information shows up as “unknown”. An offline device can be unav
 <details>
 <summary>Performance and reliability since 0.3.0</summary>
 
-Both runtimes use the same 11 device fixtures. They share specifications across identical models and evaluate each device separately. If a rule write times out, Oh My Sage checks the hub and preserves the rule and variables when the outcome is unclear. The Rust service shows when it will retry a lost connection.
+Both runtimes use the same 15 device fixtures. They share specifications across identical models and evaluate each device separately. If a rule write times out, Oh My Sage checks the hub and preserves the rule and variables when the outcome is unclear. The Rust service shows when it will retry a lost connection.
 
 | Offline on Windows, default TypeScript runtime | 0.3.0 | 0.4.0 |
 | --- | ---: | ---: |

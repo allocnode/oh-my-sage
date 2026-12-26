@@ -21,6 +21,18 @@ import type {
 } from '../types/device';
 import type { ToolResponse } from '../types';
 
+export const INTEGER_BOUNDS: ReadonlyMap<string, readonly [number, number]> = new Map<string, [number, number]>([
+    ['uint8', [0, 255]], ['uint16', [0, 65535]], ['uint32', [0, 4294967295]],
+    ['int8', [-128, 127]], ['int16', [-32768, 32767]], ['int32', [-2147483648, 2147483647]],
+    // 超出安全整数的值在 JS 中不能保证无损写回。
+    ['uint64', [0, Number.MAX_SAFE_INTEGER]],
+    ['int64', [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]],
+]);
+
+export function knownFormat(dtype: string): boolean {
+    return INTEGER_BOUNDS.has(dtype) || ['bool', 'float', 'string', 'hex'].includes(dtype);
+}
+
 interface MiotSpecProperty {
     iid: number;
     description: string;
@@ -32,6 +44,7 @@ interface MiotSpecProperty {
 }
 
 interface MiotSpecService {
+    type?: string;
     iid: number;
     description: string;
     properties?: MiotSpecProperty[];
@@ -91,11 +104,14 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
     const readable: NonNullable<DeviceInfo['readable']> = [];
 
     for (const service of spec.services) {
+        // 原生编辑器按服务类型排除固件版本等元数据。服务编号因型号而异。
+        if (service.type?.split(':')[3] === 'device-information') continue;
         const serviceProperties = (service.properties || []).map((property) => propertyCapability(service.iid, service.description, property));
         const byPiid = new Map(serviceProperties.map((property) => [property.piid, property]));
         properties.push(...serviceProperties);
 
         for (const property of serviceProperties) {
+            if (!knownFormat(property.dtype)) continue;
             const legacy = {
                 siid: property.siid,
                 piid: property.piid,
@@ -137,13 +153,9 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
         }
 
         for (const action of service.actions || []) {
-            const inputs = (action.in || []).map((piid) => byPiid.get(piid) || {
-                siid: service.iid,
-                piid,
-                desc: `Property ${piid}`,
-                dtype: 'unknown',
-                access: [],
-            });
+            const ids = action.in || [];
+            if (ids.some((piid) => !byPiid.has(piid))) continue;
+            const inputs = ids.map((piid) => byPiid.get(piid)!);
             const capability: MiotActionCapability = {
                 siid: service.iid,
                 aiid: action.iid,
@@ -222,14 +234,14 @@ const rolesByModel = new WeakMap<Model, ModelRoles>();
 function modelRoles(model: Model): ModelRoles {
     const cached = rolesByModel.get(model);
     if (cached) return cached;
-    const has = (access: string) => model.properties?.some((p) => p.access.includes(access));
+    const has = (access: string) => model.properties?.some((p) => knownFormat(p.dtype) && p.access.includes(access));
     const notify = has('notify');
     const roles = {
         trigger: !!(notify || model.events?.length),
         query: !!has('read'),
         set: !!has('write'),
-        action: !!model.actions?.some((a) => a.type === 'action'),
-        capture: !!(notify || model.events?.some((e) => e.arguments.length)),
+        action: !!model.actions?.some((a) => a.type === 'action' && (a.in ?? []).every((p) => knownFormat(p.dtype))),
+        capture: !!(notify || model.events?.some((e) => e.arguments.some((p) => knownFormat(p.dtype)))),
     };
     if (Object.isFrozen(model)) rolesByModel.set(model, roles);
     return roles;

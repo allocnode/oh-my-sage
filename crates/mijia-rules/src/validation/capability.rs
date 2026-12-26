@@ -49,6 +49,7 @@ fn integer_range(dtype: &str) -> Option<std::ops::Range<f64>> {
         "uint8" => 0.0..256.0,
         "uint16" => 0.0..65_536.0,
         "uint32" => 0.0..4_294_967_296.0,
+        "uint64" => 0.0..18_446_744_073_709_551_616.0,
         "int8" => -128.0..128.0,
         "int16" => -32_768.0..32_768.0,
         "int32" => -2_147_483_648.0..2_147_483_648.0,
@@ -92,6 +93,7 @@ fn valid(value: &Value, dtype: &str) -> bool {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())),
         "float" => value.as_f64().is_some_and(f64::is_finite),
         "int64" if value.is_i64() => true,
+        "uint64" if value.is_u64() => true,
         t => integer_range(t).is_some_and(|range| {
             value
                 .as_f64()
@@ -716,6 +718,10 @@ mod tests {
         assert!(!valid(&json!(-1), "uint32"));
         assert!(valid(&json!(-128), "int8"));
         assert!(!valid(&json!(-129), "int8"));
+        assert!(valid(&json!(u64::MAX), "uint64"));
+        assert!(!valid(&json!(-1), "uint64"));
+        assert!(!valid(&json!(1.5), "uint64"));
+        assert!(!valid(&json!(18_446_744_073_709_551_616.0), "uint64"));
         assert!(valid(&json!(i64::MAX), "int64"));
         assert!(!valid(&json!(i64::MAX as u64 + 1), "int64"));
         for dtype in ["", "unknown", "opaque", "uint127", "int0"] {

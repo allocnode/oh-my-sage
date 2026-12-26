@@ -475,6 +475,14 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
     }
     let mut service_ids = HashSet::new();
     for service in services {
+        // 原生编辑器不提供设备信息服务。不要假定它总是第一个服务。
+        if service["type"]
+            .as_str()
+            .and_then(|urn| urn.split(':').nth(3))
+            == Some("device-information")
+        {
+            continue;
+        }
         let siid = service["iid"]
             .as_u64()
             .ok_or(Error::Protocol("service ID"))?;

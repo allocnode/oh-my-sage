@@ -68,9 +68,10 @@ impl EditorModel {
         let entries = |key: &str| model[key].as_array().map(Vec::as_slice).unwrap_or_default();
         let has = |permission: &str| {
             entries("properties").iter().any(|p| {
-                p["access"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|v| v == permission))
+                p["dtype"].as_str().is_some_and(super::supported_format)
+                    && p["access"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == permission))
             })
         };
         let notify = has("notify");
@@ -78,14 +79,21 @@ impl EditorModel {
         Self {
             trigger: notify || !events.is_empty(),
             capture: notify
-                || events
-                    .iter()
-                    .any(|item| item["arguments"].as_array().is_some_and(|a| !a.is_empty())),
+                || events.iter().any(|item| {
+                    item["arguments"].as_array().is_some_and(|a| {
+                        a.iter()
+                            .any(|p| p["dtype"].as_str().is_some_and(super::supported_format))
+                    })
+                }),
             query: has("read"),
             set: has("write"),
-            action: entries("actions")
-                .iter()
-                .any(|item| item["type"] == "action"),
+            action: entries("actions").iter().any(|item| {
+                item["type"] == "action"
+                    && item["in"].as_array().is_none_or(|a| {
+                        a.iter()
+                            .all(|p| p["dtype"].as_str().is_some_and(super::supported_format))
+                    })
+            }),
             missing: !["properties", "events", "actions"]
                 .iter()
                 .any(|k| model[*k].is_array()),

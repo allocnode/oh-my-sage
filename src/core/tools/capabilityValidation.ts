@@ -4,7 +4,7 @@ import type { DeviceListResponse, GeekReason, MiotActionCapability, MiotEventCap
 import type { Graph, GraphNode, ValidationError } from '../types/graph';
 import type { Variable } from '../types';
 import { mapLimit } from './base';
-import { fetchMiotSpec, geekBlocks, geekReasonLabel } from './device';
+import { INTEGER_BOUNDS, knownFormat, fetchMiotSpec, geekBlocks, geekReasonLabel } from './device';
 import { getDeviceListFor, SCAN_CONCURRENCY } from './gatewayCache';
 
 export interface DeviceCapabilities {
@@ -49,17 +49,6 @@ function isSameDeviceUrnRevisionDiff(nodeUrn: unknown, deviceUrn: string): boole
     if (nodeParts[0] !== 'urn' || nodeParts[1] !== 'miot-spec-v2' || nodeParts[2] !== 'device') return false;
     if (!/^\d+$/.test(nodeParts[6]) || !/^\d+$/.test(deviceParts[6]) || nodeParts[6] === deviceParts[6]) return false;
     return nodeParts.every((part, index) => index === 6 || part === deviceParts[index]);
-}
-
-const INTEGER_BOUNDS = new Map<string, [number, number]>([
-    ['uint8', [0, 255]], ['uint16', [0, 65535]], ['uint32', [0, 4294967295]],
-    ['int8', [-128, 127]], ['int16', [-32768, 32767]], ['int32', [-2147483648, 2147483647]],
-    // 超出安全整数的值在 JS 中不能保证无损写回。
-    ['int64', [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]],
-]);
-
-function knownFormat(dtype: string): boolean {
-    return INTEGER_BOUNDS.has(dtype) || ['bool', 'float', 'string', 'hex'].includes(dtype);
 }
 
 function graphDtypeMatches(miot: string, graph: unknown, setVar: boolean): boolean {
