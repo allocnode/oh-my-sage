@@ -47,10 +47,18 @@ pub async fn run(command: Command) -> std::io::Result<()> {
         Command::Http(options, gateway) => (gateway, Some(options)),
         Command::Help | Command::Version => unreachable!("handled before server initialization"),
     };
-    // 只选择适配器，不在启动或发现工具时连接。显式 mijia_auth 才能发起认证。
+    // Start automatic login only after the transport is ready.
     let sessions = Arc::new(Sessions::new(connector(gateway.connector)));
-    let state = FileState::new(state_directory().map_err(std::io::Error::other)?);
-    let models = Miot::new().map_err(std::io::Error::other)?;
+    let root = state_directory().map_err(std::io::Error::other)?;
+    let state = FileState::new(root.clone());
+    let models = Miot::new().map_err(std::io::Error::other)?.with_cache(root);
+    let maintain = sessions.clone();
+    let auto = gateway.automatic.zip(gateway.address.clone());
+    let startup = move || {
+        if let Some((source, address)) = auto {
+            tokio::spawn(maintain.maintain(address, Arc::new(source)));
+        }
+    };
     let operations = Operations::new(
         sessions,
         Arc::new(models),
@@ -62,8 +70,11 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     let handler = Handler::with_operations(Arc::new(operations))
         .map_err(|_| std::io::Error::other("cannot load MCP catalog"))?;
     match options {
-        None => stdio::serve(handler, tokio::io::stdin(), tokio::io::stdout()).await,
-        Some(options) => http::serve(handler, options, shutdown()).await,
+        None => {
+            stdio::serve_with_startup(handler, tokio::io::stdin(), tokio::io::stdout(), startup)
+                .await
+        }
+        Some(options) => http::serve_with_startup(handler, options, shutdown(), startup).await,
     }
 }
 

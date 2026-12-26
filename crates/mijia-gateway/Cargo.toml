@@ -13,7 +13,11 @@ flate2 = "1"
 futures-util = { version = "0.3", features = ["sink"] }
 k256 = { version = "0.13.4", default-features = false, features = ["arithmetic", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["form"] }
+base64 = "0.22"
+sha1 = "0.10"
+rc4 = { version = "0.1", features = ["zeroize"] }
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true

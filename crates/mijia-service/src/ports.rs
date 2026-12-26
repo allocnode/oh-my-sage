@@ -94,6 +94,9 @@ pub struct Lease {
 }
 
 pub trait Connections: Send + Sync {
+    fn automatic_login(&self) -> Option<&'static str> {
+        None
+    }
     /// Serializes mutations with connection transitions, never ordinary reads.
     fn writer(&self) -> &tokio::sync::Mutex<()>;
     fn active(&self) -> Option<Lease>;
