@@ -1,0 +1,3512 @@
+{
+  "tools": [
+    {
+      "name": "mijia_auth",
+      "title": "连接米家网关",
+      "description": "连接米家网关并建立认证 Session。\n\n先调用 mijia_status：若已连接（例如 HTTP 模式下其他会话已登录），可直接使用，无需登录码。仅在需要登录时调用本工具。\n\n注意：登录码是一次性的：一个登录码只能用于一次认证尝试（成功或失败后即作废）。\n每次连接都必须向用户索取一个【新的】登录码，不可复用旧码。\n\n已连接时如需更换网关或重新登录，传 reconnect=true，不要先调用 mijia_disconnect：\n新连接认证成功后才会替换现有连接；失败时现有连接保持可用，不影响其他客户端。\n\nArgs:\n  - passcode (string): 6位数字登录码，从网关设备上获取\n  - gateway_url (string, optional): 网关地址。未提供时使用 MCP 配置的 GATEWAY_URL 环境变量；两者都没有时会返回错误，请提供地址\n  - reconnect (boolean, optional): 已连接时仍重新登录（更换网关或刷新登录），默认 false\n\nReturns:\n  - success: boolean - 连接是否成功\n  - message: string - 连接状态信息\n\nError Handling:\n  - \"登录码格式错误\" - passcode 不是6位数字\n  - \"未配置网关地址\" - 未提供 gateway_url 且未设置 GATEWAY_URL，请提供网关地址\n  - \"网关已连接且可直接使用\" - 已有连接（可能来自其他会话），直接调用其他工具即可\n  - \"网关连接失败\" - 无法连接到网关地址\n  - \"登录码已被使用或无效\" - 登录码一次性，需重新获取新登录码",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "passcode": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "description": "6位数字登录码（一次性，每次连接都需新的）"
+          },
+          "gateway_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "网关地址，可选；缺省时使用 GATEWAY_URL 环境变量，两者都无则报错"
+          },
+          "reconnect": {
+            "type": "boolean",
+            "description": "已连接时仍重新登录（更换网关或刷新登录）；新连接成功后才替换现有连接，默认 false"
+          }
+        },
+        "required": [
+          "passcode"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "connected": {
+            "type": "boolean",
+            "const": true
+          },
+          "gateway_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "connected"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_disconnect",
+      "title": "断开网关连接",
+      "description": "断开与米家网关的连接。\n\n仅在用户明确要求断开时调用；完成任务后不要调用。\nHTTP 常驻模式下所有客户端共享这一个连接，断开会让所有客户端同时失去连接，且需要用户提供新的登录码才能重新连接。\n更换网关或重新登录请用 mijia_auth 的 reconnect=true，不需要先断开。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "connected": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "success",
+          "connected"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_status",
+      "title": "检查连接状态",
+      "description": "检查与米家网关的连接状态。\n\n已连接时可直接调用其他工具，无需 mijia_auth；未连接时需向用户索取新的登录码后调用 mijia_auth。\n\nArgs:\n  - verify (boolean, optional): 向网关实际发一次轻量只读请求，确认连接确实可用（不消耗登录码、不重新登录），默认 false\n\nReturns:\n  - connected: boolean - 本地记录的连接状态\n  - responsive: boolean - 仅 verify=true 时返回，网关是否实际响应\n  - latencyMs: number - 仅 verify=true 时返回，请求耗时\n  - error: string - 仅 verify=true 且未响应时返回",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verify": {
+            "type": "boolean",
+            "description": "向网关实际发一次只读请求确认连接可用，默认 false"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "responsive": {
+            "type": "boolean"
+          },
+          "latencyMs": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connected"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_devices",
+      "title": "获取设备列表",
+      "description": "获取已连接网关下的所有设备列表。\n\nReturns（紧凑）：\n  - markdown: 每台设备一行「名称 (did) | 房间 | 型号 | [在线]/[离线]」\n  - json: {count, devices:[{did,name,modelName,online,roomName}]}\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "输出格式"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "modelName": {
+                  "type": "string"
+                },
+                "online": {
+                  "type": "boolean"
+                },
+                "roomName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "did"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "count",
+          "devices"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_device",
+      "title": "获取设备详情",
+      "description": "获取指定设备的详细信息，包括 MIOT Spec 能力定义。\n\n默认 detail=\"summary\"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。\ndetail=\"full\" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。\n返回每个设备完整 urn：构造规则节点时必须原样复制到 cfg.urn，不要从型号字符串推导版本号。排查设备映射时优先使用本工具，无需先读取日志。\n\nArgs:\n  - dids (string[]): 设备ID数组，支持批量查询\n  - detail (\"summary\"|\"full\", optional): 默认 summary\n  - siids (number[], optional): 只返回这些服务的能力\n  - response_format (string, optional): 默认 \"markdown\"（每个属性一行），json 为紧凑 JSON\n\nReturns:\n  - devices, count, notFound: 网关设备表中不存在的设备ID列表（为空表示全部命中）\n  - found=false 表示该ID在网关设备表中不存在，不是「设备离线」\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "description": "设备ID数组"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "default": "summary",
+            "description": "summary=精简能力（默认），full=完整原始对象"
+          },
+          "siids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "只返回这些服务 siid 的能力"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "输出格式"
+          }
+        },
+        "required": [
+          "dids"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "notFound": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "modelName": {
+                  "type": "string"
+                },
+                "online": {
+                  "type": "boolean"
+                },
+                "roomName": {
+                  "type": "string"
+                },
+                "found": {
+                  "type": "boolean"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "urn": {
+                  "type": "string"
+                },
+                "specError": {
+                  "type": "string"
+                },
+                "properties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "siid": {
+                        "type": "number"
+                      },
+                      "piid": {
+                        "type": "number"
+                      },
+                      "desc": {
+                        "type": "string"
+                      },
+                      "dtype": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "siid",
+                      "piid",
+                      "desc",
+                      "dtype"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "siid": {
+                        "type": "number"
+                      },
+                      "eiid": {
+                        "type": "number"
+                      },
+                      "desc": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "siid",
+                      "eiid",
+                      "desc"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "siid": {
+                        "type": "number"
+                      },
+                      "aiid": {
+                        "type": "number"
+                      },
+                      "desc": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "siid",
+                      "desc"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "triggers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "readable": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "required": [
+                "did",
+                "found"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "count",
+          "notFound",
+          "devices"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_find_device_usage",
+      "title": "查询设备被哪些自动化规则引用",
+      "description": "一次扫描全部自动化规则，找出引用了指定设备的规则和节点。\n\n替代逐条 mijia_get_graph 翻查。更换、拆除、排查设备前先用本工具确认影响范围。\n\nArgs:\n  - dids (string[], optional): 设备ID数组。已从网关删除的设备ID同样可查，用于排查残留引用\n  - query (string, optional): 名称/型号/房间/设备ID的模糊匹配，不区分大小写。型号同时匹配 model 串(如 linp-es5b)与中文型号名\n  - response_format (string, optional): 输出格式，默认 \"markdown\"；json 为紧凑 JSON\n  - dids 与 query 至少提供一个；两者同时提供时取并集\n\nReturns:\n  - devices: 每个设备命中的规则列表，含节点ID、节点类型、角色(trigger 触发 / read 读取 / write 控制)、siid/piid/eiid/aiid\n  - orphans: 规则引用了但网关设备表中已不存在的设备ID及其规则名，为空表示没有残留引用\n  - scannedGraphs: 本次扫描的规则总数\n  - unreadableGraphs: 读取失败的规则ID，非空说明这些规则的引用情况未确认\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth\n  - \"必须提供 dids 或 query 之一\"\n  - query 无匹配时返回错误，请先用 mijia_get_devices 确认名称\n\nNote: 需要逐条拉取规则，规则较多时耗时数秒。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "设备ID数组"
+          },
+          "query": {
+            "type": "string",
+            "description": "名称/型号/房间/设备ID模糊匹配"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "输出格式"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "found": {
+                  "type": "boolean"
+                },
+                "nodeCount": {
+                  "type": "number"
+                },
+                "graphs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "graphId": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "enable": {
+                        "type": "boolean"
+                      },
+                      "nodes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "nodeId": {
+                              "type": "string"
+                            },
+                            "nodeType": {
+                              "type": "string"
+                            },
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "trigger",
+                                "read",
+                                "write"
+                              ]
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "nodeId",
+                            "nodeType",
+                            "role",
+                            "target"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "graphId",
+                      "name",
+                      "enable",
+                      "nodes"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "did",
+                "name",
+                "found",
+                "nodeCount",
+                "graphs"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "orphans": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "graphs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "did",
+                "graphs"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scannedGraphs": {
+            "type": "number"
+          },
+          "unreadableGraphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "devices",
+          "orphans",
+          "scannedGraphs",
+          "unreadableGraphs"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_validate_graph_capabilities",
+      "title": "校验规则设备能力",
+      "description": "根据真实 MIOT Spec 校验规则的 DID、URN、字段权限、类型、枚举值、数值范围以及变量引用。创建或更新设备节点前必须先通过本校验和 mijia_validate_graph。\n\n二选一：\n  - id: 校验网关中已保存的规则（服务端读取，无需上传整图）\n  - graph: 校验待提交的规则 {id, nodes, cfg?}\n可选 variables：与 mijia_create_graph 相同的本规则变量声明，使 scope=\"rule\" 的引用在创建前即可通过校验。\n\n返回紧凑 JSON：{valid, errorCount, warningCount, errors:[{nodeId,type,message}], warnings, inspectedDeviceCount, inspectedUrnCount}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "已保存规则的 ID（与 graph 二选一）"
+          },
+          "graph": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "cfg": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "nodes"
+            ],
+            "additionalProperties": false,
+            "description": "待校验规则对象（与 id 二选一）"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "number"
+                    },
+                    "value": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "本规则变量声明，用于创建前校验 scope=rule 的引用"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "errorCount": {
+            "type": "number"
+          },
+          "warningCount": {
+            "type": "number"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "nodeId",
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "nodeId",
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "inspectedDeviceCount": {
+            "type": "number"
+          },
+          "inspectedUrnCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "valid",
+          "errorCount",
+          "warningCount",
+          "errors",
+          "warnings",
+          "inspectedDeviceCount",
+          "inspectedUrnCount"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_graphs",
+      "title": "获取规则列表",
+      "description": "获取所有自动化规则的列表。\n\n返回（紧凑）：\n  - markdown: 每条规则一行「名称 (id) [启用]/[禁用]」\n  - json: {count, graphs:[{id,name,enable}]}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "输出格式"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "enable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "enable"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "count",
+          "graphs"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_graph",
+      "title": "获取规则详情",
+      "description": "获取指定自动化规则，并返回 hash（修改时传给 baseHash 防止覆盖他人修改）。\n\n  - format=\"text\"（推荐）：紧凑文本，一行一个节点，备注为 Markdown；体积约为 JSON 摘要的一半，可直接用于 mijia_patch_graph 的 add/replace 和 mijia_put_graph_text。语法见 mijia-automation Skill 的 references/rule-text-format.md。\n  - focus + depth：只返回这些节点及其上下游 depth 步内的节点（文本格式），读大规则时首选\n  - ifNoneMatch：传入已知 hash，未变化时只返回 {unchanged:true, hash}\n  - detail=\"summary\"（默认，兼容旧用法）：紧凑 JSON 摘要\n  - detail=\"full\"：完整规则对象（体积大）\n  - node_ids：只返回这些节点的完整 JSON",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "text"
+            ],
+            "default": "json",
+            "description": "text=紧凑文本（推荐），json=沿用 detail/node_ids"
+          },
+          "focus": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "只看这些节点及其上下游（自动使用文本格式）"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 1,
+            "description": "focus 的上下游步数，默认 1"
+          },
+          "ifNoneMatch": {
+            "type": "string",
+            "description": "已知 hash；规则未变化时只返回 unchanged"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "default": "summary",
+            "description": "summary=紧凑摘要（默认），full=完整规则"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "只返回这些节点的完整 JSON"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "兼容保留，输出均为紧凑 JSON"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "layoutHash": {
+            "type": "string"
+          },
+          "unchanged": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enable": {
+            "type": "boolean"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "noteIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "type"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "graph": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "cfg": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": [
+              "id",
+              "cfg",
+              "nodes"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "hash"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_patch_graph",
+      "title": "增量修改自动化规则",
+      "description": "修改已有规则的首选方式：一次调用完成建变量、改节点、改备注、结构与能力校验和写入。响应丢失后先回读，状态未知时不要重复提交。verifyLayout=true 时另行确认坐标。\n\n  - baseHash: 必填，传 mijia_get_graph 返回的 hash，防止覆盖他人修改的逻辑\n  - add: 新增节点（紧凑文本，可多行，可含 var 声明和 @tts/@pulse 宏）；节点 ID 已存在时拒绝，避免误覆盖\n  - replace: 整行替换已有节点（紧凑文本）；ID 不存在时拒绝\n  - merge: [{id, props?, cfg?, inputs?, outputs?}] 浅合并；值为 null 删除该键；outputs 按端口替换\n  - removeIds: 删除节点并清理指向它们的连线\n  - note: 备注操作数组，按顺序执行：{section, append} 在某段末尾加一条；{replace, with} 替换恰好出现一次的原文；{changelog} 在「变更」段最前加一条；{set} 整体替换为 Markdown。缺省改第一个备注节点（noteId 可指定），没有备注时新建\n  - variables: [{id, scope, type, value, name?}] 需要的变量，不存在才创建；scope 写 \"rule\" 表示本规则\n  - upsert: 完整 JSON 节点（兼容旧用法）\n  - positions: {节点ID: {x, y, width?, height?}} 只改卡片位置（只写这几个字段）；只改位置也会保存\n  - baseLayoutHash: 挪动已有卡片或重排时必填，传读取时的 layoutHash；与 baseHash 互相独立\n  - layout: 默认只给没有坐标的新卡片找空位（靠近上下游、不与任何卡片重叠），已有卡片不动；{mode:\"full\", pinned?:[...]} 全图重排\n  - verifyLayout: 写入后回读确认坐标已保存（多一次网关往返，默认不做）\n  - dryRun: 只预览不写入；与正式写入做同样的结构、设备能力和变量校验（本次声明的变量视为已存在），校验不通过时同样返回错误\n连线默认端口：写目标节点 ID 即可（delay/varGet 等自动用 input，deviceOutput/condition 用 trigger）；condition.condition、logicOr 的 inputN 等需写明端口。\n\n本次摆放或移动的卡片与任何卡片重叠时拒绝写入。保存会整条重写规则，网关可能重新加载规则，进行中的延时不保证延续。\n\n返回：{graphId, hash, layoutHash, added, changed, removed, moved, placed, noteChanged, createdVariables, diff（改动节点的文本）, warnings?（如定时/时间段的日期过滤被改掉、本次新出现的结构警告如一个输入接多条线；警告不阻止写入）, layout（重叠/可能重叠/穿卡连线/交叉估计）, message}。写入前已完成两项校验，无需再单独调用校验工具。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "必填：先读 mijia_get_graph，原样传回 hash；过期请重新读取"
+          },
+          "add": {
+            "type": "string",
+            "description": "新增节点的紧凑文本"
+          },
+          "replace": {
+            "type": "string",
+            "description": "替换已有节点的紧凑文本"
+          },
+          "merge": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "要局部修改的节点 ID"
+                },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "浅合并到 props；值为 null 删除该键"
+                },
+                "cfg": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "浅合并到 cfg；值为 null 删除该键"
+                },
+                "outputs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "按端口整体替换 outputs"
+                },
+                "inputs": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "浅合并到 inputs；值为 null 删除该键"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "description": "局部合并的节点字段"
+          },
+          "removeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "要删除的节点 ID"
+          },
+          "note": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "section": {
+                  "type": "string"
+                },
+                "append": {
+                  "type": "string"
+                },
+                "replace": {
+                  "type": "string"
+                },
+                "with": {
+                  "type": "string"
+                },
+                "changelog": {
+                  "type": "string"
+                },
+                "set": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "description": "备注操作"
+          },
+          "noteId": {
+            "type": "string",
+            "description": "要修改的备注节点 ID，缺省为第一个备注"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9]+$"
+                },
+                "scope": {
+                  "type": "string",
+                  "default": "rule"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            "description": "需要的变量；不存在时创建"
+          },
+          "upsert": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "已有节点沿用原 ID，新节点只允许英文字母和数字"
+                },
+                "type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cfg": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "inputs": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "outputs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "cfg",
+                "props",
+                "inputs",
+                "outputs"
+              ],
+              "additionalProperties": false
+            },
+            "description": "新增或整体替换的完整 JSON 节点（兼容）"
+          },
+          "positions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "description": "只改卡片位置"
+          },
+          "baseLayoutHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "挪动已有卡片或全图重排还须传入读取时的 layoutHash"
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "incremental",
+                  "full"
+                ],
+                "description": "incremental（默认）只摆放没有坐标的卡片；full 全图重排"
+              },
+              "pinned": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "full 模式下保持不动的节点"
+              }
+            },
+            "additionalProperties": false,
+            "description": "布局方式，默认只摆放新卡片"
+          },
+          "verifyLayout": {
+            "type": "boolean",
+            "description": "写入后回读确认坐标已保存（多一次网关往返，默认不做）"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "只预览不写入；校验与正式写入相同"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "新规则名称"
+          },
+          "enable": {
+            "type": "boolean",
+            "description": "是否启用"
+          }
+        },
+        "required": [
+          "id",
+          "baseHash"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "layoutHash": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enable": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "placed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "moved": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noteChanged": {
+            "type": "boolean"
+          },
+          "createdVariables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "diff": {
+            "type": "string"
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "overlaps": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "possibleOverlaps": {
+                "type": "number"
+              },
+              "edgesThroughCards": {
+                "type": "number"
+              },
+              "crossings": {
+                "type": "number"
+              },
+              "regions": {
+                "type": "number"
+              },
+              "savedPositionsVerified": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "overlaps",
+              "possibleOverlaps",
+              "edgesThroughCards",
+              "crossings",
+              "regions",
+              "note"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_put_graph_text",
+      "title": "用紧凑文本替换规则",
+      "description": "用一份完整的紧凑文本（mijia_get_graph format=text 的格式）替换规则内容，是「规则文件」工作流的服务端：本地 .rule 文件改完后由 mijia-geek-mcp rules push 调用。\n\n服务端解析文本、按差异计算新增/修改/删除、创建 var 声明的变量、执行结构与能力校验、保留卡片坐标并给新卡片找空位后写入，返回改动明细、布局检查和写入后的规范文本。必须传 baseHash，网关上的规则在此期间被改过时拒绝写入。dryRun=true 只预览不写网关（不建变量），但结构、设备能力与变量校验和正式写入相同，本次 var 声明的变量视为已存在。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "必填：先读 mijia_get_graph，原样传回 hash；过期请重新读取"
+          },
+          "baseLayoutHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "挪动已有卡片或全图重排还须传入读取时的 layoutHash"
+          },
+          "text": {
+            "type": "string",
+            "description": "完整紧凑文本"
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "incremental",
+                  "full"
+                ],
+                "description": "incremental（默认）只摆放没有坐标的卡片；full 全图重排"
+              },
+              "pinned": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "full 模式下保持不动的节点"
+              }
+            },
+            "additionalProperties": false,
+            "description": "布局方式，默认只摆放新卡片"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "只预览不写入；校验与正式写入相同"
+          },
+          "verifyLayout": {
+            "type": "boolean",
+            "description": "写入后回读确认坐标已保存（多一次网关往返，默认不做）"
+          }
+        },
+        "required": [
+          "id",
+          "baseHash",
+          "text"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "layoutHash": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enable": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "placed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "moved": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noteChanged": {
+            "type": "boolean"
+          },
+          "createdVariables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "diff": {
+            "type": "string"
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "overlaps": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "possibleOverlaps": {
+                "type": "number"
+              },
+              "edgesThroughCards": {
+                "type": "number"
+              },
+              "crossings": {
+                "type": "number"
+              },
+              "regions": {
+                "type": "number"
+              },
+              "savedPositionsVerified": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "overlaps",
+              "possibleOverlaps",
+              "edgesThroughCards",
+              "crossings",
+              "regions",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_query_rules",
+      "title": "跨规则查询节点",
+      "description": "在服务端扫描全部规则，只返回命中的节点（紧凑文本），不把整张规则传回对话。\n\n条件可组合（同时满足）：\n  - variable: \"$livingOccupied\"（全局）、\"$R1234.x\"（指定作用域）或 \"x\"（任意作用域）\n  - device: did 或设备名称；property: \"siid/piid\"\n  - nodeType: 节点类型，如 varChange\n  - contains: 节点文本包含的字符串\n  - graphs: 只查这些规则\n返回：{scanned, hits:[{graphId, name, enable, lines}], unreadableGraphs?}。unreadableGraphs 列出的规则读取失败，不能据此排除引用。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variable": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string"
+          },
+          "nodeType": {
+            "type": "string"
+          },
+          "contains": {
+            "type": "string"
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "scanned": {
+            "type": "number"
+          },
+          "unreadableGraphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "graphId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "enable": {
+                  "type": "boolean"
+                },
+                "lines": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "graphId",
+                "name",
+                "enable",
+                "lines"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "scanned",
+          "hits"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_log",
+      "title": "查看规则执行日志",
+      "description": "读取网关执行日志并在服务端过滤，只返回需要的几行。网关日志只记录规则执行（连线触发和节点取值），不记录设备自身的上报。\n\n  - graph: 规则ID；nodes: 只看这些节点\n  - minutes: 最近多少分钟，默认 60\n  - limit: 最多返回多少行（取最新），默认 200\n  - summary=true: 只返回各节点执行次数，用来快速找出执行链在哪一步断开\n时间为 UTC+8。行格式：「时间 源节点.端口 -> 目标节点.端口」或「时间 节点 = 值」",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "minutes": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10080
+          },
+          "limit": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2000
+          },
+          "summary": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number"
+          },
+          "lines": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_create_graph",
+      "title": "创建自动化规则",
+      "description": "创建新的自动化规则。\n\n注意：在调用此工具前，你必须先阅读并理解 mijia-automation Skill 中的规则创建指南（使用 Skill 工具加载）。该 Skill 包含：\n- 完整的节点类型模板（deviceInput, deviceOutput, condition, timeRange, delay 等）\n- 节点连接规则（outputs 格式、state/event 节点区别）\n- 关键校验规则（节点ID格式、inputs/outputs 要求）\n- dtype 映射规则（bool/int/float/string）\n- 设备控制常见模式\n\n只有理解这些规则后才能正确构建 nodes 数组。小规则可直接使用本工具；超过 10 个节点的复杂规则应使用 graph_draft 工具分块上传，避免在上下文中重复传输完整节点图。\n\n系统会自动进行节点布局和连接完整性校验。创建前可用 mijia_validate_graph / mijia_validate_graph_capabilities 预检（后者接受同样的 variables，用于校验 scope=\"rule\" 的引用）。\n\n参数：\n  - name (string): 规则名称\n  - text (string, 推荐): 紧凑文本（见 mijia-automation Skill 的 references/rule-text-format.md），支持 var 声明与 @tts/@pulse 宏，与 nodes 二选一\n  - nodes (array): 节点列表，包含触发器、条件、动作等（必须符合 mijia-automation Skill 中的模板规范）\n  - variables (array, optional): 同时创建的本规则变量；节点中使用 scope=\"rule\"，系统会替换为真实作用域\n  - enable (boolean, optional): 是否立即启用，默认 true\n\n返回：\n  - graphId: 创建的规则ID\n\n错误处理：\n  - \"规则校验失败\" - 节点连接不完整或不符合规范\n  - \"网关未连接\" - 请先调用 mijia_auth",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "规则名称"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "description": "节点列表（与 text 二选一）"
+          },
+          "text": {
+            "type": "string",
+            "description": "紧凑文本（与 nodes 二选一，推荐）；$R.名 指本规则变量，var $R.名 声明的变量随规则一起创建"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "number"
+                    },
+                    "value": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "本规则变量定义；节点引用时 scope 使用 rule"
+          },
+          "enable": {
+            "type": "boolean",
+            "default": true,
+            "description": "是否启用，默认 true"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "graphId",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_graph_draft_begin",
+      "title": "开始复杂规则草稿",
+      "description": "为复杂规则创建草稿。草稿保存在 MCP 所在机器当前用户的状态目录里（Windows 为 %LOCALAPPDATA%\\oh-my-sage，其他系统为 $XDG_STATE_HOME/oh-my-sage 或 ~/.local/state/oh-my-sage，可用 OH_MY_SAGE_STATE_DIR 指定），MCP 进程重启后仍可继续；30 分钟未改动自动过期。超过 10 个节点时优先使用：先开始草稿，再分块追加节点，最后仅用 draftId 提交。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "规则名称"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "number"
+                    },
+                    "value": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "本规则变量定义；节点引用时 scope 使用 rule"
+          },
+          "enable": {
+            "type": "boolean",
+            "default": true,
+            "description": "创建后是否启用"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "draftId",
+          "nodeCount",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_graph_draft_append",
+      "title": "追加复杂规则节点",
+      "description": "向规则草稿追加一小批节点。每个节点只需上传一次；建议每批 5 至 10 个节点，单批不超过 128 KiB。相同节点重试视为成功，内容变化时使用 edit。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "草稿 ID"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-zA-Z]+$"
+                },
+                "type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cfg": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "inputs": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "outputs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "cfg",
+                "props",
+                "inputs",
+                "outputs"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 25,
+            "description": "本批节点，最多 25 个"
+          }
+        },
+        "required": [
+          "draftId",
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "appended": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "draftId",
+          "nodeCount",
+          "appended"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_graph_draft_edit",
+      "title": "编辑复杂规则草稿",
+      "description": "按节点 ID 替换、增加或删除草稿节点。校验失败后只需修正相关节点，不必重传完整规则。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "草稿 ID"
+          },
+          "upsert": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-zA-Z]+$"
+                },
+                "type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cfg": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "inputs": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "outputs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "cfg",
+                "props",
+                "inputs",
+                "outputs"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 25,
+            "description": "新增或替换的节点"
+          },
+          "removeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 25,
+            "description": "要删除的节点 ID"
+          }
+        },
+        "required": [
+          "draftId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "building",
+              "committing",
+              "committed"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "nodeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "number"
+          },
+          "expiresAt": {
+            "type": "number"
+          },
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          }
+        },
+        "required": [
+          "draftId",
+          "nodeCount"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_graph_draft_status",
+      "title": "查看复杂规则草稿状态",
+      "description": "返回草稿状态、节点数量、节点 ID、过期时间和已创建的规则 ID，不返回完整节点内容。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "草稿 ID"
+          }
+        },
+        "required": [
+          "draftId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "building",
+              "committing",
+              "committed"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "nodeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "number"
+          },
+          "expiresAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "draftId",
+          "status",
+          "name",
+          "nodeCount",
+          "nodeIds",
+          "updatedAt",
+          "expiresAt"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_graph_draft_commit",
+      "title": "校验并提交复杂规则草稿",
+      "description": "仅传 draftId，校验并创建规则。成功后保留规则 ID，校验失败可编辑。提交结果未知时保留原 ID，再次提交只回读核对，不重复创建。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "草稿 ID"
+          }
+        },
+        "required": [
+          "draftId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "graphId",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_graph_draft_discard",
+      "title": "丢弃复杂规则草稿",
+      "description": "丢弃尚未提交或已提交的临时草稿记录，不删除已创建的网关规则或变量。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "草稿 ID"
+          }
+        },
+        "required": [
+          "draftId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "discarded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "draftId",
+          "discarded"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_update_graph",
+      "title": "更新自动化规则",
+      "description": "更新现有自动化规则。先读 mijia_get_graph，必须传 baseHash，移动已有卡片还需 baseLayoutHash。修改节点请优先使用 mijia_patch_graph；本工具的 nodes 必须是完整节点列表，会整体替换。\n\n注意：如果更新 nodes 节点列表，你必须先阅读并理解 mijia-automation Skill 中的规则创建指南（使用 Skill 工具加载）。只更新名称或启用状态时无需加载 Skill。\n\n参数：\n  - id (string): 规则ID\n  - name (string, optional): 新规则名称\n  - nodes (array, optional): 完整的新节点列表（必须符合 mijia-automation Skill 中的模板规范）\n  - enable (boolean, optional): 是否启用\n\n更新 nodes 时会自动进行节点布局（保留原有位置信息）、连接完整性校验与设备能力校验。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "必填：先读 mijia_get_graph，原样传回 hash；过期请重新读取"
+          },
+          "baseLayoutHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "挪动已有卡片或全图重排还须传入读取时的 layoutHash"
+          },
+          "name": {
+            "type": "string",
+            "description": "新规则名称"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "description": "完整的新节点列表"
+          },
+          "enable": {
+            "type": "boolean",
+            "description": "是否启用"
+          }
+        },
+        "required": [
+          "id",
+          "baseHash"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_delete_graph",
+      "title": "删除自动化规则",
+      "description": "删除指定的自动化规则，并清理对应的本规则变量作用域。必须传读取规则时的 baseHash。\n\n此操作不可恢复，请确认后再执行。\n\n参数：\n  - id (string): 规则ID",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "必填：先读 mijia_get_graph，原样传回 hash；过期请重新读取"
+          },
+          "baseLayoutHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "挪动已有卡片或全图重排还须传入读取时的 layoutHash"
+          }
+        },
+        "required": [
+          "id",
+          "baseHash"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_toggle_graph",
+      "title": "切换规则状态",
+      "description": "启用或禁用指定的自动化规则。必须传读取规则时的 baseHash。\n\n参数：\n  - id (string): 规则ID\n  - enable (boolean): 是否启用",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "必填：先读 mijia_get_graph，原样传回 hash；过期请重新读取"
+          },
+          "baseLayoutHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "挪动已有卡片或全图重排还须传入读取时的 layoutHash"
+          },
+          "enable": {
+            "type": "boolean",
+            "description": "是否启用"
+          }
+        },
+        "required": [
+          "id",
+          "baseHash",
+          "enable"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "enable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "enable"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_validate_graph",
+      "title": "校验规则完整性",
+      "description": "校验自动化规则的节点连接完整性（结构校验，不检查设备能力；设备与变量引用请用 mijia_validate_graph_capabilities）。\n\n注意：在调用此工具前，建议先阅读 mijia-automation Skill 了解节点构建规范（使用 Skill 工具加载）。\n\n此校验器会检查 mijia-automation Skill 中定义的关键规则：\n- 节点 ID 格式（只允许 [0-9a-zA-Z]）\n- outputs 连接格式（必须是 \"nodeId.inputPort\" 点分隔格式）\n- state 节点 vs event 节点的正确使用\n- deviceGet 必须有 output 和 output2\n- condition 必须有 trigger 和 condition 两个输入源\n- delay 节点的 inputs 必须用 \"input\" 而非 \"trigger\"\n- timeRange 可连接 condition.condition，或经 logicOr/logicAnd/logicNot 最终连接 condition.condition\n- 所有节点的 props、inputs、outputs 必须存在\n\n二选一：\n  - id: 校验网关中已保存的规则（服务端读取，无需上传整图）\n  - graph: {id, nodes, cfg?}，cfg 可省略\n\n返回紧凑 JSON：{valid, errorCount, warningCount, errors:[{nodeId,type,message}], warnings}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "已保存规则的 ID（与 graph 二选一）"
+          },
+          "graph": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "规则ID"
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "description": "节点列表"
+              },
+              "cfg": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "规则配置，可省略"
+              }
+            },
+            "required": [
+              "id",
+              "nodes"
+            ],
+            "additionalProperties": false,
+            "description": "待校验规则对象（与 id 二选一）"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "errorCount": {
+            "type": "number"
+          },
+          "warningCount": {
+            "type": "number"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "nodeId",
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "nodeId",
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "valid",
+          "errorCount",
+          "warningCount",
+          "errors",
+          "warnings"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_check_layout",
+      "title": "检查规则卡片布局",
+      "description": "只读检查规则的卡片布局，不写入网关。可检查已保存的规则（id），也可预览一次修改后的布局（id + positions，或 id + layout）。\n\n返回：\n  - overlaps: 按已保存尺寸确定重叠的卡片对\n  - possibleOverlaps: 按类型尺寸上限（原生画布可能把卡片画得更大）可能重叠或间距不足 24 像素的卡片对\n  - edgesThroughCards: 估计穿过无关卡片的连线\n  - crossings: 估计的连线交叉数；backEdges: 向左回连的连线数（回路，正常）\n  - regions: 互不相连的分区及其范围\n  - placed / moved: 预览时会被摆放或移动的卡片\n  - layoutHash: 已保存卡片位置的哈希（预览不影响），挪卡片时传给 mijia_patch_graph 的 baseLayoutHash\n  - previewLayoutHash: 预览后的位置哈希，仅在预览改变了位置时返回\n连线按水平贝塞尔曲线近似，穿卡和交叉为估计值，不代表原生网页实际显示；这些指标只用于判断是否便于维护，不是规则逻辑错误。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "规则ID"
+          },
+          "positions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "description": "预览这些位置修改"
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "incremental",
+                  "full"
+                ],
+                "description": "incremental（默认）只摆放没有坐标的卡片；full 全图重排"
+              },
+              "pinned": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "full 模式下保持不动的节点"
+              }
+            },
+            "additionalProperties": false,
+            "description": "预览布局方式，如 {mode:'full'}"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 30,
+            "description": "每类问题最多列出几条"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "layoutHash": {
+            "type": "string"
+          },
+          "previewLayoutHash": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "number"
+          },
+          "placed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "moved": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingPositions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overlaps": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "overlapCount": {
+            "type": "number"
+          },
+          "possibleOverlaps": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "possibleOverlapCount": {
+            "type": "number"
+          },
+          "edgesThroughCards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "cards": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "cards"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "edgesThroughCardCount": {
+            "type": "number"
+          },
+          "crossings": {
+            "type": "number"
+          },
+          "backEdges": {
+            "type": "number"
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "number"
+                },
+                "first": {
+                  "type": "string"
+                },
+                "box": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": [
+                "count",
+                "first",
+                "box"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "sizes": {
+                "type": "string"
+              },
+              "routes": {
+                "type": "string"
+              },
+              "verifiedInNativeUi": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "sizes",
+              "routes",
+              "verifiedInNativeUi"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "layoutHash",
+          "nodeCount",
+          "placed",
+          "moved",
+          "missingPositions",
+          "overlaps",
+          "overlapCount",
+          "possibleOverlaps",
+          "possibleOverlapCount",
+          "edgesThroughCards",
+          "edgesThroughCardCount",
+          "crossings",
+          "backEdges",
+          "regions",
+          "model"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_variables",
+      "title": "获取变量列表",
+      "description": "获取自动化变量列表。\n\n变量可用于规则间的数据传递和状态存储。\n\n参数：\n  - scope (string, optional): 变量作用域，默认 \"global\"\n  - response_format: markdown 每个变量一行；json 为紧凑 JSON {count, scope, variables}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "default": "global",
+            "description": "变量作用域，默认 global"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown",
+            "description": "输出格式"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "userData": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "count",
+          "scope",
+          "variables"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_set_variable",
+      "title": "设置变量值",
+      "description": "设置自动化变量的值。\n\n参数：\n  - id (string): 变量ID\n  - value (string | number): 变量值\n  - scope (string, optional): 变量作用域，默认 \"global\"",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "变量ID"
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "变量值"
+          },
+          "scope": {
+            "type": "string",
+            "default": "global",
+            "description": "变量作用域，默认 global"
+          }
+        },
+        "required": [
+          "id",
+          "value"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_create_variable",
+      "title": "创建变量",
+      "description": "创建一个新的自动化变量。\n\n注意：网关要求 id 必须是纯字母数字（不能含下划线、连字符或中文），否则返回 \"Invalid id format\"。\n\n参数：\n  - id (string): 变量ID，纯字母数字\n  - type (string): \"number\" 或 \"string\"\n  - value (string | number): 初始值\n  - name (string, optional): 显示名称（可含中文），默认与 id 相同\n  - scope (string, optional): 变量作用域，默认 \"global\"",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9]+$",
+            "description": "变量ID，纯字母数字"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "number",
+              "string"
+            ],
+            "description": "变量类型"
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "初始值；type=number 时传数字"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "显示名称，可选，默认与 id 相同"
+          },
+          "scope": {
+            "type": "string",
+            "default": "global",
+            "description": "变量作用域，默认 global"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "value"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "number",
+              "string"
+            ]
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_delete_variable",
+      "title": "删除变量",
+      "description": "删除一个自动化变量。删除前会扫描全部规则；仍被引用或无法完成引用检查时会拒绝删除。\n\n参数：\n  - id (string): 变量ID\n  - scope (string, optional): 变量作用域，默认 \"global\"",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "变量ID"
+          },
+          "scope": {
+            "type": "string",
+            "default": "global",
+            "description": "变量作用域，默认 global"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "truncated": {
+            "type": "boolean",
+            "const": true,
+            "description": "结果过大，请先查询状态，不要重复提交"
+          },
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_variable_value",
+      "title": "获取变量当前值",
+      "description": "获取单个变量的当前值。\n\n参数：\n  - id (string): 变量ID\n  - scope (string, optional): 变量作用域，默认 \"global\"",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "变量ID"
+          },
+          "scope": {
+            "type": "string",
+            "default": "global",
+            "description": "变量作用域，默认 global"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "number",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "value"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_variable_config",
+      "title": "获取变量配置",
+      "description": "获取单个变量的配置（类型、显示名称等）。\n\n参数：\n  - id (string): 变量ID\n  - scope (string, optional): 变量作用域，默认 \"global\"",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "变量ID"
+          },
+          "scope": {
+            "type": "string",
+            "default": "global",
+            "description": "变量作用域，默认 global"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "config": {}
+        },
+        "required": [
+          "id",
+          "scope"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_call_api",
+      "title": "调用原始网关 API",
+      "description": "维护/排障用：直接调用米家网关原始 API 方法。\n\n只允许调用代码中明确列出的只读方法；写入、删除、恢复以及未知方法都会被拒绝。\n普通设备和自动化操作优先使用专用工具。\n\n只读示例：\n- getVarScopeList: {}\n- getVarList: {\"scope\":\"global\"}\n- getLog: {\"num\":0}\n- getBackupList: {\"from\":\"fds\"}\n\nArgs:\n  - method: API 方法名\n  - params: 参数对象，默认 {}\n  - timeout: 超时时间毫秒，默认 10000，最大 120000\n  - max_bytes: 结果文本上限（字节），默认且最大 40000；超出会截断，请缩小 params 范围\n\nReturns: 紧凑 JSON {method, params, result}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "description": "API 方法名"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {},
+            "default": {},
+            "description": "参数对象"
+          },
+          "timeout": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 120000,
+            "default": 10000,
+            "description": "超时时间毫秒，最大 120000"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 40000,
+            "default": 40000,
+            "description": "结果文本上限（字节），默认且最大 40000"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "result": {}
+        },
+        "required": [
+          "method",
+          "params"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ]
+}

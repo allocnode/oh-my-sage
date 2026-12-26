@@ -1,0 +1,34 @@
+[package]
+name = "mijia-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+futures-util = "0.3"
+http = "1"
+http-body-util = "0.1"
+jsonschema = { version = "0.66.1", default-features = false, features = ["arbitrary-precision"] }
+mijia-service.workspace = true
+mijia-rules.workspace = true
+rmcp = { version = "=3.16.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle = "2.6"
+tokio = { workspace = true, features = ["io-util"] }
+tokio-util = "0.7"
+zeroize.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+bytes = "1"
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true
