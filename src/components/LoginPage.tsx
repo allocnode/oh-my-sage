@@ -3,6 +3,7 @@
 import React, {useState, useCallback, useRef} from 'react';
 import {App, Input, Button, Typography} from 'antd';
 import {KeyOutlined, LockOutlined, ThunderboltFilled} from '@ant-design/icons';
+import XiaomiLogin from './XiaomiLogin';
 
 const {Text} = Typography;
 
@@ -11,7 +12,7 @@ interface LoginPageProps {
     needToken?: boolean;
     /** 需要父组件重新检查状态：令牌验证通过后（网关已连接时直接进入），或令牌失效时 */
     onRecheck?: () => void;
-    onLoginSuccess: (passcode: string) => void;
+    onLoginSuccess: () => void;
 }
 
 export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}: LoginPageProps) {
@@ -37,8 +38,8 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
             } else {
                 message.error(result.error || '访问令牌错误');
             }
-        } catch (error) {
-            message.error('验证失败: ' + String(error));
+        } catch {
+            message.error('验证失败，请检查网络后重试');
         } finally {
             setLoading(false);
         }
@@ -57,16 +58,17 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
             const result = await response.json();
             if (result.success) {
                 message.success('连接成功');
-                onLoginSuccess(code);
+                onLoginSuccess();
             } else {
                 if (response.status === 401 && result.authRequired) onRecheck?.();
                 message.error(result.message || result.error || '连接失败');
                 isLoggingRef.current = false;
             }
-        } catch (error) {
-            message.error('连接失败: ' + String(error));
+        } catch {
+            message.error('连接失败，请检查网络后重试');
             isLoggingRef.current = false;
         } finally {
+            setPasscode('');
             setLoading(false);
         }
     }, [onLoginSuccess, onRecheck, message]);
@@ -75,13 +77,13 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
         const value = e.target.value.replace(/\D/g, '');
         setPasscode(value);
         if (value.length === 6) {
-            setTimeout(() => doLogin(value), 0);
+            void doLogin(value);
         }
     };
 
     return (
         <div style={{
-            height: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center',
+            minHeight: '100dvh', padding: '20px 0', display: 'flex', justifyContent: 'center', alignItems: 'center',
             background: 'var(--bg-deep)',
             position: 'relative', overflow: 'hidden',
         }}>
@@ -107,7 +109,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
             <div
                 className="glass-panel"
                 style={{
-                    width: 'min(380px, calc(100vw - 32px))', padding: '40px 36px',
+                    width: 'min(404px, calc(100vw - 32px))', padding: 'clamp(24px, 7vw, 36px)',
                     borderRadius: 'var(--radius-xl)',
                     textAlign: 'center',
                     position: 'relative', zIndex: 1,
@@ -132,8 +134,8 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                 }}>
                     Oh My Sage
                 </h1>
-                <Text style={{color: 'var(--text-muted)', fontSize: 13, display: 'block', marginBottom: 32}}>
-                    米家自动化极客版 AI Agent
+                <Text style={{color: 'var(--text-secondary)', fontSize: 13, display: 'block', marginBottom: 24}}>
+                    米家自动化极客版
                 </Text>
 
                 {needToken ? (
@@ -150,8 +152,8 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                                 autoFocus
                                 style={{borderRadius: 'var(--radius-md)'}}
                             />
-                            <Text style={{color: 'var(--text-muted)', fontSize: 11, marginTop: 8, display: 'block'}}>
-                                服务端设置了 WEB_AUTH_TOKEN，验证后本浏览器会记住
+                            <Text style={{color: 'var(--text-secondary)', fontSize: 12, marginTop: 8, display: 'block'}}>
+                                验证访问令牌后，此浏览器会记住登录状态
                             </Text>
                         </div>
                         <Button
@@ -167,11 +169,13 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                         </Button>
                     </>
                 ) : (
-                    <>
+                    <XiaomiLogin disabled={loading} onRecheck={onRecheck}>
                         <div style={{marginBottom: 20}}>
                             <Input
                                 prefix={<LockOutlined style={{color: 'var(--text-muted)'}}/>}
-                                placeholder="输入 6 位米家登录码"
+                                placeholder="6 位极客版登录码"
+                                aria-label="极客版登录码"
+                                autoComplete="off"
                                 maxLength={6}
                                 size="large"
                                 value={passcode}
@@ -179,12 +183,12 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                                 disabled={loading}
                                 inputMode="numeric"
                                 style={{
-                                    textAlign: 'center', letterSpacing: 6, fontSize: 18, fontWeight: 600,
+                                    textAlign: 'center', letterSpacing: 2, fontSize: 16, fontWeight: 500,
                                     borderRadius: 'var(--radius-md)',
                                 }}
                             />
-                            <Text style={{color: 'var(--text-muted)', fontSize: 11, marginTop: 8, display: 'block'}}>
-                                输入 6 位后自动连接
+                            <Text style={{color: 'var(--text-secondary)', fontSize: 12, marginTop: 8, display: 'block'}}>
+                                在米家 App 的中枢设置中获取，输入后自动连接
                             </Text>
                         </div>
 
@@ -202,7 +206,7 @@ export default function LoginPage({needToken = false, onRecheck, onLoginSuccess}
                         >
                             {loading ? '正在连接网关...' : '连接网关'}
                         </Button>
-                    </>
+                    </XiaomiLogin>
                 )}
             </div>
         </div>
