@@ -1,0 +1,547 @@
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
+use futures_util::{StreamExt, stream};
+use mijia_rules::{GraphId, validation::supported_format};
+use serde_json::{Map, Value, json};
+use tokio::sync::{Mutex, OnceCell};
+
+use crate::{
+    Error, Result,
+    ports::{Clock, HubReader, Lease, Models, ReadMethod},
+};
+
+pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const DEVICE_TTL: u64 = 30_000;
+const GRAPH_TTL: u64 = 300_000;
+const SCAN_LIMIT: usize = 12;
+const MODEL_LIMIT: usize = 512;
+type ModelSlot = Arc<OnceCell<Arc<Value>>>;
+
+#[derive(Default)]
+struct Devices {
+    loaded: Option<(u64, Arc<Map<String, Value>>)>,
+    forced: Option<u64>,
+}
+
+struct CachedGraph {
+    version: u64,
+    read_at: u64,
+    nodes: Arc<Vec<Value>>,
+}
+
+#[derive(Default)]
+struct GraphCache {
+    revision: u64,
+    entries: HashMap<String, CachedGraph>,
+}
+
+pub struct ScannedGraph {
+    pub summary: Value,
+    pub nodes: Option<Arc<Vec<Value>>>,
+}
+
+/// Each instance holds exactly one connection lease. A new generation gets
+/// fresh caches. Old RPCs can only fill their own generation's cache.
+pub struct Inventory {
+    connection: Lease,
+    clock: Arc<dyn Clock>,
+    definitions: Arc<dyn Models>,
+    devices: Mutex<Devices>,
+    models: Mutex<HashMap<String, ModelSlot>>,
+    graphs: Mutex<GraphCache>,
+}
+
+pub async fn graph_list(reader: &dyn HubReader) -> Result<Vec<Value>> {
+    let response = reader
+        .read(ReadMethod::GetGraphList, json!({}), READ_TIMEOUT)
+        .await?;
+    let Value::Array(rows) = response else {
+        return Err(Error::Protocol("missing graph list"));
+    };
+    let mut seen = HashSet::new();
+    for item in &rows {
+        let id = item["id"]
+            .as_str()
+            .ok_or(Error::Protocol("missing graph ID"))?
+            .parse::<GraphId>()?;
+        if !seen.insert(id) {
+            return Err(Error::Protocol("duplicate graph ID"));
+        }
+    }
+    Ok(rows)
+}
+
+fn usable_nodes(value: &Value, summary: &Value) -> bool {
+    let mut seen = HashSet::new();
+    let cfg = &value["cfg"];
+    // 列表与详情来自两次读取，版本冲突的卡片不能作为删除变量的依据。
+    if let (Some(listed), Some(detail)) = (
+        summary["userData"].get("lastUpdateTime"),
+        cfg["userData"].get("lastUpdateTime"),
+    ) && !mijia_rules::same_value(listed, detail)
+    {
+        return false;
+    }
+    value
+        .get("id")
+        .is_none_or(|actual| *actual == summary["id"])
+        && cfg.get("id").is_none_or(|actual| *actual == summary["id"])
+        && value["nodes"].as_array().is_some_and(|nodes| {
+            nodes.iter().all(|n| {
+                n["id"]
+                    .as_str()
+                    .is_some_and(|key| !key.trim().is_empty() && seen.insert(key))
+                    && n["type"].as_str().is_some_and(|t| !t.is_empty())
+                    && n["props"].is_object()
+            })
+        })
+}
+
+impl Inventory {
+    pub fn new(connection: Lease, clock: Arc<dyn Clock>, definitions: Arc<dyn Models>) -> Self {
+        Self {
+            connection,
+            clock,
+            definitions,
+            devices: Mutex::default(),
+            models: Mutex::default(),
+            graphs: Mutex::default(),
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.connection.generation
+    }
+    pub fn lease(&self) -> &Lease {
+        &self.connection
+    }
+
+    pub async fn devices(&self, tokens: &[String]) -> Result<Arc<Map<String, Value>>> {
+        let mut cache = self.devices.lock().await;
+        let now = self.clock.millis();
+        let fresh = |at| now.checked_sub(at).is_some_and(|age| age < DEVICE_TTL);
+        if !cache.loaded.as_ref().is_some_and(|(at, _)| fresh(*at)) {
+            cache.loaded = Some((now, self.fetch_devices().await?));
+        }
+        let current = cache.loaded.as_ref().expect("cache filled").1.clone();
+        if tokens.is_empty() || cache.forced.is_some_and(fresh) {
+            return Ok(current);
+        }
+        let names: HashSet<_> = current
+            .values()
+            .filter_map(|d| d["name"].as_str().map(str::trim))
+            .collect();
+        if tokens
+            .iter()
+            .all(|token| current.contains_key(token) || names.contains(token.trim()))
+        {
+            return Ok(current);
+        }
+        let updated = self.fetch_devices().await?;
+        cache.forced = Some(now);
+        cache.loaded = Some((now, updated.clone()));
+        Ok(updated)
+    }
+
+    async fn fetch_devices(&self) -> Result<Arc<Map<String, Value>>> {
+        let mut response = self
+            .connection
+            .hub
+            .read(ReadMethod::GetDevList, json!({}), READ_TIMEOUT)
+            .await?;
+        let Value::Object(items) = response
+            .get_mut("devList")
+            .ok_or(Error::Protocol("device list"))?
+            .take()
+        else {
+            return Err(Error::Protocol("device list"));
+        };
+        if items
+            .iter()
+            .any(|(id, device)| id.trim().is_empty() || !device.is_object())
+        {
+            return Err(Error::Protocol("invalid device"));
+        }
+        Ok(Arc::new(items))
+    }
+
+    pub async fn definition(&self, urn: &str) -> Result<Arc<Value>> {
+        let slot = {
+            let mut cache = self.models.lock().await;
+            if cache.len() >= MODEL_LIMIT && !cache.contains_key(urn) {
+                let victim = cache
+                    .iter()
+                    .find(|(_, slot)| slot.initialized() || Arc::strong_count(slot) == 1)
+                    .map(|(key, _)| key.clone());
+                let Some(victim) = victim else {
+                    return Err(Error::Busy("model cache"));
+                };
+                cache.remove(&victim);
+            }
+            cache.entry(urn.to_owned()).or_default().clone()
+        };
+        // OnceCell coalesces requests and leaves failed lookups retryable.
+        slot.get_or_try_init(|| async {
+            let model = self.definitions.definition(urn.to_owned()).await?;
+            Ok(Arc::new(Value::Object(normalize(&model)?)))
+        })
+        .await
+        .cloned()
+    }
+
+    pub async fn detail(&self, ids: &[String]) -> Result<Vec<Value>> {
+        let devices = self.devices(ids).await?;
+        let urns: HashSet<String> = ids
+            .iter()
+            .filter_map(|id| devices.get(id)?.get("urn")?.as_str())
+            .filter(|urn| !urn.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        let specs: HashMap<_, _> = stream::iter(urns)
+            .map(|urn| async move {
+                let definition = self.definition(&urn).await;
+                (urn, definition)
+            })
+            .buffer_unordered(SCAN_LIMIT)
+            .collect()
+            .await;
+        Ok(ids
+            .iter()
+            .map(|id| {
+                let Some(device) = devices.get(id) else {
+                    return json!({"did":id,"found":false});
+                };
+                let mut result = device_header(id, device);
+                result["found"] = json!(true);
+                for key in ["model", "urn"] {
+                    if device[key].is_string() {
+                        result[key] = device[key].clone();
+                    }
+                }
+                match device["urn"].as_str().and_then(|urn| specs.get(urn)) {
+                    Some(Ok(spec)) => result
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(spec.as_object().expect("normalized model").clone()),
+                    Some(Err(error)) => result["specError"] = json!(spec_error(error)),
+                    None => result["specError"] = json!("网关未提供设备规格 URN，无法校验属性"),
+                }
+                result
+            })
+            .collect())
+    }
+
+    pub async fn invalidate(&self, id: &GraphId) {
+        let mut cache = self.graphs.lock().await;
+        cache.revision = cache.revision.wrapping_add(1);
+        cache.entries.remove(id.as_str());
+    }
+
+    async fn scan_item(
+        &self,
+        summary: &Value,
+        fresh: bool,
+        revision: u64,
+    ) -> Result<Arc<Vec<Value>>> {
+        let id = summary["id"].as_str().ok_or(Error::Protocol("graph ID"))?;
+        let version = summary["userData"]["lastUpdateTime"].as_u64();
+        let now = self.clock.millis();
+        {
+            let mut cache = self.graphs.lock().await;
+            if cache.revision == revision {
+                if !fresh
+                    && let Some(hit) = cache.entries.get(id)
+                    && Some(hit.version) == version
+                    && now
+                        .checked_sub(hit.read_at)
+                        .is_some_and(|age| age < GRAPH_TTL)
+                {
+                    return Ok(hit.nodes.clone());
+                }
+                cache.entries.remove(id);
+            }
+        }
+        let mut graph = self
+            .connection
+            .hub
+            .read(ReadMethod::GetGraph, json!({"id":id}), READ_TIMEOUT)
+            .await?;
+        if !usable_nodes(&graph, summary) {
+            return Err(Error::Protocol("incomplete graph"));
+        }
+        let Value::Array(nodes) = graph["nodes"].take() else {
+            unreachable!()
+        };
+        let nodes = Arc::new(nodes);
+        if let Some(version) = version {
+            let mut cache = self.graphs.lock().await;
+            if cache.revision == revision {
+                cache.entries.insert(
+                    id.to_owned(),
+                    CachedGraph {
+                        version,
+                        read_at: now,
+                        nodes: nodes.clone(),
+                    },
+                );
+            }
+        }
+        Ok(nodes)
+    }
+
+    pub async fn scan(&self, fresh: bool) -> Result<Vec<ScannedGraph>> {
+        self.scan_only(fresh, None).await
+    }
+
+    pub async fn scan_only(
+        &self,
+        fresh: bool,
+        ids: Option<&[String]>,
+    ) -> Result<Vec<ScannedGraph>> {
+        let revision = self.graphs.lock().await.revision;
+        let mut rows = graph_list(self.connection.hub.as_ref()).await?;
+        let live: HashSet<_> = rows.iter().filter_map(|s| s["id"].as_str()).collect();
+        {
+            let mut cache = self.graphs.lock().await;
+            if cache.revision == revision {
+                cache.entries.retain(|id, _| live.contains(id.as_str()));
+            }
+        }
+        if let Some(ids) = ids {
+            let selected: HashSet<_> = ids.iter().map(String::as_str).collect();
+            rows.retain(|row| {
+                selected.contains(row["id"].as_str().expect("validated graph list ID"))
+            });
+        }
+        Ok(stream::iter(rows)
+            .map(|summary| async move {
+                let nodes = self.scan_item(&summary, fresh, revision).await.ok();
+                ScannedGraph { summary, nodes }
+            })
+            .buffered(SCAN_LIMIT)
+            .collect()
+            .await)
+    }
+}
+
+fn spec_error(error: &Error) -> &'static str {
+    match error {
+        Error::Invalid(_) => "设备规格 URN 无效或不受支持",
+        Error::Timeout(_) => "查询设备规格超时，请稍后重试",
+        Error::Protocol("MIOT model mismatch") => "返回的规格与设备 URN 不匹配",
+        Error::Protocol(_) => "设备规格不完整或格式错误，无法校验属性",
+        Error::Unavailable("MIOT definition not found") => "规格库中找不到该设备 URN",
+        _ => "暂时无法获取设备规格，请稍后重试",
+    }
+}
+
+fn label(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown") && *s != "未知")
+}
+
+/// URN 中的名称只供展示，不能作为属性值格式、权限或设备型号的证据。
+fn urn_name<'a>(value: &'a Value, kind: &str) -> Option<&'a str> {
+    let mut parts = value.as_str()?.split(':');
+    if parts.next()? != "urn" || parts.next()?.is_empty() || parts.next()? != kind {
+        return None;
+    }
+    let name = parts.next()?;
+    (!name.is_empty() && !parts.next()?.is_empty()).then_some(name)
+}
+
+fn model_label(device: &Value) -> Option<String> {
+    if let Some(name) = label(&device["modelName"]) {
+        return Some(name.to_owned());
+    }
+    let category = urn_name(&device["urn"], "device");
+    match (category, label(&device["model"])) {
+        (Some(kind), Some(model)) => Some(format!("{kind}（型号 {model}）")),
+        (Some(kind), None) => Some(format!("设备类别 {kind}")),
+        (None, Some(model)) => Some(format!("型号 {model}")),
+        (None, None) => None,
+    }
+}
+
+/// 列表和详情共用同一份基础信息。缺失的在线状态不能当成离线。
+pub(crate) fn device_header(id: &str, device: &Value) -> Value {
+    let mut row = json!({"did":id});
+    for key in ["name", "roomName"] {
+        if device[key].is_string() {
+            row[key] = device[key].clone();
+        }
+    }
+    if device["online"].is_boolean() {
+        row["online"] = device["online"].clone();
+    }
+    if let Some(name) = model_label(device) {
+        row["modelName"] = json!(name);
+    }
+    row
+}
+
+fn item_label(item: &Value, kind: &str, fallback: &str) -> String {
+    label(&item["description"])
+        .or_else(|| urn_name(&item["type"], kind))
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{fallback} {}", item["iid"]))
+}
+
+fn array<'a>(item: &'a Value, key: &str) -> Result<&'a [Value]> {
+    match item.get(key) {
+        None => Ok(&[]),
+        Some(Value::Array(data)) => Ok(data),
+        _ => Err(Error::Protocol("malformed model list")),
+    }
+}
+
+pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
+    let mut properties = vec![];
+    let mut events = vec![];
+    let mut actions = vec![];
+    let mut readable = vec![];
+    let mut triggers = vec![];
+    let services = array(spec, "services")?;
+    if services.is_empty() {
+        return Err(Error::Protocol("empty model"));
+    }
+    let mut service_ids = HashSet::new();
+    for service in services {
+        let siid = service["iid"]
+            .as_u64()
+            .ok_or(Error::Protocol("service ID"))?;
+        if !service_ids.insert(siid) {
+            return Err(Error::Protocol("duplicate service"));
+        }
+        let service_name = item_label(service, "service", "服务");
+        let mut by_id = HashMap::new();
+        for property in array(service, "properties")? {
+            let piid = property["iid"]
+                .as_u64()
+                .ok_or(Error::Protocol("property ID"))?;
+            let access = array(property, "access")?;
+            let desc = format!(
+                "{service_name}-{}",
+                item_label(property, "property", "属性")
+            );
+            let format = property["format"].as_str().filter(|s| !s.trim().is_empty());
+            let dtype = format.unwrap_or("unknown");
+            let mut p = json!({"siid":siid,"piid":piid,"desc":desc,"dtype":dtype});
+            // 同一设备的其他属性仍可用。仅保留未识别属性的定义，不生成可执行动作。
+            let supported = supported_format(dtype);
+            if !supported {
+                p["typeError"] = json!(if format.is_none() {
+                    "规格未声明有效的属性数据格式"
+                } else {
+                    "暂不支持该属性数据格式"
+                });
+                if property["type"].is_string() {
+                    p["propertyUrn"] = property["type"].clone();
+                }
+            }
+            if let Some(range) = property.get("value-range") {
+                let Some([min, max, step]) = range.as_array().map(Vec::as_slice) else {
+                    return Err(Error::Protocol("invalid property range"));
+                };
+                if ![min, max, step]
+                    .iter()
+                    .all(|v| v.as_f64().is_some_and(f64::is_finite))
+                    || min.as_f64() > max.as_f64()
+                    || step.as_f64() < Some(0.)
+                {
+                    return Err(Error::Protocol("invalid property range"));
+                }
+                p["range"] = json!({"min":min,"max":max,"step":step});
+            }
+            if let Some(values) = property.get("value-list") {
+                let list = values
+                    .as_array()
+                    .filter(|items| {
+                        items.iter().all(|i| {
+                            i["description"].is_string()
+                                && (i["value"].is_boolean()
+                                    || i["value"].is_number()
+                                    || i["value"].is_string())
+                        })
+                    })
+                    .ok_or(Error::Protocol("invalid property list"))?;
+                p["list"] = json!(list);
+            }
+            for (permission, target) in [("notify", &mut triggers), ("write", &mut actions)] {
+                if supported && access.iter().any(|a| a == permission) {
+                    let mut entry = p.clone();
+                    entry["type"] = json!("prop");
+                    target.push(entry);
+                }
+            }
+            if property["unit"].is_string() {
+                p["unit"] = property["unit"].clone();
+            }
+            if supported && access.iter().any(|a| a == "read") {
+                readable.push(p.clone());
+            }
+            p["access"] = json!(access);
+            if by_id.insert(piid, p.clone()).is_some() {
+                return Err(Error::Protocol("duplicate property"));
+            }
+            properties.push(p);
+        }
+        for (key, id_key, args_key) in [("events", "eiid", "arguments"), ("actions", "aiid", "in")]
+        {
+            let mut capability_ids = HashSet::new();
+            'capability: for item in array(service, key)? {
+                let id = item["iid"]
+                    .as_u64()
+                    .ok_or(Error::Protocol("capability ID"))?;
+                if !capability_ids.insert(id) {
+                    return Err(Error::Protocol("duplicate capability"));
+                }
+                let mut args = Vec::new();
+                for arg in array(item, args_key)? {
+                    let piid = arg.as_u64().ok_or(Error::Protocol("argument property"))?;
+                    if let Some(property) = by_id.get(&piid) {
+                        args.push(property.clone());
+                    } else if key == "actions" {
+                        // 输入属性缺失时无法验证参数类型和范围，不能将占位符用于写入。
+                        continue 'capability;
+                    } else {
+                        args.push(json!({"siid":siid,"piid":piid,"desc":format!("{service_name}-属性 {piid}"),"dtype":"unknown","access":[],"typeError":"同一服务中缺少该事件参数的属性定义"}));
+                    }
+                }
+                let name = if key == "events" {
+                    item_label(item, "event", "事件")
+                } else {
+                    item_label(item, "action", "动作")
+                };
+                let mut entry = json!({"siid":siid, (id_key):id,"desc":format!("{service_name}-{name}"),(args_key):args});
+                if key == "events" {
+                    events.push(entry.clone());
+                    if args.is_empty() {
+                        entry.as_object_mut().unwrap().shift_remove(args_key);
+                    }
+                    entry["type"] = json!("event");
+                    triggers.push(entry);
+                } else {
+                    entry["type"] = json!("action");
+                    actions.push(entry);
+                }
+            }
+        }
+    }
+    Ok([
+        ("properties", properties),
+        ("events", events),
+        ("triggers", triggers),
+        ("actions", actions),
+        ("readable", readable),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), Value::Array(v)))
+    .collect())
+}

@@ -1,0 +1,23 @@
+[package]
+name = "mijia-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mijia-rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+futures-util = "0.3"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+thiserror.workspace = true
+tokio.workspace = true
+url = "2.5"
+uuid.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
