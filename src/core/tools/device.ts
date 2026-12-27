@@ -10,6 +10,7 @@ import type {
     Device,
     DeviceInfo,
     DeviceListResponse,
+    EvidenceScan,
     GeekAvailability,
     GeekCapabilities,
     GeekReason,
@@ -21,17 +22,9 @@ import type {
 } from '../types/device';
 import type { ToolResponse } from '../types';
 
-export const INTEGER_BOUNDS: ReadonlyMap<string, readonly [number, number]> = new Map<string, [number, number]>([
-    ['uint8', [0, 255]], ['uint16', [0, 65535]], ['uint32', [0, 4294967295]],
-    ['int8', [-128, 127]], ['int16', [-32768, 32767]], ['int32', [-2147483648, 2147483647]],
-    // 超出安全整数的值在 JS 中不能保证无损写回。
-    ['uint64', [0, Number.MAX_SAFE_INTEGER]],
-    ['int64', [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]],
-]);
+import { describeEvidence, knownFormat, scanEvidence, modelRoles, isDeviceInformation } from './deviceCards';
 
-export function knownFormat(dtype: string): boolean {
-    return INTEGER_BOUNDS.has(dtype) || ['bool', 'float', 'string', 'hex'].includes(dtype);
-}
+export { INTEGER_BOUNDS, knownFormat } from './deviceCards';
 
 interface MiotSpecProperty {
     iid: number;
@@ -52,7 +45,7 @@ interface MiotSpecService {
     actions?: Array<{ iid: number; description: string; in?: number[] }>;
 }
 
-interface MiotSpec {
+export interface MiotSpec {
     services?: MiotSpecService[];
 }
 
@@ -105,7 +98,7 @@ export function normalizeMiotSpec(spec: MiotSpec): Pick<DeviceInfo, 'properties'
 
     for (const service of spec.services) {
         // 原生编辑器按服务类型排除固件版本等元数据。服务编号因型号而异。
-        if (service.type?.split(':')[3] === 'device-information') continue;
+        if (isDeviceInformation(service)) continue;
         const serviceProperties = (service.properties || []).map((property) => propertyCapability(service.iid, service.description, property));
         const byPiid = new Map(serviceProperties.map((property) => [property.piid, property]));
         properties.push(...serviceProperties);
@@ -227,26 +220,6 @@ function geekCapabilities(device: HubDevice, model?: Model): GeekCapabilities {
     return model ? restrictGeekCapabilities(geek, model) : geek;
 }
 
-type ModelRoles = Record<Exclude<keyof GeekCapabilities, 'reasons'>, boolean>;
-const rolesByModel = new WeakMap<Model, ModelRoles>();
-
-/** 与 getGivenData 对齐。无参数事件可以触发规则，不能作为触发赋值卡片。 */
-function modelRoles(model: Model): ModelRoles {
-    const cached = rolesByModel.get(model);
-    if (cached) return cached;
-    const has = (access: string) => model.properties?.some((p) => knownFormat(p.dtype) && p.access.includes(access));
-    const notify = has('notify');
-    const roles = {
-        trigger: !!(notify || model.events?.length),
-        query: !!has('read'),
-        set: !!has('write'),
-        action: !!model.actions?.some((a) => a.type === 'action' && (a.in ?? []).every((p) => knownFormat(p.dtype))),
-        capture: !!(notify || model.events?.some((e) => e.arguments.some((p) => knownFormat(p.dtype)))),
-    };
-    if (Object.isFrozen(model)) rolesByModel.set(model, roles);
-    return roles;
-}
-
 export function restrictGeekCapabilities(geek: GeekCapabilities, model: Model): GeekCapabilities {
     if (geek.reasons.includes('spec_unavailable')) return geek;
     const roles = modelRoles(model);
@@ -271,6 +244,8 @@ function freezeSpec<T>(value: T): T {
     return value;
 }
 
+// 按同一不可变对象保存原始规格，不在普通设备详情或校验结果中暴露过滤项。
+const declarations = new WeakMap<Model, MiotSpec>();
 const MIOT_SPEC_TIMEOUT_MS = 10000;
 
 /** 进程内缓存：按 URN 保存进行中的 Promise，并发调用共享同一次请求 */
@@ -288,7 +263,10 @@ export async function fetchMiotSpec(urn: string): Promise<ReturnType<typeof norm
             signal: AbortSignal.timeout(MIOT_SPEC_TIMEOUT_MS),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return freezeSpec(normalizeMiotSpec(await response.json() as MiotSpec));
+        const raw = freezeSpec(await response.json() as MiotSpec);
+        const model = freezeSpec(normalizeMiotSpec(raw));
+        declarations.set(model, raw);
+        return model;
     })();
     miotSpecCache.set(urn, pending);
     pending.catch(() => {
@@ -318,12 +296,15 @@ export async function getDevices(gateway: GatewayClient): Promise<ToolResponse<D
     }
 }
 
-export async function getDevice(gateway: GatewayClient, dids: string[]): Promise<ToolResponse<DeviceInfo[]>> {
+export async function getDevice(
+    gateway: GatewayClient, dids: string[], evidence = false,
+): Promise<ToolResponse<DeviceInfo[]> & { evidenceScan?: EvidenceScan }> {
     try {
         // 走设备表缓存；有 did 未命中时自动强制刷新一次
         const devList = await getDeviceListFor(gateway, dids);
 
         // 不同 URN 并行拉取，相同 URN 只请求一次
+        const pendingScan = evidence ? scanEvidence(gateway, dids, devList) : undefined;
         const urns = [...new Set(dids.map((did) => devList[did]?.urn).filter((urn): urn is string => Boolean(urn)))];
         type SpecResult = { spec: ReturnType<typeof normalizeMiotSpec> } | { error: string };
         const specResults = new Map<string, SpecResult>(await mapLimit(urns, SCAN_CONCURRENCY, async (urn): Promise<[string, SpecResult]> => {
@@ -334,6 +315,7 @@ export async function getDevice(gateway: GatewayClient, dids: string[]): Promise
             }
         }));
 
+        const scan = await pendingScan;
         const results: DeviceInfo[] = [];
         for (const did of dids) {
             const device = Object.hasOwn(devList, did) ? devList[did] : undefined;
@@ -358,11 +340,12 @@ export async function getDevice(gateway: GatewayClient, dids: string[]): Promise
             if (model) Object.assign(info, model);
             if (result && 'error' in result) info.specError = result.error;
             info.geek = geekCapabilities(device, model);
+            if (scan) info.evidence = describeEvidence(model && declarations.get(model), model, device.urn, info.geek, scan.byDevice.get(did));
 
             results.push(info);
         }
 
-        return { success: true, data: results };
+        return { success: true, data: results, ...(scan && { evidenceScan: scan.status }) };
     } catch (error) {
         return { success: false, error: mcpText("获取设备信息失败: {0}", error) };
     }

@@ -61,8 +61,20 @@ impl Operations {
             "mijia_query_rules" => query::search(inventory, args).await,
             "mijia_get_devices" => query::devices(inventory).await,
             "mijia_get_device" => {
+                if args["local"] == true {
+                    return Err(Error::Unavailable("paired local reader required"));
+                }
                 let ids = query::strings(&args["dids"])?;
                 let services: Vec<u64> = decode(Value::Array(array(args, "siids")), "siids")?;
+                if args["evidence"] == true {
+                    return query::device_evidence(
+                        inventory,
+                        &ids,
+                        &services,
+                        args["detail"] == "full",
+                    )
+                    .await;
+                }
                 let (devices, models) = inventory.catalog(&ids).await?;
                 Ok(query::describe_devices(
                     devices,

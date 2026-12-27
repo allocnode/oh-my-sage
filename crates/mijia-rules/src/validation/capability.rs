@@ -12,7 +12,7 @@ use std::{
 pub type Definitions = HashMap<String, Arc<Value>>;
 
 #[derive(Default)]
-struct Index<'a> {
+pub struct Index<'a> {
     entries: HashMap<(&'static str, u64, u64), &'a Value>,
 }
 
@@ -24,7 +24,7 @@ fn number_key(value: &Value) -> Option<u64> {
 }
 
 impl<'a> Index<'a> {
-    fn build(model: &'a Value) -> Self {
+    pub fn build(model: &'a Value) -> Self {
         let mut index = Self::default();
         for (field, id) in [
             ("properties", "piid"),
@@ -40,6 +40,12 @@ impl<'a> Index<'a> {
             }
         }
         index
+    }
+
+    pub fn get(&self, kind: &'static str, service: &Value, id: &Value) -> Option<&'a Value> {
+        self.entries
+            .get(&(kind, number_key(service)?, number_key(id)?))
+            .copied()
     }
 }
 
@@ -84,7 +90,7 @@ fn compatible(property: &Value, field: &Value, variable: bool) -> bool {
     }
 }
 
-fn valid(value: &Value, dtype: &str) -> bool {
+pub fn valid(value: &Value, dtype: &str) -> bool {
     match dtype {
         "bool" => value.is_boolean(),
         "string" => value.is_string(),
@@ -159,14 +165,50 @@ fn known_property(node: &Value, property: &Value, issues: &mut Vec<Issue>) -> bo
     false
 }
 
-fn check_scalar(node: &Value, property: &Value, value: &Value, issues: &mut Vec<Issue>) {
-    let code = if !valid(value, property["dtype"].as_str().unwrap_or_default()) {
-        "action_input_type"
+fn scalar_error(property: &Value, value: &Value) -> Option<&'static str> {
+    if !valid(value, property["dtype"].as_str().unwrap_or_default()) {
+        Some("action_input_type")
     } else if !member(value, property) {
-        "action_input_enum"
+        Some("action_input_enum")
     } else if !in_range(value, property) {
-        "action_input_range"
+        Some("action_input_range")
     } else {
+        None
+    }
+}
+
+pub(super) fn permits(property: &Value, permission: &str) -> bool {
+    property["access"]
+        .as_array()
+        .is_some_and(|values| values.iter().any(|v| v == permission))
+}
+
+/// Match a literal deviceOutput value against a normalized device definition.
+/// Policy, identity and transport checks remain the caller's responsibility.
+pub fn validate_property_write(model: &Value, siid: u64, piid: u64, value: &Value) -> bool {
+    validate_property(model, siid, piid, value, "write")
+}
+
+pub fn validate_property(
+    model: &Value,
+    siid: u64,
+    piid: u64,
+    value: &Value,
+    permission: &str,
+) -> bool {
+    let mut matches = model["properties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["siid"].as_u64() == Some(siid) && p["piid"].as_u64() == Some(piid));
+    matches
+        .next()
+        .is_some_and(|p| permits(p, permission) && scalar_error(p, value).is_none())
+        && matches.next().is_none()
+}
+
+fn check_scalar(node: &Value, property: &Value, value: &Value, issues: &mut Vec<Issue>) {
+    let Some(code) = scalar_error(property, value) else {
         return;
     };
     issues.push(error(
@@ -479,12 +521,7 @@ fn check_device(
             "This card is currently unavailable in the Geek Mode editor ({reason}). Check the hub status."
         )));
     }
-    let lookup = |id: &'static str| {
-        index
-            .entries
-            .get(&(id, number_key(&p["siid"])?, number_key(&p[id])?))
-            .copied()
-    };
+    let lookup = |id: &'static str| index.get(id, &p["siid"], &p[id]);
     if matches!(kind, "deviceInput" | "deviceInputSetVar") && p["eiid"].is_number() {
         if let Some(event) = lookup("eiid") {
             if kind == "deviceInputSetVar" {
@@ -527,10 +564,7 @@ fn check_device(
         "deviceGet" | "deviceGetSetVar" => "read",
         _ => "write",
     };
-    if !property["access"]
-        .as_array()
-        .is_some_and(|values| values.iter().any(|v| v == access))
-    {
+    if !permits(property, access) {
         issues.push(error(
             node,
             "access_denied",
@@ -695,6 +729,26 @@ pub fn capabilities_with_models(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn literal_local_writes_require_one_writable_definition_and_a_valid_value() {
+        let mut model = json!({"properties":[
+            {"siid":2,"piid":1,"dtype":"uint8","access":["write"],"range":{"min":2,"max":10,"step":2}},
+            {"siid":2,"piid":2,"dtype":"uint8","access":["read"]},
+            {"siid":2,"piid":3,"dtype":"future","access":["write"]},
+            {"siid":2,"piid":4,"dtype":"uint8","access":["write"],"list":[{"value":3}]}
+        ]});
+        assert!(validate_property_write(&model, 2, 1, &json!(8)));
+        assert!(validate_property_write(&model, 2, 4, &json!(3)));
+        for invalid in [json!(3), json!(12), json!("4"), json!(true), json!(null)] {
+            assert!(!validate_property_write(&model, 2, 1, &invalid));
+        }
+        for id in [2, 3, 4, 5] {
+            assert!(!validate_property_write(&model, 2, id, &json!(8)));
+        }
+        model["properties"][1] = model["properties"][0].clone();
+        assert!(!validate_property_write(&model, 2, 1, &json!(8)));
+    }
 
     #[test]
     fn button_without_a_payload_is_a_trigger_but_not_a_value_source() {

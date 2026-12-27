@@ -24,7 +24,14 @@ const DEVICE_TTL: u64 = 30_000;
 const GRAPH_TTL: u64 = 300_000;
 pub(crate) const SCAN_LIMIT: usize = 12;
 const MODEL_LIMIT: usize = 512;
-type ModelSlot = Arc<OnceCell<Arc<Value>>>;
+/// Keep the source beside the editor projection. One fetch and one eviction
+/// per versioned URN, even when evidence and ordinary reads overlap.
+#[derive(Clone)]
+struct Model {
+    source: Arc<Value>,
+    editor: Arc<Value>,
+}
+type ModelSlot = Arc<OnceCell<Model>>;
 
 #[derive(Default)]
 struct Devices {
@@ -179,6 +186,10 @@ impl Inventory {
     }
 
     pub async fn definition(&self, urn: &str) -> Result<Arc<Value>> {
+        Ok(self.model(urn).await?.editor)
+    }
+
+    async fn model(&self, urn: &str) -> Result<Model> {
         let slot = {
             let mut cache = self.models.lock().await;
             if cache.len() >= MODEL_LIMIT && !cache.contains_key(urn) {
@@ -195,8 +206,9 @@ impl Inventory {
         };
         // OnceCell coalesces requests and leaves failed lookups retryable.
         slot.get_or_try_init(|| async {
-            let model = self.definitions.definition(urn.to_owned()).await?;
-            Ok(Arc::new(Value::Object(normalize(&model)?)))
+            let source = self.definitions.definition(urn.to_owned()).await?;
+            let editor = Arc::new(Value::Object(normalize(&source)?));
+            Ok(Model { source, editor })
         })
         .await
         .cloned()
@@ -217,6 +229,14 @@ impl Inventory {
 
     /// 读写校验直接使用共享规格，避免为每台同型号设备复制完整的能力数组。
     pub async fn catalog(&self, ids: &[String]) -> Result<(Vec<Value>, Definitions)> {
+        self.catalog_with_sources(ids, None).await
+    }
+
+    pub(crate) async fn catalog_with_sources(
+        &self,
+        ids: &[String],
+        mut sources: Option<&mut Definitions>,
+    ) -> Result<(Vec<Value>, Definitions)> {
         if ids.is_empty() {
             return Ok(Default::default());
         }
@@ -229,7 +249,7 @@ impl Inventory {
             .collect();
         let specs: HashMap<_, _> = stream::iter(urns)
             .map(|urn| async move {
-                let definition = self.definition(&urn).await;
+                let definition = self.model(&urn).await;
                 (urn, definition)
             })
             .buffer_unordered(SCAN_LIMIT)
@@ -268,7 +288,13 @@ impl Inventory {
             .collect();
         let models = specs
             .into_iter()
-            .filter_map(|(urn, model)| Some((urn, model.ok()?)))
+            .filter_map(|(urn, model)| {
+                let model = model.ok()?;
+                if let Some(raw) = sources.as_deref_mut() {
+                    raw.insert(urn.clone(), model.source);
+                }
+                Some((urn, model.editor))
+            })
             .collect();
         Ok((records, models))
     }
@@ -448,7 +474,7 @@ pub(crate) fn device_header(id: &str, device: &Value) -> Value {
     row
 }
 
-fn item_label(item: &Value, kind: &str, fallback: &str) -> String {
+pub(crate) fn item_label(item: &Value, kind: &str, fallback: &str) -> String {
     label(&item["description"])
         .or_else(|| urn_name(&item["type"], kind))
         .map(str::to_owned)
@@ -461,6 +487,13 @@ fn array<'a>(item: &'a Value, key: &str) -> Result<&'a [Value]> {
         Some(Value::Array(data)) => Ok(data),
         _ => Err(Error::Protocol("malformed model list")),
     }
+}
+
+pub(crate) fn device_information(service: &Value) -> bool {
+    service["type"]
+        .as_str()
+        .and_then(|urn| urn.split(':').nth(3))
+        == Some("device-information")
 }
 
 pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
@@ -476,11 +509,7 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
     let mut service_ids = HashSet::new();
     for service in services {
         // 原生编辑器不提供设备信息服务。不要假定它总是第一个服务。
-        if service["type"]
-            .as_str()
-            .and_then(|urn| urn.split(':').nth(3))
-            == Some("device-information")
-        {
+        if device_information(service) {
             continue;
         }
         let siid = service["iid"]

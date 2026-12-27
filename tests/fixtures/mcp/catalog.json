@@ -238,7 +238,7 @@
     {
       "name": "mijia_get_device",
       "title": "获取设备详情",
-      "description": "获取指定设备的详细信息，包括 MIOT Spec 能力定义。\n先看 geek.trigger/query/set/action/capture（触发、查询、设置、动作、触发赋值）的可选性和 reasons。unknown 表示证据不足。属性和事件来自型号规格，编辑器可选不代表执行成功。无参数事件不能为变量赋值。\n\n默认 detail=\"summary\"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。\ndetail=\"full\" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。\n返回每个设备完整 urn：构造规则节点时必须原样复制到 cfg.urn，不要从型号字符串推导版本号。排查设备映射时优先使用本工具，无需先读取日志。\n\nArgs:\n  - dids (string[]): 设备ID数组，支持批量查询\n  - detail (\"summary\"|\"full\", optional): 默认 summary\n  - siids (number[], optional): 只返回这些服务的能力\n  - response_format (string, optional): 默认 \"markdown\"（每个属性一行），json 为紧凑 JSON\n\nReturns:\n  - devices, count, notFound: 网关设备表中不存在的设备ID列表（为空表示全部命中）\n  - found=false 表示该ID在网关设备表中不存在，不是「设备离线」\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth",
+      "description": "获取指定设备的详细信息，包括 MIOT Spec 能力定义。\n先看 geek.trigger/query/set/action/capture（触发、查询、设置、动作、触发赋值）的可选性和 reasons。unknown 表示证据不足。属性和事件来自型号规格，编辑器可选不代表执行成功。无参数事件不能为变量赋值。\nevidence=true 逐项列出规格、卡片与引用，未验证实际执行。\n\n默认 detail=\"summary\"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。\ndetail=\"full\" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。\n返回每个设备完整 urn：构造规则节点时必须原样复制到 cfg.urn，不要从型号字符串推导版本号。排查设备映射时优先使用本工具，无需先读取日志。\n\nArgs:\n  - dids (string[]): 设备ID数组，支持批量查询\n  - detail (\"summary\"|\"full\", optional): 默认 summary\n  - siids (number[], optional): 只返回这些服务的能力\n  - response_format (string, optional): 默认 \"markdown\"（每个属性一行），json 为紧凑 JSON\n\nReturns:\n  - devices, count, notFound: 网关设备表中不存在的设备ID列表（为空表示全部命中）\n  - found=false 表示该ID在网关设备表中不存在，不是「设备离线」\n\nError Handling:\n  - \"网关未连接\" - 请先调用 mijia_auth",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -266,6 +266,14 @@
             },
             "description": "只返回这些服务 siid 的能力"
           },
+          "evidence": {
+            "type": "boolean",
+            "description": "扫描已有卡片并逐项返回规格和可选性，不验证执行结果"
+          },
+          "local": {
+            "type": "boolean",
+            "description": "同时读取本地中枢属性，需 evidence=true 和已配对的 Rust 服务"
+          },
           "response_format": {
             "type": "string",
             "enum": [
@@ -281,15 +289,6 @@
         ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "execution": {
-        "taskSupport": "forbidden"
       },
       "outputSchema": {
         "type": "object",
@@ -322,6 +321,111 @@
                 },
                 "roomName": {
                   "type": "string"
+                },
+                "geek": {
+                  "type": "object",
+                  "properties": {
+                    "trigger": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "query": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "set": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "capture": {
+                      "type": "string",
+                      "enum": [
+                        "available",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "trigger",
+                    "query",
+                    "set",
+                    "action",
+                    "capture",
+                    "reasons"
+                  ],
+                  "additionalProperties": false
+                },
+                "evidence": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "declared": {
+                          "type": "number"
+                        },
+                        "eligible": {
+                          "type": "number"
+                        },
+                        "unknown": {
+                          "type": "number"
+                        },
+                        "unavailable": {
+                          "type": "number"
+                        },
+                        "stored": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "declared",
+                        "eligible",
+                        "unknown",
+                        "unavailable",
+                        "stored"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    }
+                  },
+                  "required": [
+                    "summary",
+                    "items"
+                  ],
+                  "additionalProperties": false
                 },
                 "found": {
                   "type": "boolean"
@@ -420,66 +524,6 @@
                     "type": "object",
                     "additionalProperties": {}
                   }
-                },
-                "geek": {
-                  "type": "object",
-                  "properties": {
-                    "trigger": {
-                      "type": "string",
-                      "enum": [
-                        "available",
-                        "unavailable",
-                        "unknown"
-                      ]
-                    },
-                    "query": {
-                      "type": "string",
-                      "enum": [
-                        "available",
-                        "unavailable",
-                        "unknown"
-                      ]
-                    },
-                    "set": {
-                      "type": "string",
-                      "enum": [
-                        "available",
-                        "unavailable",
-                        "unknown"
-                      ]
-                    },
-                    "action": {
-                      "type": "string",
-                      "enum": [
-                        "available",
-                        "unavailable",
-                        "unknown"
-                      ]
-                    },
-                    "capture": {
-                      "type": "string",
-                      "enum": [
-                        "available",
-                        "unavailable",
-                        "unknown"
-                      ]
-                    },
-                    "reasons": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "trigger",
-                    "query",
-                    "set",
-                    "action",
-                    "capture",
-                    "reasons"
-                  ],
-                  "additionalProperties": false
                 }
               },
               "required": [
@@ -488,6 +532,29 @@
               ],
               "additionalProperties": false
             }
+          },
+          "evidenceScan": {
+            "type": "object",
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "scanned": {
+                "type": "number"
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "complete",
+              "scanned",
+              "skipped"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -497,6 +564,15 @@
         ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
       }
     },
     {
@@ -1798,7 +1874,7 @@
     {
       "name": "mijia_get_log",
       "title": "查看规则执行日志",
-      "description": "读取网关执行日志并在服务端过滤，只返回需要的几行。网关日志只记录规则执行（连线触发和节点取值），不记录设备自身的上报。\n\n  - graph: 规则ID；nodes: 只看这些节点\n  - minutes: 最近多少分钟，默认 60\n  - limit: 最多返回多少行（取最新），默认 200\n  - summary=true: 只返回各节点执行次数，用来快速找出执行链在哪一步断开\n时间为 UTC+8。行格式：「时间 源节点.端口 -> 目标节点.端口」或「时间 节点 = 值」",
+      "description": "读取网关执行日志并在服务端过滤，只返回需要的几行。网关日志只记录规则执行（连线触发和节点取值），不记录设备自身的上报。\n\n  - graph: 规则ID；nodes: 只看这些节点\n  - minutes: 最近多少分钟，默认 60\n  - limit: 最多返回多少行（取最新），默认 200\n  - summary=true: counts 保留原计数，activity 按节点分开统计连线流入、流出、取值、成功及失败标记。回执不能证明设备已到位\n时间为 UTC+8。行格式：「时间 源节点.端口 -> 目标节点.端口」或「时间 节点 = 值」",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1828,15 +1904,6 @@
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "execution": {
-        "taskSupport": "forbidden"
-      },
       "outputSchema": {
         "type": "object",
         "properties": {
@@ -1851,6 +1918,37 @@
             "additionalProperties": {
               "type": "number"
             }
+          },
+          "activity": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "incoming": {
+                  "type": "number"
+                },
+                "outgoing": {
+                  "type": "number"
+                },
+                "values": {
+                  "type": "number"
+                },
+                "success": {
+                  "type": "number"
+                },
+                "failure": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "incoming",
+                "outgoing",
+                "values",
+                "success",
+                "failure"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -1858,6 +1956,15 @@
         ],
         "additionalProperties": false,
         "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
       }
     },
     {

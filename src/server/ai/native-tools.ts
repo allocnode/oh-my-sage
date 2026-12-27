@@ -39,7 +39,7 @@ function webResult(name: string, data: Fields) {
             return {success: true, valid: data.valid, errors, warnings, message};
         }
         case 'validate_graph_capabilities': return {...data, success: true};
-        case 'get_device':
+        case 'get_device': return {success: true, data: data.devices, ...(data.evidenceScan ? {evidenceScan: data.evidenceScan} : {})};
         case 'get_devices': return {success: true, data: data.devices};
         case 'get_graphs': return {success: true, data: data.graphs};
         case 'get_variables': return {success: true, data: data.variables};

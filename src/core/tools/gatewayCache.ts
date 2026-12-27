@@ -117,8 +117,9 @@ export interface ScannedGraph {
 export async function scanGraphs(gateway: GatewayClient, options: { ids?: string[]; fresh?: boolean } = {}): Promise<ScannedGraph[]> {
     const cache = cacheOf(gateway);
     const list = await gateway.callApi<GraphListEntry[]>('getGraphList', {}, 10000);
-    const summaries = (Array.isArray(list) ? list : []).filter((item) => !options.ids || options.ids.includes(item.id));
-    const live = new Set((Array.isArray(list) ? list : []).map((item) => item.id));
+    if (!Array.isArray(list) || list.some((item) => !item?.id || typeof item.id !== 'string')) throw new Error('Invalid hub graph list');
+    const summaries = list.filter((item) => !options.ids || options.ids.includes(item.id));
+    const live = new Set(list.map((item) => item.id));
     for (const id of cache.graphs.keys()) if (!live.has(id)) cache.graphs.delete(id);
     const now = Date.now();
     const nodes = await settleLimit(summaries, SCAN_CONCURRENCY, async (summary) => {
@@ -126,7 +127,8 @@ export async function scanGraphs(gateway: GatewayClient, options: { ids?: string
         const hit = cache.graphs.get(summary.id);
         if (!options.fresh && hit && hit.version === version && version !== -1 && now - hit.at < GRAPH_CACHE_MAX_AGE_MS) return hit.nodes;
         const graph = await gateway.callApi<{ nodes?: GraphNode[] }>('getGraph', { id: summary.id }, 10000);
-        const result = graph?.nodes || [];
+        if (!Array.isArray(graph?.nodes)) throw new Error('Invalid hub graph');
+        const result = graph.nodes;
         cache.graphs.set(summary.id, { version, at: Date.now(), nodes: result });
         return result;
     });

@@ -51,94 +51,160 @@ impl Flags {
             None
         }
     }
-}
-
-/// 按服务筛选后，每个型号只分析一次。编辑器候选项与数据格式校验相互独立。
-pub struct EditorModel {
-    trigger: bool,
-    capture: bool,
-    query: bool,
-    set: bool,
-    action: bool,
-    missing: bool,
-}
-
-impl EditorModel {
-    pub fn from_model(model: &Value) -> Self {
-        let entries = |key: &str| model[key].as_array().map(Vec::as_slice).unwrap_or_default();
-        let has = |permission: &str| {
-            entries("properties").iter().any(|p| {
-                p["dtype"].as_str().is_some_and(super::supported_format)
-                    && p["access"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|v| v == permission))
-            })
-        };
-        let notify = has("notify");
-        let events = entries("events");
-        Self {
-            trigger: notify || !events.is_empty(),
-            capture: notify
-                || events.iter().any(|item| {
-                    item["arguments"].as_array().is_some_and(|a| {
-                        a.iter()
-                            .any(|p| p["dtype"].as_str().is_some_and(super::supported_format))
-                    })
-                }),
-            query: has("read"),
-            set: has("write"),
-            action: entries("actions").iter().any(|item| {
-                item["type"] == "action"
-                    && item["in"].as_array().is_none_or(|a| {
-                        a.iter()
-                            .all(|p| p["dtype"].as_str().is_some_and(super::supported_format))
-                    })
-            }),
-            missing: !["properties", "events", "actions"]
-                .iter()
-                .any(|k| model[*k].is_array()),
-        }
-    }
-
-    pub fn for_device(&self, device: &Value) -> Value {
-        let flags = Flags::from(device);
-        let missing = device.get("specError").is_some() || self.missing;
+    fn reasons(self, input: bool) -> Vec<&'static str> {
         let mut reasons = vec![];
+        let push = if input { self.push } else { Some(true) };
         for (flag, reason) in [
-            (flags.online, "offline"),
-            (flags.access, "no_spec_access"),
-            (flags.push, "no_push"),
+            (self.online, "offline"),
+            (self.access, "no_spec_access"),
+            (push, "no_push"),
         ] {
             if flag == Some(false) {
                 reasons.push(reason);
             }
         }
         for (flag, reason) in [
-            (flags.online, "online_unknown"),
-            (flags.access, "access_unknown"),
-            (flags.push, "push_unknown"),
+            (self.online, "online_unknown"),
+            (self.access, "access_unknown"),
+            (push, "push_unknown"),
         ] {
             if flag.is_none() {
                 reasons.push(reason);
             }
         }
+        reasons
+    }
+
+    fn state(self, supported: bool, input: bool, missing: bool) -> &'static str {
+        if self.blocked(input).is_some() || (!missing && !supported) {
+            "unavailable"
+        } else if missing
+            || self.online.is_none()
+            || self.access.is_none()
+            || (input && self.push.is_none())
+        {
+            "unknown"
+        } else {
+            "available"
+        }
+    }
+}
+
+/// Native editor eligibility. Per-item and whole-model queries use the same
+/// rules. Neither result asserts that a stored card executed on the device.
+#[derive(Default)]
+pub struct EditorModel {
+    trigger: bool,
+    capture: bool,
+    query: bool,
+    query_capture: bool,
+    set: bool,
+    action: bool,
+    missing: bool,
+}
+
+fn supported(property: &Value) -> bool {
+    property["dtype"]
+        .as_str()
+        .is_some_and(super::supported_format)
+}
+
+fn capturable(property: &Value) -> bool {
+    supported(property) && property["dtype"] != "hex"
+}
+
+impl EditorModel {
+    fn include(&mut self, key: &str, item: &Value) -> Result<(), &'static str> {
+        match key {
+            "piid" => {
+                if !supported(item) {
+                    return Err("unsupported_format");
+                }
+                let has = |right: &str| super::capability::permits(item, right);
+                let (notify, read, write) = (has("notify"), has("read"), has("write"));
+                if !notify && !read && !write {
+                    return Err("no_access");
+                }
+                self.trigger |= notify;
+                self.capture |= notify && capturable(item);
+                self.query |= read;
+                self.query_capture |= read && capturable(item);
+                self.set |= write;
+            }
+            "eiid" => {
+                self.trigger = true;
+                self.capture |= item["arguments"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(capturable));
+            }
+            "aiid" if item["type"] == "action" => {
+                if item["in"]
+                    .as_array()
+                    .is_some_and(|a| !a.iter().all(supported))
+                {
+                    return Err("unsupported_format");
+                }
+                self.action = true;
+            }
+            _ => return Err("missing_argument"),
+        }
+        Ok(())
+    }
+
+    pub fn from_model(model: &Value) -> Self {
+        let mut result = Self {
+            missing: true,
+            ..Self::default()
+        };
+        for (field, key) in [
+            ("properties", "piid"),
+            ("events", "eiid"),
+            ("actions", "aiid"),
+        ] {
+            if let Some(entries) = model[field].as_array() {
+                result.missing = false;
+                for entry in entries {
+                    let _ = result.include(key, entry);
+                }
+            }
+        }
+        result
+    }
+
+    pub fn from_entry(key: &str, item: &Value) -> Result<Self, &'static str> {
+        let mut result = Self::default();
+        result.include(key, item)?;
+        Ok(result)
+    }
+
+    /// Device flags are never shared between instances of the same model.
+    /// An unavailable push channel blocks triggers, not queries or outputs.
+    pub fn cards(&self, device: &Value) -> (&'static str, Vec<&'static str>, Vec<&'static str>) {
+        let flags = Flags::from(device);
+        let state = flags.state(true, !self.query && !self.set && !self.action, false);
+        let cards = [
+            ("deviceInput", self.trigger, true),
+            ("deviceInputSetVar", self.capture, true),
+            ("deviceGet", self.query, false),
+            ("deviceGetSetVar", self.query_capture, false),
+            ("deviceOutput", self.set || self.action, false),
+        ]
+        .into_iter()
+        .filter_map(|(card, enabled, input)| {
+            (enabled && flags.state(enabled, input, false) == "available").then_some(card)
+        })
+        .collect();
+        (state, flags.reasons(self.trigger), cards)
+    }
+
+    pub fn for_device(&self, device: &Value) -> Value {
+        let flags = Flags::from(device);
+        let missing = device.get("specError").is_some() || self.missing;
+        let mut reasons = flags.reasons(true);
         if missing {
             reasons.push("spec_unavailable");
         }
-        let state = |supported: bool, input: bool| {
-            if flags.blocked(input).is_some() || (!missing && !supported) {
-                "unavailable"
-            } else if missing
-                || flags.online.is_none()
-                || flags.access.is_none()
-                || (input && flags.push.is_none())
-            {
-                "unknown"
-            } else {
-                "available"
-            }
-        };
-
+        let state = |supported, input| flags.state(supported, input, missing);
         json!({
             "trigger":state(self.trigger, true),
             "query":state(self.query, false),

@@ -1,18 +1,14 @@
 import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
-import type { DeviceListResponse, GeekReason, MiotActionCapability, MiotEventCapability, MiotPropertyCapability } from '../types/device';
+import type { DeviceListResponse, GeekReason, MiotActionCapability, MiotPropertyCapability } from '../types/device';
 import type { Graph, GraphNode, ValidationError } from '../types/graph';
 import type { Variable } from '../types';
 import { mapLimit } from './base';
+import { type DeviceCapabilities, deviceCard, modelIndex, validationModel } from './deviceCards';
 import { INTEGER_BOUNDS, knownFormat, fetchMiotSpec, geekBlocks, geekReasonLabel } from './device';
 import { getDeviceListFor, SCAN_CONCURRENCY } from './gatewayCache';
 
-export interface DeviceCapabilities {
-    urn: string;
-    properties: MiotPropertyCapability[];
-    events: MiotEventCapability[];
-    actions: MiotActionCapability[];
-}
+export type { DeviceCapabilities } from './deviceCards';
 
 export interface CapabilityValidationReport {
     valid: boolean;
@@ -242,32 +238,6 @@ export async function validateGraphVariablesWithGateway(gateway: GatewayClient, 
     return errors;
 }
 
-function indexModel(device: DeviceCapabilities) {
-    return {
-        properties: new Map(device.properties.map((p) => [`${p.siid}/${p.piid}`, p])),
-        events: new Map(device.events.map((e) => [`${e.siid}/${e.eiid}`, e])),
-        actions: new Map(device.actions.map((a) => [`${a.siid}/${a.aiid}`, a])),
-    };
-}
-
-// 只复用 fetchMiotSpec 已冻结的型号规格。直接传给校验器的可变对象仅在本次校验内建索引。
-type NormalizedModel = Awaited<ReturnType<typeof fetchMiotSpec>>;
-const modelBySpec = new WeakMap<NormalizedModel, DeviceCapabilities>();
-const indexByModel = new WeakMap<DeviceCapabilities, ReturnType<typeof indexModel>>();
-
-function validationModel(urn: string, spec: NormalizedModel): DeviceCapabilities {
-    const cached = modelBySpec.get(spec);
-    if (cached) return cached;
-    const model = {
-        urn, properties: spec.properties || [], events: spec.events || [],
-        actions: (spec.actions || []).flatMap((action) => action.type === 'action' && typeof action.aiid === 'number'
-            ? [{ siid: action.siid, aiid: action.aiid, desc: action.desc, in: action.in || [] }] : []),
-    };
-    modelBySpec.set(spec, model);
-    indexByModel.set(model, indexModel(model));
-    return model;
-}
-
 /** 型号规格按对象建索引，网关的可选性按 did 查询，两台同型号设备的上报能力可以不同。 */
 export function validateGraphCapabilities(
     nodes: GraphNode[], devices: Map<string, DeviceCapabilities>,
@@ -275,11 +245,12 @@ export function validateGraphCapabilities(
 ): CapabilityValidationReport {
     const errors: ValidationError[] = [];
     const warnings: ValidationError[] = [];
-    const indexes = new Map<DeviceCapabilities, ReturnType<typeof indexModel>>();
+    const indexes = new Map<DeviceCapabilities, ReturnType<typeof modelIndex>>();
     for (const node of nodes) {
         // 缺少 props 的节点无法检查，直接判为无效（不能抛错）
         if (!node.props || typeof node.props !== 'object') { errors.push(error(node, 'missing_props', mcpText("props 缺失（必须为 {}）"))); continue; }
-        if (!['deviceInput', 'deviceGet', 'deviceOutput', 'deviceInputSetVar', 'deviceGetSetVar'].includes(node.type)) continue;
+        const card = deviceCard(node.type);
+        if (!card) continue;
         const props = node.props;
         const did = props.did;
         // 缺少 URN 或 Spec 读取失败的设备已在整图层面报过一次，不再逐节点重复报「找不到设备」
@@ -298,17 +269,15 @@ export function validateGraphCapabilities(
         if (typeof siid !== 'number') { errors.push(error(node, 'missing_siid', mcpText("缺少 siid"))); continue; }
         const blocked = options.blocked?.get(did);
         if (blocked) {
-            const role = node.type === 'deviceInput' ? 'trigger' : node.type === 'deviceInputSetVar' ? 'capture'
-                : node.type === 'deviceOutput' ? (typeof props.aiid === 'number' ? 'action' : 'set') : 'query';
-            const reasons = role === 'trigger' || role === 'capture' ? blocked : blocked.filter((reason) => reason !== 'no_push');
+            const reasons = card.role === 'trigger' ? blocked : blocked.filter((reason) => reason !== 'no_push');
             if (reasons.length) warnings.push(warning(node, 'geek_unavailable', mcpText("设备 {0} 在极客版中暂不可选作 {1}（{2}）", did, node.type, reasons.map(geekReasonLabel).join(mcpText("、")))));
         }
         let index = indexes.get(device);
         if (!index) {
-            index = indexByModel.get(device) ?? indexModel(device);
+            index = modelIndex(device);
             indexes.set(device, index);
         }
-        if ((node.type === 'deviceInput' || node.type === 'deviceInputSetVar') && typeof props.eiid === 'number') {
+        if (card.role === 'trigger' && typeof props.eiid === 'number') {
             const event = index.events.get(`${siid}/${props.eiid}`);
             if (!event) { errors.push(error(node, 'unknown_event', mcpText("找不到事件 siid={0}, eiid={1}", siid, String(props.eiid)))); continue; }
             if (node.type === 'deviceInputSetVar') {
@@ -339,9 +308,9 @@ export function validateGraphCapabilities(
         const property = typeof piid === 'number' ? index.properties.get(`${siid}/${piid}`) : undefined;
         if (!property) { errors.push(error(node, 'unknown_property', mcpText("找不到属性 siid={0}, piid={1}", siid, String(piid)))); continue; }
         if (!knownFormat(property.dtype)) { errors.push(error(node, 'unknown_property_type', mcpText("{0} 未提供可用的数据格式", property.desc))); continue; }
-        const requiredAccess = node.type === 'deviceInput' || node.type === 'deviceInputSetVar' ? 'notify' : node.type === 'deviceGet' || node.type === 'deviceGetSetVar' ? 'read' : 'write';
+        const requiredAccess = card.access;
         if (!property.access.includes(requiredAccess)) errors.push(error(node, 'access_denied', mcpText("{0} 不支持 {1}", property.desc, requiredAccess)));
-        const setVar = node.type === 'deviceInputSetVar' || node.type === 'deviceGetSetVar';
+        const setVar = card.variable;
         const hasDynamicReference = node.type === 'deviceOutput' && (props.id !== undefined || props.scope !== undefined || props.dtype !== undefined);
         const dynamicOutput = hasDynamicReference && typeof props.id === 'string' && typeof props.scope === 'string' && props.dtype !== undefined;
         const variableValue = setVar || dynamicOutput;

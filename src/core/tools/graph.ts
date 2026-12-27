@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Graph, GraphNode, GraphSummary, CreateGraphInput, UpdateGraphInput, ValidationError, DeviceUsageNode, DeviceUsageReport, DeviceUsage } from '../types/graph';
 import type { ToolResponse } from '../types';
 import { validateGraph } from './base';
+import { deviceCard } from './deviceCards';
 import { arrangeNodes, type LayoutMode, type LayoutReport } from './layout';
 import { validateGraphCapabilitiesWithGateway, validateGraphVariablesWithGateway } from './capabilityValidation';
 import { getDeviceList, getDeviceListFor, invalidateGraph, scanGraphs } from './gatewayCache';
@@ -472,15 +473,6 @@ export async function toggleGraph(gateway: GatewayClient, id: string, enable: bo
 
 // ==================== 设备引用扫描 ====================
 
-/** 会携带 did 的节点类型 → 该设备在节点中扮演的角色 */
-const DEVICE_NODE_ROLES: Record<string, DeviceUsageNode['role']> = {
-    deviceInput: 'trigger',
-    deviceInputSetVar: 'trigger',
-    deviceGet: 'read',
-    deviceGetSetVar: 'read',
-    deviceOutput: 'write',
-};
-
 function nodeTarget(props: GraphNode['props']): string {
     const parts = (['siid', 'piid', 'eiid', 'aiid'] as const)
         .filter((key) => typeof props[key] === 'number')
@@ -543,7 +535,7 @@ export async function findDeviceUsage(
 
             const perDevice = new Map<string, DeviceUsageNode[]>();
             for (const node of nodes) {
-                const role = DEVICE_NODE_ROLES[node.type];
+                const role = deviceCard(node.type)?.role;
                 const did = node.props?.did;
                 if (!role || typeof did !== 'string') continue;
                 if (!devList[did] && !orphanGraphs.has(did)) orphanGraphs.set(did, []);
