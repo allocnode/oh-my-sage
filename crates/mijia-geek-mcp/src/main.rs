@@ -25,11 +25,15 @@ fn main() -> ExitCode {
                 "mijia-geek-mcp rules push FILE... [--dry-run]\n",
                 "mijia-geek-mcp rules call TOOL [JSON]\n",
                 "mijia-geek-mcp rules check [ID...]\n",
+                "mijia-geek-mcp rules scan [DID...] [--details] [--shared] [--local]\n",
                 "\n"
             ),
             msg(
                 concat!(
                     "pull 保留与中枢内容不同的本地文件，同步前请先检查差异。\n",
+                    "scan 对照设备规格和已存卡片。仅 --local 会通过已配对的 Rust 服务读取本地属性。\n",
+                    "--shared 沿用旧服务的只读工具和现有连接，由本机匹配公开规格。\n",
+                    "--details 逐项列出接口、卡片和验证结果，隐藏原始属性值。checkedAt 为扫描结束的 Unix 毫秒时间。\n",
                     "请在 MCP 客户端使用 mijia_auth 和 mijia_disconnect，rules call 不支持这两项操作。\n",
                     "默认使用 stdio 离线运行。连接真实中枢需设置 MIJIA_LIVE_GATEWAY=1。\n",
                     "要写入中枢，请设置 GATEWAY_URL 和已核实的 MIJIA_TRUSTED_HUB_DID。\n",
@@ -38,6 +42,9 @@ fn main() -> ExitCode {
                 ),
                 concat!(
                     "Pull keeps files whose rule bodies differ from the hub. Review those edits before syncing.\n",
+                    "Scan compares specifications and saved cards. Only --local requests property reads through a paired Rust service.\n",
+                    "--shared uses a legacy server's read-only tools and matches public specifications on this computer.\n",
+                    "--details lists capabilities, cards and outcomes without raw readings. checkedAt is the Unix completion time in milliseconds.\n",
                     "Use mijia_auth and mijia_disconnect in your MCP client. Neither is available via rules call.\n",
                     "Default: stdio, offline. MIJIA_LIVE_GATEWAY=1 allows explicit gateway login.\n",
                     "Hub writes require GATEWAY_URL and a verified MIJIA_TRUSTED_HUB_DID.\n",

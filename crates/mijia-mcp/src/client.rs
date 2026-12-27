@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use mijia_service::{Error, Result, ports::Operation};
 use rmcp::{
-    RoleClient, ServiceExt,
+    Peer, RoleClient, ServiceExt,
     model::{
         CallToolRequestParams, CallToolResponse, ClientCapabilities, ClientConfig, Implementation,
         ProtocolVersion,
@@ -102,6 +102,12 @@ impl Client {
         Ok(Self { service })
     }
 
+    /// Narrow read-only adapter for a scan against an existing installation
+    /// whose result schemas predate this client. No direct gateway session.
+    pub fn shared_reader(&self) -> impl Tools + use<> {
+        SharedReader(self.service.peer().clone())
+    }
+
     pub async fn close(mut self) {
         let _ = self
             .service
@@ -114,48 +120,89 @@ impl Tools for Client {
     fn call<'a>(&'a self, name: &'a str, arguments: Value) -> Operation<'a, Value> {
         Box::pin(async move {
             let schema = checked_contract(name, &arguments)?;
-            let mutating = schema.write && arguments["dryRun"] != true;
-            let Value::Object(args) = arguments else {
-                return Err(Error::Invalid("tool arguments"));
-            };
-            let request = CallToolRequestParams::new(name.to_owned()).with_arguments(args);
-            let result = tokio::time::timeout(
-                Duration::from_secs(125),
-                self.service.call_tool_once(request),
-            )
-            .await;
-            let Ok(Ok(CallToolResponse::Complete(response))) = result else {
-                return Err(if mutating {
-                    Error::Unknown(format!("MCP {name}"))
-                } else {
-                    Error::Unavailable("MCP read response")
-                });
-            };
-            let text = response
-                .content
-                .first()
-                .and_then(|v| v.as_text())
-                .map(|t| t.text.as_str())
-                .unwrap_or_default();
-            if response.is_error == Some(true) {
-                return Err(Error::Validation(text.to_owned()));
-            }
-            let data = response
-                .structured_content
-                .or_else(|| serde_json::from_str(text).ok());
-            data.filter(|value| {
-                schema.output.is_valid(value)
-                    && value.to_string().len() <= crate::result::STRUCTURED_LIMIT
-            })
-            .ok_or_else(|| {
-                if mutating {
-                    Error::Unknown(format!("MCP {name}: incomplete receipt"))
-                } else {
-                    Error::Protocol("incomplete MCP read response")
-                }
-            })
+            invoke(self.service.peer(), name, arguments, Some(schema)).await
         })
     }
+}
+
+struct SharedReader(Peer<RoleClient>);
+
+fn shared_request(name: &str, args: &Value) -> Result<()> {
+    match name {
+        "mijia_get_devices" | "mijia_get_device" | "mijia_get_graphs" | "mijia_get_graph" => {
+            if args.get("local").is_none() && args.get("evidence").is_none() {
+                checked_contract(name, args)?;
+                return Ok(());
+            }
+        }
+        "mijia_get_properties"
+            if args.as_object().is_some_and(|a| a.len() == 4)
+                && args["device"]
+                    .as_str()
+                    .is_some_and(|v| !v.trim().is_empty())
+                && args["allProperties"] == true
+                && args["allowHa"] == false
+                && args["maxAgeSeconds"].as_u64() == Some(0) =>
+        {
+            return Ok(());
+        }
+        _ => {}
+    }
+    Err(Error::Invalid("shared read request"))
+}
+
+impl Tools for SharedReader {
+    fn call<'a>(&'a self, name: &'a str, arguments: Value) -> Operation<'a, Value> {
+        Box::pin(async move {
+            shared_request(name, &arguments)?;
+            invoke(&self.0, name, arguments, None).await
+        })
+    }
+}
+
+async fn invoke(
+    service: &Peer<RoleClient>,
+    name: &str,
+    arguments: Value,
+    schema: Option<&crate::catalog::Contract>,
+) -> Result<Value> {
+    let mutating = schema.is_some_and(|s| s.write) && arguments["dryRun"] != true;
+    let Value::Object(args) = arguments else {
+        return Err(Error::Invalid("tool arguments"));
+    };
+    let request = CallToolRequestParams::new(name.to_owned()).with_arguments(args);
+    let result =
+        tokio::time::timeout(Duration::from_secs(125), service.call_tool_once(request)).await;
+    let Ok(Ok(CallToolResponse::Complete(response))) = result else {
+        return Err(if mutating {
+            Error::Unknown(format!("MCP {name}"))
+        } else {
+            Error::Unavailable("MCP read response")
+        });
+    };
+    let text = response
+        .content
+        .first()
+        .and_then(|v| v.as_text())
+        .map(|t| t.text.as_str())
+        .unwrap_or_default();
+    if response.is_error == Some(true) {
+        return Err(Error::Validation(text.to_owned()));
+    }
+    let data = response
+        .structured_content
+        .or_else(|| serde_json::from_str(text).ok());
+    data.filter(|value| {
+        schema.map_or_else(|| value.is_object(), |s| s.output.is_valid(value))
+            && value.to_string().len() <= crate::result::STRUCTURED_LIMIT
+    })
+    .ok_or_else(|| {
+        if mutating {
+            Error::Unknown(format!("MCP {name}: incomplete receipt"))
+        } else {
+            Error::Protocol("incomplete MCP read response")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -165,6 +212,27 @@ mod tests {
 
     const BASE: &str = "eff114b7f6403aad";
     const LAYOUT: &str = "9631aae30524fd11";
+
+    #[test]
+    fn compatibility_reads_are_explicit_and_cannot_write_or_request_cached_ha_state() {
+        let properties = "mijia_get_properties";
+        let request = json!({"device":"d","allProperties":true,"allowHa":false,"maxAgeSeconds":0});
+        assert!(shared_request(properties, &request).is_ok());
+        assert!(checked_contract(properties, &request).is_err());
+        for key in ["allowHa", "refresh", "maxAgeSeconds"] {
+            let mut malformed = request.clone();
+            malformed[key] = json!(true);
+            assert!(shared_request(properties, &malformed).is_err());
+        }
+        for name in [
+            "mijia_set_variable",
+            "mijia_call_api",
+            "mijia_auth",
+            "mijia_disconnect",
+        ] {
+            assert!(shared_request(name, &json!({})).is_err());
+        }
+    }
 
     #[test]
     fn file_client_cannot_change_the_shared_session() {

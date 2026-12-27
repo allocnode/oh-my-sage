@@ -1,0 +1,428 @@
+//! A long-lived DNS-SD browser gates a separately authenticated, pinned client.
+//! No advertised address, MQTT name or certificate can replace a provisioned pin.
+use super::{
+    Address, Config, Mips,
+    discovery::{Advertisement, GatewayPin, SERVICE},
+    enrollment::{Identity, load_identity, read_hub},
+};
+use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent};
+use mijia_service::{Error, Result, ports::HubIdentity};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    net::{Ipv4Addr, SocketAddrV4},
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+const BAD: Error = Error::Invalid("native hub binding");
+const UNAVAILABLE: Error = Error::Unavailable("native hub unavailable");
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    interface: Ipv4Addr,
+    host: Ipv4Addr,
+    port: u16,
+    group_id: String,
+    hub_did: String,
+    server_cert_sha256: String,
+    #[serde(default, deserialize_with = "deserialize_grants")]
+    controls: HashSet<Address>,
+}
+fn deserialize_grants<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<HashSet<Address>, D::Error> {
+    super::grants(Vec::deserialize(input)?).map_err(serde::de::Error::custom)
+}
+struct Provision {
+    settings: Settings,
+    dir: PathBuf,
+    pin: GatewayPin,
+    fingerprint: [u8; 32],
+}
+impl Provision {
+    fn connect(&self, ident: Identity) -> Result<Arc<Mips>> {
+        Mips::new(Config {
+            addr: SocketAddrV4::new(self.settings.host, self.settings.port),
+            hub_did: self.settings.hub_did.clone(),
+            client_did: ident.virtual_did,
+            ca_pem: ident.ca_pem,
+            cert_pem: ident.cert_pem,
+            key_pem: ident.key_pem,
+            server_cert_sha256: self.fingerprint,
+            controls: self.settings.controls.clone(),
+        })
+        .map(Arc::new)
+    }
+}
+#[derive(Clone)]
+struct Status {
+    state: &'static str,
+    expires: u64,
+    epoch: Option<[u8; 32]>,
+    client: Option<Arc<Mips>>,
+}
+impl Status {
+    fn empty(state: &'static str) -> Self {
+        Self {
+            state,
+            expires: 0,
+            epoch: None,
+            client: None,
+        }
+    }
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|x| x.as_secs())
+        .unwrap_or(u64::MAX)
+}
+
+pub struct Central {
+    identity: HubIdentity,
+    provision: Arc<Provision>,
+    started: OnceLock<()>,
+    state: watch::Sender<Status>,
+    stop: CancellationToken,
+}
+impl Central {
+    /// Use only a private, operator-controlled identity directory and the
+    /// trusted physical DID from the verified Geek Edition connection.
+    pub fn load(dir: &Path, trusted: &str) -> Result<Self> {
+        Self::new(&read_hub(dir)?, dir.to_owned(), trusted)
+    }
+
+    fn new(raw: &[u8], dir: PathBuf, trusted: &str) -> Result<Self> {
+        let settings: Settings = serde_json::from_slice(raw).map_err(|_| BAD)?;
+        let mut fingerprint = [0; 32];
+        hex::decode_to_slice(&settings.server_cert_sha256, &mut fingerprint).map_err(|_| BAD)?;
+        if !settings.interface.is_private()
+            || settings.interface == settings.host
+            || !dir.is_absolute()
+            || settings.hub_did != trusted
+            || fingerprint == [0; 32]
+        {
+            return Err(BAD);
+        }
+        let pin = GatewayPin::new(
+            trusted,
+            &settings.group_id,
+            SocketAddrV4::new(settings.host, settings.port),
+        )
+        .map_err(|_| BAD)?;
+        Ok(Self {
+            identity: crate::transport::hub_identity(trusted),
+            provision: Arc::new(Provision {
+                settings,
+                dir,
+                pin,
+                fingerprint,
+            }),
+            started: OnceLock::new(),
+            state: watch::channel(Status::empty("starting")).0,
+            stop: CancellationToken::new(),
+        })
+    }
+
+    pub fn start(&self) {
+        self.started.get_or_init(|| {
+            let p = self.provision.clone();
+            let tx = self.state.clone();
+            let stop = self.stop.clone();
+            tokio::spawn(async move {
+                loop {
+                    let _ = monitor(&p, &tx, &stop).await;
+                    replace(&tx, Status::empty("browser_unavailable"));
+                    tokio::select! {
+                        _=stop.cancelled()=>break,
+                        _=tokio::time::sleep(Duration::from_secs(5))=>{},
+                    }
+                }
+            });
+        });
+    }
+    pub fn identity(&self) -> HubIdentity {
+        self.identity
+    }
+
+    pub fn status(&self) -> &'static str {
+        let state = self.state.borrow();
+        state
+            .client
+            .as_ref()
+            .map_or(state.state, |mips| mips.status())
+    }
+
+    pub fn certificate_expires_at(&self) -> Option<u64> {
+        let expires = self.state.borrow().expires;
+        (expires > 0).then_some(expires)
+    }
+
+    pub fn allows(&self, address: &Address) -> bool {
+        let state = self.state.borrow();
+        state.expires > now()
+            && state
+                .client
+                .as_ref()
+                .is_some_and(|mips| mips.allows(address))
+    }
+
+    pub async fn fetch(&self, request: Value) -> Result<Value> {
+        let routes = request["op"] == "routes";
+        let active = self.active().await?;
+        let mut response = active.fetch(request).await?;
+        if routes {
+            response["certificateExpiresAt"] = json!(self.certificate_expires_at());
+        }
+        Ok(response)
+    }
+
+    /// No implicit retries. Only dispatch to an already active client.
+    pub async fn set(&self, address: Address, value: Value, epoch: &str) -> Result<Value> {
+        let client = self
+            .state
+            .borrow()
+            .client
+            .clone()
+            .ok_or(Error::NotSent("no verified local MIPS connection"))?;
+        client.set(address, value, epoch).await
+    }
+
+    async fn active(&self) -> Result<Arc<Mips>> {
+        self.start();
+        let mut state = self.state.subscribe();
+        for _ in 0..2 {
+            let status = state.borrow_and_update().clone();
+            if let Some(client) = status.client.filter(|_| status.expires > now()) {
+                return Ok(client);
+            }
+            if status.state != "starting" {
+                break;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(3), state.changed()).await;
+        }
+        Err(UNAVAILABLE)
+    }
+}
+impl Drop for Central {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+struct Record {
+    ips: Vec<Ipv4Addr>,
+    port: u16,
+    txt: Vec<Vec<u8>>,
+    expires_at: Instant,
+}
+impl From<&ResolvedService> for Record {
+    fn from(row: &ResolvedService) -> Self {
+        let txt = row
+            .txt_properties
+            .iter()
+            .filter(|p| p.key().eq_ignore_ascii_case("profile"))
+            .map(|p| [b"profile=".as_slice(), p.val().unwrap_or_default()].concat())
+            .collect();
+        Self {
+            ips: row.get_addresses_v4().into_iter().collect(),
+            port: row.port,
+            txt,
+            expires_at: Instant::now() + Duration::from_secs(90),
+        }
+    }
+}
+fn verified(records: &BTreeMap<String, Record>, p: &Provision) -> bool {
+    let txt: Vec<Vec<&[u8]>> = records
+        .values()
+        .map(|r| r.txt.iter().map(Vec::as_slice).collect())
+        .collect();
+    let t = Instant::now();
+    // Do not extend our upper bound by re-reading a cached record.
+    let ads: Vec<_> = records
+        .values()
+        .zip(&txt)
+        .map(|(r, fields)| Advertisement {
+            service_type: SERVICE,
+            addresses: &r.ips,
+            port: r.port,
+            txt: fields,
+            expires_at: r.expires_at,
+        })
+        .collect();
+    p.pin.select(&ads, t).is_ok()
+}
+
+fn replace(tx: &watch::Sender<Status>, next: Status) {
+    let prev = tx.send_replace(next);
+    if let Some(c) = prev.client {
+        c.retire();
+    }
+}
+
+async fn reconcile(p: &Provision, tx: &watch::Sender<Status>, services: &BTreeMap<String, Record>) {
+    if !verified(services, p) {
+        replace(tx, Status::empty("not_matched"));
+        return;
+    }
+    let dir = p.dir.clone();
+    let Ok(Ok(id)) = tokio::task::spawn_blocking(move || load_identity(&dir)).await else {
+        replace(tx, Status::empty("identity_invalid_or_expired"));
+        return;
+    };
+    let expires = id.expires_at;
+    if expires <= now() {
+        replace(
+            tx,
+            Status {
+                expires,
+                ..Status::empty("identity_invalid_or_expired")
+            },
+        );
+        return;
+    }
+    let epoch = Sha256::digest(&id.cert_pem).into();
+    if tx.borrow().epoch == Some(epoch) {
+        return;
+    }
+    // Retire the previous MQTT generation before any new client starts.
+    if tx.borrow().client.is_some() {
+        replace(tx, Status::empty("starting"));
+    }
+    match p.connect(id) {
+        Ok(client) => {
+            // Establish the MQTT session and restore subscriptions without
+            // waiting for a client request or an active Geek login.
+            client.start();
+            replace(
+                tx,
+                Status {
+                    state: "matched",
+                    epoch: Some(epoch),
+                    client: Some(client),
+                    expires,
+                },
+            )
+        }
+        Err(_) => replace(
+            tx,
+            Status {
+                expires,
+                ..Status::empty("invalid_tls_binding")
+            },
+        ),
+    }
+}
+
+struct Browser(ServiceDaemon);
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown();
+    }
+}
+async fn monitor(
+    p: &Provision,
+    tx: &watch::Sender<Status>,
+    stop: &CancellationToken,
+) -> Result<()> {
+    let mut records: BTreeMap<String, Record> = BTreeMap::new();
+    loop {
+        let browser = Browser(ServiceDaemon::new().map_err(|_| UNAVAILABLE)?);
+        let sd = &browser.0;
+        sd.disable_interface(IfKind::All).map_err(|_| UNAVAILABLE)?;
+        sd.enable_interface(IfKind::Addr(p.settings.interface.into()))
+            .map_err(|_| UNAVAILABLE)?;
+        let events = sd.browse(SERVICE).map_err(|_| UNAVAILABLE)?;
+        // Start a fresh resolver each minute, including fresh TXT records.
+        // Keep the prior authenticated route for at most 30 s while rediscovering.
+        let reset = tokio::time::sleep(Duration::from_secs(60));
+        tokio::pin!(reset);
+        let mut timer = tokio::time::interval(Duration::from_secs(5));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        timer.tick().await;
+        loop {
+            tokio::select! {
+                _=stop.cancelled()=>return Ok(()),
+                _=&mut reset=>break,
+                _=timer.tick()=>{
+                    records.retain(|_,r|r.expires_at>Instant::now());
+                }
+                event=events.recv_async()=>match event.map_err(|_|UNAVAILABLE)?{
+                    ServiceEvent::ServiceResolved(s) if s.ty_domain.eq_ignore_ascii_case(SERVICE)=>{
+                        if records.len()>=32 && !records.contains_key(&s.fullname){return Err(UNAVAILABLE);}
+                        records.insert(s.fullname.clone(),Record::from(s.as_ref()));
+                    }
+                    ServiceEvent::ServiceRemoved(_,name)=>{records.remove(&name);}
+                    ServiceEvent::SearchStopped(_)=>return Err(UNAVAILABLE),
+                    _=>continue,
+                },
+            }
+            reconcile(p, tx, &records).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding() -> Value {
+        json!({"interface":"10.0.0.1","host":"10.0.0.2","port":8883,
+            "group_id":"0101010101010101","hub_did":"12345","server_cert_sha256":"11".repeat(32)})
+    }
+
+    #[tokio::test]
+    async fn binding_cannot_cross_homes_or_start_unrequested_control() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut binding = binding();
+        let make = |cfg: &Value, trusted: &str| {
+            Central::new(cfg.to_string().as_bytes(), dir.path().to_owned(), trusted)
+        };
+        assert!(make(&binding, "12346").is_err());
+        let hub = make(&binding, "12345").unwrap();
+        assert_eq!(hub.identity(), crate::transport::hub_identity("12345"));
+        let property = Address::Property {
+            did: "lamp".into(),
+            siid: 2,
+            piid: 1,
+        };
+        assert!(!hub.allows(&property));
+        assert!(matches!(
+            hub.set(property.clone(), json!(true), "offline").await,
+            Err(Error::NotSent(_))
+        ));
+        assert!(hub.started.get().is_none());
+        binding["controls"] = json!([property, property]);
+        assert!(make(&binding, "12345").is_err());
+        binding["controls"] = json!([{"did":"proxy.42.1","siid":2,"piid":1}]);
+        assert!(make(&binding, "12345").is_err());
+    }
+
+    #[test]
+    fn private_legacy_config_loads_without_opening_sockets() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hub.json");
+        let mut config = binding();
+        config["controls"] =
+            json!([{"did":"lamp","siid":2,"piid":1},{"did":"lamp","siid":2,"aiid":1}]);
+        std::fs::write(&file, config.to_string()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let central = Central::load(dir.path(), "12345").unwrap();
+        assert!(central.started.get().is_none());
+        assert_eq!(central.provision.settings.controls.len(), 2);
+        assert!(Central::load(dir.path(), "98765").is_err());
+        config["controls"] = json!([{"did":"lamp","siid":2,"piid":1,"aiid":1}]);
+        std::fs::write(&file, config.to_string()).unwrap();
+        assert!(Central::load(dir.path(), "12345").is_err());
+    }
+}

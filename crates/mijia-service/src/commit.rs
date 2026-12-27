@@ -995,6 +995,44 @@ impl Coordinator {
         }
     }
 
+    /// Only the private bridge uses rule-local output slots. Use the existing
+    /// variable journal and serialize the revision check with all graph edits.
+    pub async fn publish_sample(
+        &self,
+        graph: &GraphId,
+        hash: &mijia_rules::ContentRevision,
+        expected: Option<(&VariableId, u64)>,
+        id: &VariableId,
+        value: Value,
+    ) -> Result<()> {
+        let _slot = self
+            .capacity
+            .try_acquire()
+            .map_err(|_| Error::Busy("mutation queue"))?;
+        let _turn = self.connections.writer().lock().await;
+        let _writer = self.journal.0.claim_writer().await?;
+        self.check_pending(&[Resource::Rule(graph.clone())]).await?;
+        let current = query::graph(self.hub()?, graph).await?;
+        if !current.enabled() || current.revisions()?.hash != *hash {
+            return Err(Error::Conflict("bridge rule disabled or edited"));
+        }
+        if let Some((request, stamp)) = expected
+            && query::request_timestamp(self.hub()?, graph, request).await? != stamp
+        {
+            return Err(Error::Conflict("bridge request superseded"));
+        }
+        self.variable(
+            &VariableEdit::Set {
+                scope: graph.scope(),
+                id: id.clone(),
+                value,
+            },
+            false,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn execute(&self, intent: &Intent, ctx: &Context, preview: bool) -> Result<Value> {
         let _slot = if preview {
             None

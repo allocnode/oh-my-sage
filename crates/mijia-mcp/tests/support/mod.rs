@@ -30,6 +30,13 @@ struct Peer {
 }
 
 impl Fake {
+    #[allow(dead_code)]
+    pub fn bridge_slot(&self, id: &str, value: u64) {
+        let mut data = self.peer.data.lock().unwrap();
+        data.variables.retain(|v| v["id"] != id);
+        data.variables
+            .push(json!({"scope":"Rdemo","id":id,"type":"number","value":value}));
+    }
     pub fn writes(&self) -> Vec<WriteMethod> {
         self.peer.data.lock().unwrap().writes.clone()
     }
@@ -55,6 +62,11 @@ impl HubReader for Peer {
                 ReadMethod::GetDevList => Ok(
                     json!({"devList":{"lamp":{"name":"Light","online":false,"urn":"urn:test:light"}}}),
                 ),
+                ReadMethod::GetVarScopeList
+                    if data.variables.iter().any(|v| v["scope"] == "Rdemo") =>
+                {
+                    Ok(json!(["global", "Rdemo"]))
+                }
                 ReadMethod::GetVarScopeList => Ok(json!(["global"])),
                 ReadMethod::GetVarList => Ok(json!(
                     data.variables

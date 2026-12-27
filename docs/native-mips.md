@@ -1,0 +1,78 @@
+# 本地中枢直连 · Native MIPS
+
+[English](#english)
+
+Rust 服务可通过局域网直接向小米中枢读取设备属性，订阅属性和事件。已有极客版规则无需这项配置。扫码、短信和极客版登录码只能完成极客版授权。启用 MIPS 还需要为这台服务单独签发的客户端证书。
+
+## 配置
+
+1. 按[部署说明](../deploy/README.md#小米账号登录)配置 Rust 服务，固定中枢地址和 `MIJIA_TRUSTED_HUB_DID`。暂时没有 MIPS 身份时，留空 `MIJIA_MIPS_IDENTITY_DIR`。
+2. 将已有授权目录只读挂载到服务，设置 `MIJIA_MIPS_IDENTITY_DIR` 为服务内的绝对路径。目录限服务用户访问。Unix 推荐目录 `0700`，文件 `0400` 或 `0600`。使用普通文件，避免链接。服务必须能在所选网卡上接收中枢的 mDNS 广播并连接其 MQTT 端口。
+3. 同一虚拟身份只运行一个客户端。切换前先停止旧进程。更换绑定或修改授权后重启服务。保护整个目录，任何文件都不要发到聊天、提交到仓库或打包进镜像。
+
+沿用旧 Rust 服务的三个文件。以下是字段说明，请勿自行填写未经核实的标识或证书指纹。
+
+| 文件 | 内容 |
+|---|---|
+| `ca.pem` | 独立核实过的[小米国区双证书 CA 文件](https://github.com/XiaoMi/ha_xiaomi_home/blob/v0.5.0/custom_components/xiaomi_home/miot/const.py)。加载时校验文件指纹和签名链。 |
+| `identity.json` | 已授权的 `uid`、`virtual_did`、`key_pem`、`cert_pem`。保留原文件及权限，禁止与其他客户端共用。 |
+| `hub.json` | 物理中枢 `hub_did` 字符串、私网 IPv4 `host`、本机私网 IPv4 `interface`、数字 `port`、16 位十六进制 `group_id`、中枢叶证书 DER 的 64 位十六进制 `server_cert_sha256` 和可选的 `controls`。 |
+
+## 验证与限制
+
+- 缺省或空的 `controls` 只读。写入授权精确到 `did` 字符串、数字 `siid` 和数字 `piid`。旧配置的 `aiid` 项可读取，不能授权属性写入。此通道不执行设备动作或控制 `proxy.` 子设备。
+- 运行时核对家庭、中枢、地址、服务端证书和客户端证书。发现信息无法替换受信绑定。证书到期后停止使用原连接。外部签发方更新 `identity.json` 后，服务自动重新校验并重连。当前版本不签发或续签证书，不使用旧版 `MIJIA_MIPS_AUTO_RENEW`。
+- 读取、事件和写入只走本地中枢。断线时恢复订阅，不补发写入，不转到云端或 Home Assistant。设备可达、订阅成功、实际收到事件、写入回执和设备状态变化是不同证据。一次超时无法判定设备永久不支持该能力。
+
+## 可选的变量桥接
+
+已经能用设备卡片完成的联动，直接留给中枢执行。下例展示一种需要 Oh My Sage 常驻的扩展。米家编辑器里看到的是原生变量卡片和备注。备注可以写「书桌灯开灯，需要 Oh My Sage 在线」。桥接不会给米家新增设备卡片。
+
+1. 在独立规则内创建数字变量 `lampRequest` 和 `lampResult`，初值均为 0。将满足条件后的赋值卡片设为 `lampRequest = now()`，使用毫秒时间戳。禁止把结果接回请求。核对并保存规则，取得规则 ID 和当前内容版本 `hash`。
+2. 只有明确允许控制这盏灯时，才将 `{"did":"demoLamp","siid":2,"piid":1}` 加入 `hub.json` 的 `controls`。使用实际设备编号及已核对的属性。每个请求只能使用预先指定的布尔值或数字。
+3. 将 `MIJIA_LOCAL_BRIDGE_FILE` 指向私有 JSON 数组文件的绝对路径。可配置 1 至 24 项，总计最多 32 KiB。权限与身份目录相同。以下全部为示例值，部署前须替换为同一中枢内的真实标识、版本和属性。
+
+```json
+[
+  {
+    "hub": "12345",
+    "graph": "demoRule",
+    "hash": "abcdef0123456789",
+    "variable": "lampRequest",
+    "feedback": "lampResult",
+    "did": "demoLamp",
+    "urn": "urn:miot-spec-v2:device:light:0000A001:example-demo:1",
+    "siid": 2,
+    "piid": 1,
+    "value": true
+  }
+]
+```
+
+可选反馈 `1` 表示收到接受回执且独立读回目标值，`-1` 表示未确认。异常、丢包或请求被替换时，反馈可能保留旧值，不能只凭上一次的 `1` 判断本次成功。启动或重连时跳过已有请求，超过 30 秒的请求不执行。变更规则逻辑后，重新核对绑定和版本再重启服务。
+
+要把设备上报送到极客版，省略 `value` 和 `feedback`。使用 `piid` 可接收数值和布尔量（转成 0 或 1），换成 `eiid` 可接收事件时间戳。每个绑定独占规则局部变量，同一属性禁止同时作为输入和输出。轮询间隔内的多次上报可能合并。
+
+## English
+
+The Rust service can read properties and subscribe to device changes and events through a local Xiaomi central gateway. Geek Edition rules work without MIPS. QR, SMS and Geek Edition login do not issue a MIPS certificate.
+
+1. Configure the [Rust service](../deploy/README.md) with a pinned gateway address and `MIJIA_TRUSTED_HUB_DID`. Leave `MIJIA_MIPS_IDENTITY_DIR` unset until a separate MIPS identity has been enrolled for this client.
+2. Mount the private directory read-only and set `MIJIA_MIPS_IDENTITY_DIR` to its absolute path inside the service. Restrict access to the service account. On Unix use mode `0700` for the directory and `0400` or `0600` for regular files. The selected network interface must receive mDNS and reach the gateway MQTT port.
+3. Stop any previous client using the same virtual identity before switching. Restart after changing bindings or grants. Keep all files out of chat, source control and container images.
+
+The previous Rust layout is supported. Use the independently verified [Xiaomi Home CN CA bundle](https://github.com/XiaoMi/ha_xiaomi_home/blob/v0.5.0/custom_components/xiaomi_home/miot/const.py) in `ca.pem` and the issued `identity.json` containing `uid`, `virtual_did`, `key_pem` and `cert_pem`. The `hub.json` file binds the physical gateway `hub_did` string, private IPv4 `host` and local `interface`, numeric `port`, `group_id` (16 hex digits) and `server_cert_sha256` (64 hex digits over the server leaf DER).
+
+Omit `controls` or use an empty array for read-only operation. Each write grant requires an exact string `did`, numeric `siid` and numeric `piid`. Existing `aiid` entries grant no property writes. This transport does not run device actions or control `proxy.` children.
+
+Discovery cannot replace trusted bindings. Expiry ends the connection. An externally renewed `identity.json` is validated and reloaded automatically. This build does not issue or renew certificates and does not use the old `MIJIA_MIPS_AUTO_RENEW` setting. Reconnection restores subscriptions without replaying writes. No device operation falls back to Home Assistant or the cloud. Confirm device feedback separately from a write receipt or a subscription acknowledgement.
+
+### Optional variable bridge
+
+Use native device cards whenever possible. A bridge needs the running service. Geek Edition displays its ordinary variable cards. Add a note indicating the intended action and the dependency on Oh My Sage.
+
+The [example above](#可选的变量桥接) uses two rule-local numbers initialized to 0. Assign `now()` in milliseconds to `lampRequest` on the trigger. Keep the feedback slot `lampResult` out of the request path. Pin the saved rule ID, content hash, device DID, versioned URN and property in the same home. Replace all sample identifiers. Grant that exact property in `hub.json` only for an intended write. Set `MIJIA_LOCAL_BRIDGE_FILE` to the absolute path of the private JSON array (1–24 entries, 32 KiB total). Restart after reviewing any binding or rule logic changes.
+
+The fixed `value` must be numeric or boolean. Optional feedback `1` requires an accepted receipt and an independent matching readback. A value of `-1` means unconfirmed. Errors, packet loss or a superseding request can leave earlier feedback unchanged. Existing requests at startup or reconnect and requests older than 30 seconds are skipped.
+
+For incoming reports omit `value` and `feedback`. Use `piid` for numbers and booleans (0 or 1), or `eiid` for event timestamps. Reserve a distinct rule-local slot per binding. Never bind a property in both directions. Several notifications between polls can collapse into one.

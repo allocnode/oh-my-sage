@@ -43,13 +43,15 @@ pub async fn request_timestamp(
         return Err(Error::Protocol("bridge variable"));
     }
     data["value"]
-        .as_u64()
+        .as_f64()
+        .filter(|v| v.fract() == 0. && (0.0..=9_007_199_254_740_991.).contains(v))
+        .map(|v| v as u64)
         .or_else(|| {
             let s = data["value"].as_str()?;
             if s.len() > 16 || !s.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            s.parse().ok()
+            s.parse().ok().filter(|n| *n <= 9_007_199_254_740_991)
         })
         .ok_or(Error::Protocol("bridge timestamp"))
 }
@@ -161,7 +163,7 @@ fn focus_ids<'a>(nodes: &'a [Value], focus: &[String], depth: u64) -> HashSet<&'
     found
 }
 
-fn pick(value: &Value, fields: &[&str]) -> Map<String, Value> {
+pub fn pick(value: &Value, fields: &[&str]) -> Map<String, Value> {
     fields
         .iter()
         .filter_map(|&k| value.get(k).map(|v| (k.to_owned(), v.clone())))

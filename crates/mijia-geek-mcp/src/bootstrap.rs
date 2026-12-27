@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 use crate::config::Command;
 
+#[path = "local.rs"]
+pub(crate) mod local;
+
 struct Offline;
 impl Connector for Offline {
     fn connect(&self, _: String, _: LoginCode) -> Operation<'_, Arc<dyn Hub>> {
@@ -59,11 +62,6 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     let models = Miot::new().map_err(std::io::Error::other)?.with_cache(root);
     let maintain = sessions.clone();
     let auto = gateway.automatic.zip(gateway.address.clone());
-    let startup = move || {
-        if let Some((source, address)) = auto {
-            tokio::spawn(maintain.maintain(address, Arc::new(source)));
-        }
-    };
     let operations = Operations::new(
         sessions,
         Arc::new(models),
@@ -72,8 +70,20 @@ pub async fn run(command: Command) -> std::io::Result<()> {
         Arc::new(RandomIds),
         gateway.address,
     );
-    let handler = Handler::with_operations(Arc::new(operations))
+    let operations = Arc::new(match &gateway.local {
+        Some(local) => operations.with_local(local.hub.clone()),
+        None => operations,
+    });
+    let handler = Handler::with_operations(operations.clone())
         .map_err(|_| std::io::Error::other("cannot load MCP catalog"))?;
+    let startup = move || {
+        if let Some((source, address)) = auto {
+            tokio::spawn(maintain.maintain(address, Arc::new(source)));
+        }
+        if let Some(local) = gateway.local {
+            local.start(operations);
+        }
+    };
     match options {
         None => {
             stdio::serve_with_startup(handler, tokio::io::stdin(), tokio::io::stdout(), startup)
