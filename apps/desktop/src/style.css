@@ -149,6 +149,25 @@ aside {
 .collapsed aside {
   visibility: hidden;
 }
+.brand img {
+  width: 36px;
+  height: 36px;
+  margin: -4px;
+}
+.welcome-title img {
+  width: 60px;
+  height: 60px;
+  margin: -8px;
+}
+.brand img,
+.welcome-title img {
+  clip-path: inset(12%);
+  mix-blend-mode: multiply;
+}
+.dark :is(.brand, .welcome-title) img {
+  filter: invert(1);
+  mix-blend-mode: screen;
+}
 .brand {
   height: 75px;
   flex: none;
