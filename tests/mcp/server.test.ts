@@ -31,6 +31,15 @@ test('createServer 的 userConfig.gatewayUrl 传给 mijia_auth，且 reconnect �
         const result = await client.callTool({ name: 'mijia_auth', arguments: { passcode: '123456' } });
         assert.notEqual(result.isError, true, JSON.stringify(result));
         assert.deepEqual(manager.calls, [{ url: 'http://gw.example', options: { skipIfConnected: true } }]);
+        for (const gateway_url of ['192.0.2.1:9000', 'http://[::1]:9000']) {
+            const reply = await client.callTool({ name: 'mijia_auth', arguments: { passcode: '123456', gateway_url } });
+            assert.notEqual(reply.isError, true);
+            assert.equal(manager.calls.at(-1)?.url, gateway_url.includes('://') ? gateway_url : 'http://' + gateway_url);
+        }
+        const invalid = await client.callTool({ name: 'mijia_auth', arguments: { passcode: '123456', gateway_url: 'http://private@localhost' } });
+        assert.equal(invalid.isError, true);
+        assert.doesNotMatch(JSON.stringify(invalid), /private/);
+        assert.equal(manager.calls.length, 3);
 
         // mijia_call_api 的 timeout 上限 120000 毫秒
         const tooLong = await client.callTool({ name: 'mijia_call_api', arguments: { method: 'getDevList', timeout: 120001 } });

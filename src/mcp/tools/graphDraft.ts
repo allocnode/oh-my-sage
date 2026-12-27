@@ -2,7 +2,8 @@ import { mcpText } from "../../i18n/mcp.js";
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { ownerAlive, withDraftLock } from './graphDraftLock.js';
 import type { CreateGraphInput, GraphNode } from '../../core/types/graph.js';
 
 type DraftStatus = 'building' | 'committing' | 'committed';
@@ -12,6 +13,7 @@ interface GraphDraft extends Omit<CreateGraphInput, 'nodes'> {
     status: DraftStatus;
     graphId?: string;
     updatedAt: number;
+    owner?: { pid: number; token: string };
 }
 
 export interface GraphDraftSummary {
@@ -30,9 +32,9 @@ const MAX_DRAFTS = 20;
 const MAX_DRAFT_NODES = 500;
 const MAX_APPEND_BYTES = 128 * 1024;
 const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
-/** 记住多少个已删除的草稿 ID（防止合并写入时被其他进程的旧数据复活）；按时间与数量双重上限 */
-const MAX_REMOVED_IDS = 500;
-const DRAFT_FILE_NAME = 'graph-drafts.json';
+// Rust 对 graph-drafts.json 使用系统文件锁，Node 20 无法跨平台参与该锁。
+const LEGACY_FILE = 'graph-drafts.json';
+const DRAFT_FILE_NAME = 'graph-drafts-ts.json';
 
 /**
  * 草稿所在的用户状态目录：OH_MY_SAGE_STATE_DIR > Windows 的 %LOCALAPPDATA%\oh-my-sage >
@@ -54,157 +56,197 @@ export function defaultDraftStorePath(): string {
 function isDraft(value: unknown): value is GraphDraft {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const draft = value as Partial<GraphDraft>;
-    return typeof draft.updatedAt === 'number' && Array.isArray(draft.nodes);
+    return Number.isSafeInteger(draft.updatedAt) && typeof draft.name === 'string' && Array.isArray(draft.nodes)
+        && draft.nodes.every(node => node && typeof node.id === 'string')
+        && (draft.status === 'building' || ((draft.status === 'committing' || draft.status === 'committed')
+            && typeof draft.graphId === 'string' && /^\d{13}$/.test(draft.graphId)));
 }
 
 function clone<T>(value: T): T {
     return structuredClone(value);
 }
 
-export class GraphDraftStore {
-    private readonly drafts = new Map<string, GraphDraft>();
-    private readonly activeCommits = new Map<string, string>();
-    /** 已删除的草稿 ID → 删除时间 */
-    private readonly removed = new Map<string, number>();
-    private readonly cleanupTimer: NodeJS.Timeout;
+function revision(draft: GraphDraft): string {
+    return createHash('sha256').update(JSON.stringify(draft)).digest('hex');
+}
 
-    constructor(private readonly storePath = defaultDraftStorePath()) {
-        this.load();
-        this.cleanupTimer = setInterval(() => this.prune(), 60_000);
-        this.cleanupTimer.unref();
+function snapshot(draft: GraphDraft) {
+    return { hash: revision(draft), nodeCount: draft.nodes.length, updatedAt: draft.updatedAt };
+}
+
+export class GraphDraftStore {
+    // 只记住本实例见过的版本，不在进程内保存可写副本。
+    private readonly seen = new Map<string, ReturnType<typeof snapshot>>();
+    private readonly storePath: string;
+    private readonly legacyPath?: string;
+
+    constructor(file = defaultDraftStorePath()) {
+        this.storePath = path.basename(file).toLowerCase() === LEGACY_FILE ? path.join(path.dirname(file), DRAFT_FILE_NAME) : file;
+        if (path.basename(this.storePath) === DRAFT_FILE_NAME) this.legacyPath = path.join(path.dirname(file), LEGACY_FILE);
+        setInterval(() => {
+            if (!fs.existsSync(this.storePath)) return;
+            try {
+                this.change(undefined, () => undefined);
+            } catch (error) {
+                console.error(mcpText("[GraphDraft] 读取草稿失败"), error);
+            }
+        }, 60_000).unref();
     }
 
     begin(input: Omit<CreateGraphInput, 'nodes'>): string {
-        this.prune();
-        if (this.drafts.size >= MAX_DRAFTS) throw new Error(mcpText("最多保留 {0} 个规则草稿", MAX_DRAFTS));
         const id = randomUUID();
-        this.drafts.set(id, { ...clone(input), nodes: [], status: 'building', updatedAt: Date.now() });
-        this.persist();
-        return id;
+        return this.change(id, drafts => {
+            if (drafts.size >= MAX_DRAFTS) throw new Error(mcpText("最多保留 {0} 个规则草稿", MAX_DRAFTS));
+            drafts.set(id, { ...clone(input), nodes: [], status: 'building', updatedAt: Date.now() });
+            return id;
+        }, true);
     }
 
     append(id: string, nodes: GraphNode[]): { nodeCount: number; appended: number } {
-        const draft = this.requireBuilding(id);
-        if (Buffer.byteLength(JSON.stringify(nodes)) > MAX_APPEND_BYTES) throw new Error(mcpText("单批节点数据不能超过 128 KiB"));
-        const existing = new Map(draft.nodes.map((node) => [node.id, node]));
-        const candidate = [...draft.nodes];
-        let appended = 0;
-        for (const node of nodes) {
-            const previous = existing.get(node.id);
-            if (previous) {
-                if (JSON.stringify(previous) === JSON.stringify(node)) continue;
-                throw new Error(mcpText("节点 ID {0} 已存在且内容不同，请使用草稿编辑工具", node.id));
+        return this.change(id, drafts => {
+            const draft = this.requireBuilding(drafts, id);
+            this.checkRevision(id, draft, true);
+            if (Buffer.byteLength(JSON.stringify(nodes)) > MAX_APPEND_BYTES) throw new Error(mcpText("单批节点数据不能超过 128 KiB"));
+            const existing = new Map(draft.nodes.map((node) => [node.id, node]));
+            const candidate = [...draft.nodes];
+            let appended = 0;
+            for (const node of nodes) {
+                const previous = existing.get(node.id);
+                if (previous) {
+                    if (JSON.stringify(previous) === JSON.stringify(node)) continue;
+                    throw new Error(mcpText("节点 ID {0} 已存在且内容不同，请使用草稿编辑工具", node.id));
+                }
+                const copy = clone(node);
+                candidate.push(copy);
+                existing.set(copy.id, copy);
+                appended++;
             }
-            const copy = clone(node);
-            candidate.push(copy);
-            existing.set(copy.id, copy);
-            appended++;
-        }
-        if (candidate.length > MAX_DRAFT_NODES) throw new Error(mcpText("草稿最多允许 {0} 个节点", MAX_DRAFT_NODES));
-        if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error(mcpText("规则草稿不能超过 2 MiB"));
-        draft.nodes = candidate;
-        this.touch(draft);
-        return { nodeCount: draft.nodes.length, appended };
+            if (candidate.length > MAX_DRAFT_NODES) throw new Error(mcpText("草稿最多允许 {0} 个节点", MAX_DRAFT_NODES));
+            if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error(mcpText("规则草稿不能超过 2 MiB"));
+            draft.nodes = candidate;
+            draft.updatedAt = Date.now();
+            return { nodeCount: draft.nodes.length, appended };
+        });
     }
 
     edit(id: string, upsert: GraphNode[] = [], removeIds: string[] = []): GraphDraftSummary {
-        const draft = this.requireBuilding(id);
-        const remove = new Set(removeIds);
-        const upserts = new Map(upsert.map((node) => [node.id, clone(node)]));
-        const knownIds = new Set(draft.nodes.map((node) => node.id));
-        const candidate = draft.nodes
-            .filter((node) => !remove.has(node.id))
-            .map((node) => upserts.get(node.id) || node);
-        for (const [nodeId, node] of upserts) {
-            if (!knownIds.has(nodeId) || remove.has(nodeId)) candidate.push(node);
-        }
-        if (candidate.length > MAX_DRAFT_NODES) throw new Error(mcpText("草稿最多允许 {0} 个节点", MAX_DRAFT_NODES));
-        if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error(mcpText("规则草稿不能超过 2 MiB"));
-        draft.nodes = candidate;
-        this.touch(draft);
-        return this.summary(id, draft);
+        return this.change(id, drafts => {
+            const draft = this.requireBuilding(drafts, id);
+            this.checkRevision(id, draft);
+            const remove = new Set(removeIds);
+            const upserts = new Map(upsert.map((node) => [node.id, clone(node)]));
+            const knownIds = new Set(draft.nodes.map((node) => node.id));
+            const candidate = draft.nodes
+                .filter((node) => !remove.has(node.id))
+                .map((node) => upserts.get(node.id) || node);
+            for (const [nodeId, node] of upserts) {
+                if (!knownIds.has(nodeId) || remove.has(nodeId)) candidate.push(node);
+            }
+            if (candidate.length > MAX_DRAFT_NODES) throw new Error(mcpText("草稿最多允许 {0} 个节点", MAX_DRAFT_NODES));
+            if (Buffer.byteLength(JSON.stringify(candidate)) > MAX_DRAFT_BYTES) throw new Error(mcpText("规则草稿不能超过 2 MiB"));
+            draft.nodes = candidate;
+            draft.updatedAt = Date.now();
+            return this.summary(id, draft);
+        });
     }
 
     status(id: string): GraphDraftSummary {
-        const draft = this.get(id);
+        const draft = this.readStore(this.storePath).get(id);
+        if (!draft) {
+            const old = this.legacy(id);
+            if (old?.status === 'committed') return this.summary(id, old);
+            if (old) throw new Error(mcpText("旧版或 Rust 草稿只读，请使用原运行时继续"));
+        }
+        if (!draft) throw new Error(mcpText("规则草稿不存在或已过期"));
+        this.seen.set(id, snapshot(draft));
         return this.summary(id, draft);
     }
 
     beginCommit(id: string): { input?: CreateGraphInput; committedGraphId?: string; commitToken?: string } {
-        const draft = this.get(id);
-        if (draft.status === 'committed') return { committedGraphId: draft.graphId };
-        if (this.activeCommits.has(id)) throw new Error(mcpText("规则草稿正在提交，请稍后查询状态"));
-        if (draft.nodes.length === 0) throw new Error(mcpText("规则草稿没有节点"));
-        if (draft.status === 'building') {
-            draft.status = 'committing';
-            draft.graphId = String(randomInt(1_000_000_000_000, 10_000_000_000_000));
-            this.touch(draft);
-        }
-        const commitToken = randomUUID();
-        this.activeCommits.set(id, commitToken);
-        return {
-            commitToken,
-            input: {
-                graphId: draft.graphId,
-                name: draft.name,
-                nodes: clone(draft.nodes),
-                variables: clone(draft.variables),
-                enable: draft.enable,
-            },
-        };
+        return this.change(id, drafts => {
+            const draft = this.require(drafts, id);
+            if (draft.status === 'committed') return { committedGraphId: draft.graphId };
+            if (draft.status === 'committing' && (!draft.owner || ownerAlive(draft.owner.pid))) {
+                throw new Error(mcpText("规则草稿正在提交，请稍后查询状态"));
+            }
+            this.checkRevision(id, draft);
+            if (draft.nodes.length === 0) throw new Error(mcpText("规则草稿没有节点"));
+            if (draft.status === 'building') {
+                draft.status = 'committing';
+                draft.graphId = String(randomInt(1_000_000_000_000, 10_000_000_000_000));
+            }
+            const commitToken = randomUUID();
+            draft.owner = { pid: process.pid, token: commitToken };
+            draft.updatedAt = Date.now();
+            return {
+                commitToken,
+                input: {
+                    graphId: draft.graphId,
+                    name: draft.name,
+                    nodes: clone(draft.nodes),
+                    variables: clone(draft.variables),
+                    enable: draft.enable,
+                },
+            };
+        });
     }
 
-    /**
-     * 标记提交完成。提交期间草稿被丢弃或过期时返回 null，不抛错：网关上的规则已经建好，调用方照常返回 graphId。
-     */
+    /** 已被丢弃的草稿不能因异步回执而复活。 */
     completeCommit(id: string, graphId: string, commitToken?: string): GraphDraftSummary | null {
-        this.releaseCommit(id, commitToken);
-        this.prune();
-        const draft = this.drafts.get(id);
-        if (!draft) return null;
-        draft.status = 'committed';
-        draft.graphId = graphId;
-        this.touch(draft);
-        return this.summary(id, draft);
+        return this.change(id, drafts => {
+            const draft = drafts.get(id);
+            if (!draft) return null;
+            this.releaseCommit(draft, commitToken);
+            draft.status = 'committed';
+            draft.graphId = graphId;
+            draft.updatedAt = Date.now();
+            return this.summary(id, draft);
+        });
     }
 
     failCommit(id: string, commitToken?: string): void {
-        this.releaseCommit(id, commitToken);
-        const draft = this.drafts.get(id);
-        if (!draft || draft.status === 'committed') return;
-        draft.status = 'building';
-        this.touch(draft);
+        this.change(id, drafts => {
+            const draft = drafts.get(id);
+            if (!draft || draft.status === 'committed') return;
+            this.releaseCommit(draft, commitToken);
+            draft.status = 'building';
+            draft.updatedAt = Date.now();
+        });
     }
 
-    private releaseCommit(id: string, commitToken?: string): void {
-        const activeToken = this.activeCommits.get(id);
-        if (!activeToken) return;
-        if (!commitToken || activeToken !== commitToken) throw new Error(mcpText("提交令牌不匹配，不能修改草稿状态"));
-        this.activeCommits.delete(id);
+    private releaseCommit(draft: GraphDraft, token?: string): void {
+        if (draft.status !== 'committing' || !token || draft.owner?.pid !== process.pid || draft.owner.token !== token) {
+            throw new Error(mcpText("提交令牌不匹配，不能修改草稿状态"));
+        }
+        delete draft.owner;
     }
 
     delete(id: string): boolean {
-        const deleted = this.drafts.delete(id);
-        this.markRemoved(id);
-        if (deleted) this.persist();
-        return deleted;
+        return this.change(id, drafts => {
+            const draft = drafts.get(id);
+            if (draft) this.checkRevision(id, draft);
+            return drafts.delete(id);
+        });
     }
 
-    private markRemoved(id: string): void {
-        this.removed.delete(id);
-        this.removed.set(id, Date.now());
-        while (this.removed.size > MAX_REMOVED_IDS) this.removed.delete(this.removed.keys().next().value!);
+    private checkRevision(id: string, draft: GraphDraft, append = false): void {
+        const seen = this.seen.get(id);
+        if (!seen) return;
+        // 允许并发纯追加。若曾见过的节点变动或被删除，旧批次重试不能把它补回去。
+        const base = append ? { ...draft, updatedAt: seen.updatedAt, nodes: draft.nodes.slice(0, seen.nodeCount) } : draft;
+        if (seen.hash !== revision(base)) {
+            throw new Error(mcpText("草稿已被其他进程修改，请重新查询状态"));
+        }
     }
 
-    private requireBuilding(id: string): GraphDraft {
-        const draft = this.get(id);
+    private requireBuilding(drafts: Map<string, GraphDraft>, id: string): GraphDraft {
+        const draft = this.require(drafts, id);
         if (draft.status !== 'building') throw new Error(mcpText("规则草稿当前状态为 {0}，不能修改", draft.status));
         return draft;
     }
 
-    private get(id: string): GraphDraft {
-        this.prune();
-        const draft = this.drafts.get(id);
+    private require(drafts: Map<string, GraphDraft>, id: string): GraphDraft {
+        const draft = drafts.get(id);
         if (!draft) throw new Error(mcpText("规则草稿不存在或已过期"));
         return draft;
     }
@@ -222,64 +264,57 @@ export class GraphDraftStore {
         };
     }
 
-    private touch(draft: GraphDraft): void {
-        draft.updatedAt = Date.now();
-        this.persist();
+    private legacy(id: string): GraphDraft | undefined {
+        return this.legacyPath ? this.readStore(this.legacyPath).get(id) : undefined;
     }
 
-    private prune(): void {
-        const cutoff = Date.now() - DRAFT_TTL_MS;
-        let changed = false;
-        for (const [id, draft] of this.drafts) {
-            if (draft.updatedAt < cutoff) {
-                this.drafts.delete(id);
-                this.markRemoved(id);
-                changed = true;
-            }
-        }
-        // 删除超过 TTL 的记录可以忘掉：文件里同 ID 的草稿最晚在删除时更新过，此时也已过期，合并时会被过滤
-        for (const [id, removedAt] of this.removed) {
-            if (removedAt < cutoff) this.removed.delete(id);
-        }
-        if (changed) this.persist();
-    }
-
-    private readStore(): Record<string, GraphDraft> {
+    private readStore(file: string, writing = false): Map<string, GraphDraft> {
         let parsed: unknown;
         try {
-            parsed = JSON.parse(fs.readFileSync(this.storePath, 'utf8'));
+            parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error(mcpText("[GraphDraft] 读取草稿失败"), error);
-            return {};
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
+            throw new Error(mcpText("[GraphDraft] 读取草稿失败"));
         }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-        // 跳过格式不对的条目（文件被手改或损坏时不影响其他草稿）
-        return Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter((entry): entry is [string, GraphDraft] => isDraft(entry[1])));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(mcpText("[GraphDraft] 读取草稿失败"));
+        const entries = Object.entries(parsed);
+        const drafts = new Map(entries.filter((entry): entry is [string, GraphDraft] => isDraft(entry[1])));
+        if (writing && drafts.size !== entries.length) throw new Error(mcpText("[GraphDraft] 读取草稿失败"));
+        if (!writing) this.prune(drafts);
+        return drafts;
     }
 
-    private load(): void {
+    private prune(drafts: Map<string, GraphDraft>): void {
         const cutoff = Date.now() - DRAFT_TTL_MS;
-        for (const [id, draft] of Object.entries(this.readStore())) {
-            if (draft.updatedAt >= cutoff) this.drafts.set(id, draft);
-        }
+        for (const [id, draft] of drafts) if (draft.updatedAt < cutoff) drafts.delete(id);
     }
 
-    private persist(): void {
-        const directory = path.dirname(this.storePath);
-        // 新建的目录只允许本用户访问（已存在的目录不改权限）；Windows 上 mode 无效，%LOCALAPPDATA% 本身就是用户私有
-        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-        // ponytail: last-write-wins merge, switch to a file lock if drafts ever need cross-process edits of the same id
-        const cutoff = Date.now() - DRAFT_TTL_MS;
-        const merged: Record<string, GraphDraft> = {};
-        for (const [id, draft] of Object.entries(this.readStore())) {
-            if (this.removed.has(id) || this.drafts.has(id) || draft.updatedAt < cutoff) continue;
-            merged[id] = draft;
-        }
-        for (const [id, draft] of this.drafts) merged[id] = draft;
-        // 随机文件名 + wx：不跟随、不覆盖别人预先放好的文件或符号链接
+    private change<T>(id: string | undefined, edit: (drafts: Map<string, GraphDraft>) => T, creating = false): T {
+        return withDraftLock(this.storePath, () => {
+            const drafts = this.readStore(this.storePath, true);
+            const before = drafts.size;
+            this.prune(drafts);
+            if (id && !creating && !drafts.has(id) && this.legacy(id)) {
+                throw new Error(mcpText("旧版或 Rust 草稿只读，请使用原运行时继续"));
+            }
+            const result = edit(drafts);
+            if (drafts.size !== before || (id && drafts.has(id))) this.persist(drafts);
+            for (const key of this.seen.keys()) if (!drafts.has(key)) this.seen.delete(key);
+            if (id && drafts.has(id)) this.seen.set(id, snapshot(drafts.get(id)!));
+            return result;
+        });
+    }
+
+    private persist(drafts: Map<string, GraphDraft>): void {
         const temporary = `${this.storePath}.${randomUUID()}.tmp`;
-        fs.writeFileSync(temporary, JSON.stringify(merged), { flag: 'wx', mode: 0o600 });
+        const fd = fs.openSync(temporary, 'wx', 0o600);
         try {
+            try {
+                fs.writeFileSync(fd, JSON.stringify(Object.fromEntries(drafts)));
+                fs.fsyncSync(fd);
+            } finally {
+                fs.closeSync(fd);
+            }
             fs.renameSync(temporary, this.storePath);
         } catch (error) {
             fs.rmSync(temporary, { force: true });

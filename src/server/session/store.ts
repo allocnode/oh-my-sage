@@ -312,8 +312,9 @@ export class SessionStore {
             seq,
         };
 
-        // 追加到 JSONL 文件
+        // 迟到的回复不能重新创建已删除的会话。
         const sessionPath = this.getSessionPath(sessionId);
+        if (!fs.existsSync(sessionPath)) throw new Error('Session no longer exists');
         fs.appendFileSync(sessionPath, JSON.stringify(fullMessage) + '\n');
 
         // 更新索引
@@ -393,6 +394,7 @@ export class SessionStore {
 
         // 重写 JSONL 文件
         const sessionPath = this.getSessionPath(sessionId);
+        if (!fs.existsSync(sessionPath)) throw new Error('Session no longer exists');
         const content = keptMessages.map(m => JSON.stringify(m)).join('\n') + (keptMessages.length > 0 ? '\n' : '');
         fs.writeFileSync(sessionPath, content);
 
@@ -432,16 +434,13 @@ export class SessionStore {
      * 删除 Session
      */
     async deleteSession(sessionId: string): Promise<void> {
-        // 删除 Session 文件
         const sessionPath = this.getSessionPath(sessionId);
-        if (fs.existsSync(sessionPath)) {
-            fs.unlinkSync(sessionPath);
-        }
-
-        // 从索引中移除
-        const index = this.readIndex();
-        index.sessions = index.sessions.filter(s => s.id !== sessionId);
-        this.writeIndex(index);
+        return this.withSessionLock(sessionId, async () => {
+            if (fs.existsSync(sessionPath)) fs.unlinkSync(sessionPath);
+            const index = this.readIndex();
+            index.sessions = index.sessions.filter(s => s.id !== sessionId);
+            this.writeIndex(index);
+        });
     }
 }
 

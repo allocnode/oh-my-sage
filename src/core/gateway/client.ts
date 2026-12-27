@@ -5,6 +5,7 @@
 
 import { mcpText } from "../../i18n/mcp.js";
 import WebSocket from 'ws';
+import { gatewaySocketUrl } from './address.js';
 import crypto from 'crypto';
 import {deflateRawSync, inflateRawSync} from 'zlib';
 import elliptic from 'elliptic';
@@ -76,7 +77,11 @@ export class AESGCMCipher {
     }
 }
 
+const MAX_FRAME = 16 * 1024 * 1024;
+const MAX_PLAIN = 32 * 1024 * 1024;
+
 function compress(data: Buffer): Buffer {
+    if (data.length > MAX_PLAIN) throw new Error('Oversized gateway request');
     const compressed = deflateRawSync(data);
     const result = Buffer.alloc(4 + compressed.length);
     result.writeUInt32LE(data.length, 0);
@@ -84,9 +89,19 @@ function compress(data: Buffer): Buffer {
     return result;
 }
 
-function decompress(data: Buffer): Buffer {
-    if (data.length < 4) throw new Error('Data too short');
-    return inflateRawSync(data.slice(4));
+export function decompress(data: Buffer): Buffer {
+    if (data.length < 4 || data.length > MAX_FRAME) throw new Error('Invalid gateway frame');
+    const size = data.readUInt32LE(0);
+    if (size > MAX_PLAIN) throw new Error('Oversized gateway response');
+    const compressed = data.subarray(4);
+    // Node 的 info 模式同时返回已消费的字节数，可发现末尾的多余数据。
+    const { buffer, engine } = inflateRawSync(compressed, {
+        maxOutputLength: Math.max(1, size), info: true,
+    }) as unknown as {buffer: Buffer; engine: {bytesWritten: number}};
+    if (buffer.length !== size || engine.bytesWritten !== compressed.length) {
+        throw new Error('Invalid gateway frame length');
+    }
+    return buffer;
 }
 
 class ECJPAKE {
@@ -295,24 +310,14 @@ export class GatewayClient {
         return this.connectTimeout;
     }
 
-    private static parseUrl(url: string): string {
-        const match = url.match(/^(https?):\/\/([^/:]+)(?::(\d+))?((?:\/.*)?)/);
-        if (!match) throw new Error('Invalid URL');
-        const [, protocol, host, port, path] = match;
-        const wsProtocol = protocol === 'https' ? 'wss' : 'ws';
-        const wsPort = port || (protocol === 'https' ? '443' : '80');
-        const wsPath = (path || '').replace(/\/$/, '');
-        return `${wsProtocol}://${host}:${wsPort}${wsPath}/centrallinkws/`;
-    }
-
     async connect(gatewayUrl: string): Promise<void> {
-        const url = GatewayClient.parseUrl(gatewayUrl);
+        const url = gatewaySocketUrl(gatewayUrl);
         await this.close();
         this.handshakeFrames = [];
         this.handshakeError = null;
 
         return new Promise((resolve, reject) => {
-            const ws = new WebSocket(url, { handshakeTimeout: this.connectTimeout });
+            const ws = new WebSocket(url, { handshakeTimeout: this.connectTimeout, maxPayload: MAX_FRAME });
             this.ws = ws;
             const fail = (error: Error) => {
                 if (this.ws !== ws) return;

@@ -15,6 +15,7 @@ pub(super) struct Checks {
     native: usize,
     inferred: usize,
     nonstandard: usize,
+    timed_queries: usize,
     untested: usize,
 }
 
@@ -37,6 +38,22 @@ fn supports(item: &Value, card: &str) -> bool {
             || (local["hubPush"] == true && local["subscriptionsVerified"] == true))
 }
 
+// Only a persistent state is suitable for periodic checks. Events can be
+// lost between checks and must never be treated as readable properties.
+fn timed_query(item: &Value, native: &[Value], inferred: &[Value]) -> bool {
+    let has = |card: &str| native.iter().chain(inferred).any(|v| v == card);
+    item["piid"].is_number()
+        && has("deviceGet")
+        && !has("deviceInput")
+        && (item["access"]
+            .as_array()
+            .is_some_and(|a| !a.iter().any(|r| r == "notify"))
+            || item["local"]["hubPush"] == false
+            || item["reasons"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|v| v == "no_push")))
+}
+
 fn recommended(item: &Value, passed: &[Value], key: &str, inferred: bool) -> Vec<Value> {
     item[key]
         .as_array()
@@ -53,6 +70,16 @@ fn recommended(item: &Value, passed: &[Value], key: &str, inferred: bool) -> Vec
 }
 
 impl Checks {
+    fn model_samples(&self) -> Value {
+        let mut passed = 0;
+        let mut failed = 0;
+        for checks in self.models.values().flat_map(|model| model.values()) {
+            passed += checks["passed"].as_array().map_or(0, Vec::len);
+            failed += checks["failed"].as_object().map_or(0, serde_json::Map::len);
+        }
+        json!({"passed":passed,"failed":failed})
+    }
+
     pub(super) fn inspect(&mut self, record: &Value, row: &mut Value) -> Result<()> {
         let urn = record["urn"]
             .as_str()
@@ -78,6 +105,10 @@ impl Checks {
                 let inferred = recommended(item, passed, "unconfirmedCards", true);
                 self.native += native.len();
                 self.inferred += inferred.len();
+                if timed_query(item, &native, &inferred) {
+                    item["timedQueryCandidate"] = json!(true);
+                    self.timed_queries += 1;
+                }
                 item["validation"] = checks.clone();
                 item["nativeCards"] = json!(native);
                 item["inferredCards"] = json!(inferred);
@@ -114,8 +145,20 @@ impl Checks {
         let mut entries = HashMap::new();
         let mut missing = vec![];
         let mut capped = vec![];
+        // The paired server can summarize all graphs with one log read.
+        // Old servers return formatted text, which needs a graph filter.
+        let activity = if !shared && self.graphs.len() > 1 {
+            history::summary(client).await
+        } else {
+            None
+        };
         for (graph, nodes) in &self.graphs {
-            if let Some((counts, limited)) = history::read(client, graph, nodes, shared).await {
+            let result = if let Some(all) = &activity {
+                history::project(all, graph, nodes)
+            } else {
+                history::read(client, graph, nodes, shared).await
+            };
+            if let Some((counts, limited)) = result {
                 if limited {
                     capped.push(graph);
                 }
@@ -148,8 +191,10 @@ impl Checks {
         }
         report["verification"] = json!({
             "models":self.models.len(),"passedSamples":self.passed,"failedSamples":self.failed,
+            "modelSamples":self.model_samples(),
             "untestedItems":self.untested,"nonstandardItems":self.nonstandard,
             "nativeCards":self.native,"inferredCards":self.inferred,
+            "timedQueryCandidates":self.timed_queries,
             "history":{"minutes":history::MINUTES,"graphs":self.graphs.len(),"unavailable":missing,"limited":capped}
         });
         report["checkedAt"] = json!(WallClock.millis());
@@ -160,6 +205,37 @@ impl Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separate_device_coverage_from_distinct_model_checks() {
+        let mut checks = Checks::default();
+        checks.models.insert(
+            "one".into(),
+            HashMap::from([(
+                (1, "piid", 2),
+                json!({"passed":["deviceGet"],"failed":{"deviceInput":"x"}}),
+            )]),
+        );
+        for _ in 0..2 {
+            let mut row = json!({"evidence":{"items":[{"siid":1,"piid":2}]}});
+            checks.inspect(&json!({"urn":"one"}), &mut row).unwrap();
+        }
+        assert_eq!((checks.passed, checks.failed), (2, 2));
+        assert_eq!(checks.model_samples(), json!({"passed":1,"failed":1}));
+    }
+    #[test]
+    fn no_polling_for_events_or_an_unknown_push_route() {
+        let query = vec![json!("deviceGet")];
+        let mut p = json!({"piid":1,"access":["read","notify"]});
+        assert!(!timed_query(&p, &query, &[]));
+        p["local"] = json!({"hubPush":false});
+        assert!(timed_query(&p, &[], &query));
+        assert!(!timed_query(&p, &query, &[json!("deviceInput")]));
+        assert!(!timed_query(
+            &json!({"eiid":1,"local":{"hubPush":false}}),
+            &query,
+            &[]
+        ));
+    }
     #[test]
     fn a_readable_property_does_not_grant_trigger_or_output() {
         let mut item = json!({"unconfirmedCards":["deviceInput","deviceGet","deviceOutput"],

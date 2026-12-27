@@ -4,6 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { InvalidSessionIdError, isValidSessionId, parseSessionMetaUpdate, SessionStore } from '../../src/server/session/store';
+import { POST } from '../../src/app/api/sessions/route';
+import { NextRequest } from 'next/server';
+
+test('rejects invalid titles before creating a session', async () => {
+    for (const body of ['{', 'null', '[]', ...[null, 5, ' ', 'x'.repeat(101)].map(title => JSON.stringify({title}))]) {
+        const reply = await POST(new NextRequest('https://web.invalid/api/sessions', {method: 'POST', body}));
+        assert.equal(reply.status, 400);
+    }
+});
 
 test('Session ID 只接受 generateId 生成的格式，拒绝路径穿越', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
@@ -18,6 +27,23 @@ test('Session ID 只接受 generateId 生成的格式，拒绝路径穿越', asy
         }
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('删除与追加共用队列，迟到的回复和截断不会重新生成会话', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    try {
+        const store = new SessionStore(dir);
+        const {id} = await store.createSession();
+        const m = {role: 'assistant' as const, content: 'done', timestamp: new Date().toISOString()};
+        await Promise.all([store.appendMessage(id, m), store.deleteSession(id)]);
+        await assert.rejects(store.appendMessage(id, m), /no longer exists/);
+        await assert.rejects(store.truncateSession(id, 0), /no longer exists/);
+        await assert.rejects(store.insertCompressedSummary(id, 'late'), /no longer exists/);
+        assert.equal(fs.readdirSync(dir).some(file => file.includes(id)), false);
+        assert.equal(await store.getSessionMeta(id), null);
+    } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
     }
 });
 

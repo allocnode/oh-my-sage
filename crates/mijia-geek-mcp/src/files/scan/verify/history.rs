@@ -53,7 +53,38 @@ fn legacy(page: &Value, nodes: &BTreeSet<String>) -> Option<(Counts, bool)> {
     Some((counts, total == LIMIT as u64))
 }
 
+pub(super) async fn summary(client: &dyn Tools) -> Option<Value> {
+    let page = client
+        .call("mijia_get_log", json!({"minutes":MINUTES,"summary":true}))
+        .await
+        .ok()?;
+    (page["truncated"] != true && page["activity"].is_object()).then_some(page)
+}
+
 pub(super) async fn read(
+    client: &dyn Tools,
+    graph: &str,
+    nodes: &BTreeSet<String>,
+    shared: bool,
+) -> Option<(Counts, bool)> {
+    let (counts, limited) = page(client, graph, nodes, shared).await?;
+    if !limited || nodes.len() < 2 {
+        return Some((counts, limited));
+    }
+    // 每个节点只属于一个分组。丢弃截断的父页，连线跨组也不重复计数。
+    let mut result = Counts::new();
+    let mut limited = false;
+    let group_size = nodes.len().div_ceil(4);
+    for chunk in nodes.iter().collect::<Vec<_>>().chunks(group_size) {
+        let selected = chunk.iter().copied().cloned().collect();
+        let (part, cut) = page(client, graph, &selected, shared).await?;
+        result.extend(part);
+        limited |= cut;
+    }
+    Some((result, limited))
+}
+
+async fn page(
     client: &dyn Tools,
     graph: &str,
     nodes: &BTreeSet<String>,
@@ -74,6 +105,14 @@ pub(super) async fn read(
     if shared {
         return legacy(&page, nodes);
     }
+    project(&page, graph, nodes)
+}
+
+pub(super) fn project(
+    page: &Value,
+    graph: &str,
+    nodes: &BTreeSet<String>,
+) -> Option<(Counts, bool)> {
     let activity = page["activity"].as_object()?;
     let mut counts = Counts::new();
     for node in nodes {
@@ -91,6 +130,47 @@ pub(super) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn capped_pages_are_replaced_by_disjoint_groups() {
+        struct Reader;
+        impl Tools for Reader {
+            fn call<'a>(
+                &'a self,
+                name: &'a str,
+                args: Value,
+            ) -> mijia_service::ports::Operation<'a, Value> {
+                assert_eq!(name, "mijia_get_log");
+                Box::pin(async move {
+                    let nodes = args["nodes"].as_array().unwrap();
+                    let node = nodes[0].as_str().unwrap();
+                    let n = if nodes.len() > 1 { LIMIT } else { 1 };
+                    let lines = format!("2026-03-02 00:00:00.000 {node} = success\n").repeat(n);
+                    Ok(json!({"total":n,"lines":lines}))
+                })
+            }
+        }
+        let (rows, cut) = read(
+            &Reader,
+            "g",
+            &BTreeSet::from(["a".into(), "b".into()]),
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(!cut);
+        assert_eq!(rows["a"]["success"], 1);
+        assert_eq!(rows["b"]["success"], 1);
+    }
+    #[test]
+    fn only_use_the_requested_graph_and_exact_node_id() {
+        let row = json!({"success":2,"failure":1,"outgoing":4,"values":8});
+        let page = json!({"activity":{"first/a.b":row,"other/a":row}});
+        let (counts, limited) =
+            project(&page, "first", &BTreeSet::from(["a.b".into(), "a".into()])).unwrap();
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts["a.b"], json!({"success":2,"failure":1,"outgoing":4}));
+        assert!(!limited);
+    }
     #[test]
     fn legacy_never_promotes_payloads_or_edges_to_receipts() {
         let nodes = BTreeSet::from(["a.b".to_owned(), "a".to_owned()]);

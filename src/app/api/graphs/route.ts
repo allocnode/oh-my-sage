@@ -140,6 +140,9 @@ export async function DELETE(request: NextRequest) {
         }
 
         const updated = searchParams.get('lastUpdateTime');
+        if (updated !== null && (!/^\d+$/.test(updated) || !Number.isSafeInteger(Number(updated)) || searchParams.getAll('lastUpdateTime').length !== 1)) {
+            return webJson({success: false, error: '规则更新时间无效'}, {status: 400});
+        }
         const result = gateway instanceof NativeGateway
             ? await gateway.editGraph(id, updated === null ? undefined : Number(updated))
             : await deleteGraph(gateway, id);

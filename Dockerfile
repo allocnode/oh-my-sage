@@ -96,7 +96,7 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=web-build --chown=node:node /app/.next/standalone ./
 COPY --from=web-build --chown=node:node /app/.next/static ./.next/static
-COPY --from=web-build /app/.agents/skills ./.agents/skills
+COPY --from=web-build --chown=node:node /app/.agents/skills ./.agents/skills
 RUN mkdir -p /app/.sessionstore /data/account \
     && chown 1000:1000 /app/.sessionstore /data/account \
     && chmod 0700 /app/.sessionstore /data/account

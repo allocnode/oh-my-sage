@@ -18,13 +18,54 @@
  */
 
 import { cliText } from "./native-artifact.mjs";
-import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, lstat, rename, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const HEADER_ID = /^# id: (.+)$/m;
-const HEADER_BASE = /^# base: ([0-9a-f]{16})$/m;
+const REVISION = /^[0-9a-f]{16}$/;
+
+// 与原生 rules 的 check_id 一致，另拒绝 Windows 上即使带扩展名仍指向设备的名称。
+function checkId(id) {
+  if (typeof id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(id) || id === "undefined" ||
+      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(id)) {
+    throw new Error(cliText("无效的规则文件 ID", "Invalid rule file ID"));
+  }
+}
+
+function parseRule(content) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const headers = new Map();
+  let i = 0;
+  while (i < lines.length && (!lines[i].trim() || lines[i].trimStart().startsWith("#"))) {
+    if (!lines[i].trim()) { i++; continue; }
+    const match = /^# (id|base|layout|name|enable):\s*(.*)$/.exec(lines[i].trim());
+    if (!match) break;
+    i++;
+    if (headers.has(match[1])) throw new Error(cliText("文件头重复", "Duplicate rule header"));
+    headers.set(match[1], match[2]);
+  }
+  const id = headers.get("id"), baseHash = headers.get("base"), baseLayoutHash = headers.get("layout");
+  checkId(id);
+  const text = lines.slice(i).join("\n").trimEnd();
+  const hasNode = text.split("\n").some(line => line.trim() && !/^\s*(#|var\s+\$)/.test(line));
+  if (!REVISION.test(baseHash) || (baseLayoutHash !== undefined && !REVISION.test(baseLayoutHash)) || !hasNode) {
+    throw new Error(cliText("规则内容或版本号无效", "Invalid rule body or revision"));
+  }
+  return { id, baseHash, baseLayoutHash, text, name: headers.get("name"), enable: headers.get("enable") };
+}
+
+async function readRule(file, optional = false) {
+  const info = await lstat(file).catch((e) => {
+    if (optional && e.code === "ENOENT") return null;
+    throw e;
+  });
+  if (!info) return;
+  if (!info.isFile() || info.nlink !== 1) throw new Error(cliText("规则必须是普通文件", "Expected a regular rule file without links"));
+  return readFile(file, "utf8");
+}
 
 function fail(message) {
   console.error(message);
@@ -68,53 +109,77 @@ async function callTool(client, name, args) {
   }
 }
 
-function fileContent(data) {
-  return `# id: ${data.id}\n# name: ${data.name}\n# enable: ${data.enable}\n# base: ${data.hash}\n\n${data.text.trimEnd()}\n`;
+async function saveRule(file, id, data, prior, pulling) {
+  if (data.truncated || (data.id ?? data.graphId) !== id || (data.graphId !== undefined && data.graphId !== id) ||
+      typeof data.text !== "string" || typeof data.hash !== "string" || !REVISION.test(data.hash) ||
+      (data.layoutHash !== undefined && (typeof data.layoutHash !== "string" || !REVISION.test(data.layoutHash))) ||
+      (data.enable !== undefined && typeof data.enable !== "boolean")) {
+    throw new Error(cliText("规则回执不完整或 ID 不符", "Incomplete or mismatched rule receipt"));
+  }
+  const previous = prior === undefined ? undefined : parseRule(prior);
+  const name = String(data.name ?? previous?.name ?? id).replace(/[\r\n]/g, " ");
+  const enabled = data.enable ?? previous?.enable;
+  const enable = enabled === undefined ? "" : `# enable: ${enabled}\n`;
+  const layout = data.layoutHash ? `# layout: ${data.layoutHash}\n` : "";
+  const content = `# id: ${id}\n# name: ${name}\n${enable}# base: ${data.hash}\n${layout}\n${data.text.trimEnd()}\n`;
+  const current = parseRule(content);
+  if (current.text !== data.text.trim().replace(/\r\n/g, "\n") || current.baseLayoutHash !== data.layoutHash || (previous && (previous.id !== id ||
+      (previous.baseLayoutHash && !data.layoutHash) || (pulling && previous.text !== current.text)))) {
+    throw new Error(cliText("本地规则与网关不同，保留原文件", "Local rule differs from hub, file retained"));
+  }
+  if (prior === undefined) return writeFile(file, content, {flag: "wx", mode: 0o600});
+  if (content === prior) return;
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  await writeFile(tmp, content, {flag: "wx", mode: 0o600});
+  try {
+    if (await readRule(file) !== prior) throw new Error(cliText("本地规则已被修改", "Local rule changed"));
+    await rename(tmp, file);
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    throw error;
+  }
 }
 
-function stripHeader(content) {
-  return content.split(/\r?\n/).filter((line) => !/^# (id|name|enable|base): /.test(line)).join("\n").trim();
-}
-
-async function pull(client, ids, dir) {
-  await mkdir(dir, { recursive: true });
+export async function pull(client, ids, dir) {
   let targets = ids;
   if (targets.length === 0) {
     const list = await callTool(client, "mijia_get_graphs", { response_format: "json" });
+    if (list.truncated) throw new Error(cliText("规则列表不完整", "Incomplete rule list"));
     targets = list.graphs.map((graph) => graph.id);
   }
+  targets.forEach(checkId);
+  await mkdir(dir, { recursive: true });
+  if (!(await lstat(dir)).isDirectory()) throw new Error(cliText("规则目录无效", "Invalid rules directory"));
   for (const id of targets) {
+    const file = join(dir, `${id}.rule`);
+    const prior = await readRule(file, true);
     const data = await callTool(client, "mijia_get_graph", { id, format: "text" });
-    await writeFile(join(dir, `${id}.rule`), fileContent(data), "utf8");
-    console.log(cliText("拉取 {0} {1}（{2} 个节点）", "Pulled {0} {1} ({2} nodes)", id, data.name, data.nodeCount));
+    await saveRule(file, id, data, prior, true);
+    console.log(cliText("拉取 {0} {1}（{2} 个节点）", "Pulled {0} {1} ({2} nodes)", id, String(data.name ?? id).replace(/[\r\n]/g, ' '), data.nodeCount));
   }
 }
 
 async function push(client, files, dryRun) {
   for (const file of files) {
-    const content = await readFile(file, "utf8");
-    const id = HEADER_ID.exec(content)?.[1]?.trim();
-    const baseHash = HEADER_BASE.exec(content)?.[1];
-    if (!id || !baseHash) fail(cliText("{0} 缺少 # id 或 # base 文件头，请先 pull", "Missing # id or # base header in {0}. Run pull first.", file));
-    const data = await callTool(client, "mijia_put_graph_text", { id, baseHash, text: stripHeader(content), dryRun: Boolean(dryRun) });
+    const content = await readRule(file);
+    const {id, baseHash, baseLayoutHash, text} = parseRule(content);
+    const data = await callTool(client, "mijia_put_graph_text", {id, baseHash, baseLayoutHash, text, dryRun: Boolean(dryRun)});
     console.log(`${file}: ${data.message}`);
     if (data.added?.length) console.log(cliText("  新增: {0}", "  Added: {0}", data.added.join(", ")));
     if (data.changed?.length) console.log(cliText("  修改: {0}", "  Changed: {0}", data.changed.join(", ")));
     if (data.removed?.length) console.log(cliText("  删除: {0}", "  Removed: {0}", data.removed.join(", ")));
     if (data.noteChanged) console.log(cliText("  备注已更新", "  Note updated"));
-    if (!dryRun && data.text) await writeFile(file, fileContent(data), "utf8");
+    if (!dryRun && data.text) await saveRule(file, id, data, content, false);
   }
 }
 
 async function status(client, dir) {
   const files = (await readdir(dir)).filter((name) => name.endsWith(".rule"));
   for (const name of files) {
-    const content = await readFile(join(dir, name), "utf8");
-    const id = HEADER_ID.exec(content)?.[1]?.trim();
-    const baseHash = HEADER_BASE.exec(content)?.[1];
-    if (!id) continue;
-    const data = await callTool(client, "mijia_get_graph", { id, ifNoneMatch: baseHash });
-    console.log(`${data.unchanged ? cliText("一致", "In sync") : cliText("网关已变化", "Gateway changed")}  ${name}`);
+    const {id, baseHash, baseLayoutHash} = parseRule(await readRule(join(dir, name)));
+    const data = await callTool(client, "mijia_get_graph", baseLayoutHash ? {id, format:"text"} : {id, ifNoneMatch:baseHash});
+    const unchanged = baseLayoutHash ? data.id === id && data.hash === baseHash && data.layoutHash === baseLayoutHash : data.unchanged;
+    console.log(`${unchanged ? cliText("一致", "In sync") : cliText("网关已变化", "Gateway changed")}  ${name}`);
   }
 }
 
@@ -134,6 +199,7 @@ async function main() {
   const { positional, flags } = parseArgs(rest);
   const dir = resolve(flags.dir || "rules");
   if (!command) fail(cliText("用法见文件头注释：pull | push | status | call", "Usage: node scripts/rules.mjs pull | push | status | call"));
+  if (command === "pull") positional.forEach(checkId);
   const client = await connect();
   try {
     if (command === "pull") await pull(client, positional, dir);
@@ -153,4 +219,6 @@ async function main() {
   }
 }
 
-main().catch((error) => fail(String(error?.stack || error)));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => fail(String(error?.stack || error)));
+}

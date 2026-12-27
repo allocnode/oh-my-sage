@@ -187,12 +187,16 @@ pub(super) async fn run(
                 return Err(invalid());
             }
             let mut row = json!({"did":did,"name":record["name"],"found":record["found"]});
-            if record["found"] == false || record.get("specError").is_some() {
+            let missing_urn = verify && record["urn"].as_str().is_none_or(|s| s.trim().is_empty());
+            if record["found"] == false || record.get("specError").is_some() || missing_urn {
                 complete = false;
-                row["error"] = record
-                    .get("specError")
-                    .cloned()
-                    .unwrap_or(json!("not_found"));
+                row["error"] = record.get("specError").cloned().unwrap_or_else(|| {
+                    if record["found"] == false {
+                        json!("not_found")
+                    } else {
+                        json!("spec_unavailable")
+                    }
+                });
             } else {
                 let evidence = record
                     .get("evidence")

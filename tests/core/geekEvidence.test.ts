@@ -93,6 +93,27 @@ test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读�
     assert.match(withMcpLocale('zh', () => formatDeviceSummaryMarkdown([summarizeDevice(d)])), /10\.2 Camera-Active .*g\/p/);
 });
 
+test('缺少设备规格时标注单台错误，保留同批的正常设备', async (t) => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; clearMiotSpecCache(); });
+    clearMiotSpecCache();
+    let fetches = 0;
+    globalThis.fetch = async () => { fetches++; return Response.json(sample.spec); };
+    const gateway = {async callApi(method: string) {
+        if (method === 'getDevList') return {devList: {
+            d: sample.device, empty: {...sample.device, urn: '  '}, absent: {...sample.device, urn: undefined},
+        }};
+        return [];
+    }} as unknown as GatewayClient;
+    const result = await getDevice(gateway, ['absent', 'empty', 'd'], true);
+    assert.ok(result.success && result.data);
+    assert.equal(fetches, 1);
+    assert.match(result.data[0].specError ?? '', /URN/);
+    assert.match(result.data[1].specError ?? '', /URN/);
+    assert.equal(result.data[2].specError, undefined);
+    assert.ok(result.data[2].evidence?.items.length);
+});
+
 test('读取规则列表失败时不把未扫描误报为未引用，hex 属性不能作为变量值', async (t) => {
     const original = globalThis.fetch;
     t.after(() => { globalThis.fetch = original; clearMiotSpecCache(); });

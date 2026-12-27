@@ -56,6 +56,7 @@ const en: Record<string, string> = {
     '获取设备列表失败': 'Could not list devices.',
     '获取规则列表失败': 'Could not list rules.',
     '缺少规则 ID': 'Missing rule ID.',
+    '规则更新时间无效': 'Invalid rule timestamp.',
     'enable 参数必须为布尔值': 'enable must be a boolean.',
     '修改规则状态失败': 'Could not change the rule status.',
     '规则已删除': 'Rule deleted.',

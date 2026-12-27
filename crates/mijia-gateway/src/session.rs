@@ -9,7 +9,7 @@ use std::{
 
 use mijia_service::{
     Error, Result,
-    ports::{Connections, Connector, Lease, LoginCode, Operation},
+    ports::{Connections, Connector, HubIdentity, Lease, LoginCode, Operation},
 };
 use tokio::{
     sync::Mutex,
@@ -17,10 +17,29 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// Bound to one attempt. On cancellation or rejection the callback and its
+/// grant are dropped without changing the saved account.
+pub struct OnConnect<'a> {
+    expected: HubIdentity,
+    accept: Box<dyn FnOnce() -> Result<()> + Send + 'a>,
+}
+
+impl<'a> OnConnect<'a> {
+    pub fn pinned(did: &str, accept: impl FnOnce() -> Result<()> + Send + 'a) -> Self {
+        Self {
+            expected: crate::transport::hub_identity(did),
+            accept: Box::new(accept),
+        }
+    }
+}
+
 /// One fresh login input per connection attempt. Only Disconnected and
 /// Timeout indicate transient errors. An unavailable account stops the task.
 pub trait LoginProvider: Send + Sync {
     fn fresh(&self) -> Operation<'_, LoginCode>;
+    fn prepare(&self) -> Operation<'_, (LoginCode, Option<OnConnect<'_>>)> {
+        Box::pin(async move { Ok((self.fresh().await?, None)) })
+    }
     /// Missing credentials are normal before the first interactive grant.
     /// A failed account is never retried until its source is replaced.
     fn revision(&self) -> Option<std::time::SystemTime> {
@@ -196,21 +215,40 @@ impl Sessions {
 
     async fn try_login_locked(&self, address: &str, source: &dyn LoginProvider) -> Result<()> {
         timeout(LOGIN_TIMEOUT, async {
-            let code = source.fresh().await?;
+            let (code, on_connect) = source.prepare().await?;
             if self.stop_maintenance.is_cancelled() {
                 return Ok(());
             }
-            self.connect_locked(address.to_owned(), code).await
+            self.connect_locked(address.to_owned(), code, on_connect)
+                .await
         })
         .await
         .map_err(|_| Error::Timeout("automatic login"))?
     }
 
-    async fn connect_locked(&self, address: String, code: LoginCode) -> Result<()> {
+    async fn connect_locked(
+        &self,
+        address: String,
+        code: LoginCode,
+        on_connect: Option<OnConnect<'_>>,
+    ) -> Result<()> {
         let hub = self.connector.connect(address, code).await?;
         if !hub.is_connected() {
             let _ = hub.close().await;
             return Err(Error::Disconnected);
+        }
+        if let Some(ready) = on_connect {
+            let result = if self.stop_maintenance.is_cancelled() {
+                Err(Error::Disconnected)
+            } else if hub.identity() != Some(ready.expected) {
+                Err(Error::Conflict("cannot verify automatic hub identity"))
+            } else {
+                (ready.accept)()
+            };
+            if let Err(error) = result {
+                let _ = hub.close().await;
+                return Err(error);
+            }
         }
         self.set_retry(None);
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
@@ -274,7 +312,7 @@ impl Connections for Sessions {
                     "The hub is already connected and ready",
                 )));
             }
-            self.connect_locked(address, code).await
+            self.connect_locked(address, code, None).await
         })
     }
 
@@ -315,6 +353,9 @@ mod tests {
         }
     }
     impl Hub for Fake {
+        fn identity(&self) -> Option<HubIdentity> {
+            Some(crate::transport::hub_identity("12345"))
+        }
         fn is_connected(&self) -> bool {
             self.0.load(Ordering::Acquire)
         }
@@ -341,6 +382,42 @@ mod tests {
 
     fn dummy() -> LoginCode {
         LoginCode::parse("0".repeat(6)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn enrollment_commits_only_after_a_verified_connection() -> Result<()> {
+        let sessions = Sessions::new(Arc::new(Factory(AtomicU64::default())));
+        let committed = AtomicU64::default();
+        let accept = || {
+            committed.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        for (address, did) in [("reject", "12345"), ("one", "12346")] {
+            let accepted = OnConnect::pinned(did, accept);
+            assert!(
+                sessions
+                    .connect_locked(address.into(), dummy(), Some(accepted))
+                    .await
+                    .is_err()
+            );
+            assert!(sessions.active().is_none());
+            assert_eq!(committed.load(Ordering::Relaxed), 0);
+        }
+        let failed = OnConnect::pinned("12345", || Err(Error::Storage("staged")));
+        assert!(
+            sessions
+                .connect_locked("one".into(), dummy(), Some(failed))
+                .await
+                .is_err()
+        );
+        assert!(sessions.active().is_none());
+        let accepted = OnConnect::pinned("12345", accept);
+        sessions
+            .connect_locked("one".into(), dummy(), Some(accepted))
+            .await?;
+        assert!(sessions.active().is_some());
+        assert_eq!(committed.load(Ordering::Relaxed), 1);
+        Ok(())
     }
 
     #[tokio::test]
@@ -396,6 +473,8 @@ mod tests {
                 let sequence = self.issued.fetch_add(1, Ordering::Relaxed) + 1;
                 match self.scenario {
                     "unavailable" => Err(Error::Unavailable("account")),
+                    "cloud offline" if sequence == 1 => Err(Error::Disconnected),
+                    "cloud offline" => Self::input(sequence - 1),
                     "slow source" => std::future::pending().await,
                     _ => Self::input(sequence),
                 }
@@ -471,6 +550,20 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn cloud_outage_waits_then_connects_without_another_enrollment() -> Result<()> {
+        let (sessions, probe, task) = start("cloud offline").await;
+        assert_eq!(probe.calls(), (1, 0));
+        assert_eq!(sessions.retry_after_seconds(), Some(60));
+        advance(59).await;
+        assert_eq!(probe.calls(), (1, 0));
+        advance(1).await;
+        assert_eq!(probe.calls(), (2, 1));
+        assert_eq!(sessions.automatic_login(), Some("active"));
+        sessions.disconnect().await?;
+        task.await.unwrap();
+        Ok(())
+    }
     #[tokio::test(start_paused = true)]
     async fn transient_failures_back_off_without_reporting_a_stopped_login() -> Result<()> {
         let (sessions, probe, task) = start("offline").await;

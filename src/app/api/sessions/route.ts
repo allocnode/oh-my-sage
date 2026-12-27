@@ -5,7 +5,7 @@ import {webJson, webText} from '@/server/locale';
  */
 
 import {NextRequest} from 'next/server';
-import {getSessionStore} from '@/server/session/store';
+import {getSessionStore, parseSessionMetaUpdate} from '@/server/session/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,8 +40,16 @@ export async function GET() {
  */
 export async function POST(request: NextRequest) {
     try {
-        const body = await request.json().catch(() => ({}));
-        const {title} = body;
+        const body = await request.text();
+        let input: unknown;
+        try {
+            input = body ? JSON.parse(body) : {};
+        } catch {
+            return webJson({success: false, error: '请求体必须是 JSON 对象'}, {status: 400});
+        }
+        const parsed = parseSessionMetaUpdate(input);
+        if ('error' in parsed) return webJson({success: false, error: parsed.error}, {status: 400});
+        const {title} = parsed.updates;
 
         const store = getSessionStore();
         const session = await store.createSession(title || webText('新对话'));

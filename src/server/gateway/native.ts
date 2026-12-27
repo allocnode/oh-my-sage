@@ -52,7 +52,7 @@ export class NativeGateway {
     }
 
     // 并发读共用握手。仅连接状态查询允许在 MCP 会话过期后重试，绝不重放写入。
-    async call(name: string, args: Record<string, unknown> = {}, retryStatus = true): Promise<Record<string, unknown>> {
+    async call(name: string, args: Record<string, unknown> = {}, retryRead = true): Promise<Record<string, unknown>> {
         const session = this.session ??= this.connect();
         let client: Client | undefined;
         let result;
@@ -64,7 +64,9 @@ export class NativeGateway {
                 this.session = undefined;
                 await client?.close().catch(() => undefined);
             }
-            if (retryStatus && name === 'mijia_status' && error instanceof StreamableHTTPError && error.code === 404) {
+            const safeRead = name === 'mijia_status' || name === 'mijia_get_graph' ||
+                (name === 'mijia_call_api' && (args.method === 'getDevList' || args.method === 'getGraphList'));
+            if (retryRead && safeRead && error instanceof StreamableHTTPError && error.code === 404) {
                 return this.call(name, args, false);
             }
             throw new Error(client ? UNKNOWN : UNAVAILABLE);
@@ -106,7 +108,8 @@ export class NativeGateway {
     async devices() {
         const device = z.object({
             name: z.string().optional(), model: z.string().optional(), modelName: z.string().optional(),
-            online: z.boolean().optional(), roomId: z.string().optional(), roomName: z.string().optional(),
+            online: z.union([z.boolean(), z.literal(0), z.literal(1)]).transform(Boolean).optional(),
+            roomId: z.string().optional(), roomName: z.string().optional(),
             icon: z.string().optional(),
         });
         return z.object({devList: z.record(device)}).parse(await this.readList('getDevList')).devList;
