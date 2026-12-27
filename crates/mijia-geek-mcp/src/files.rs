@@ -14,6 +14,8 @@ use mijia_service::{
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
+mod scan;
+mod shared;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +25,12 @@ pub enum Command {
     Push(Vec<PathBuf>, bool),
     Call(String, Value),
     Check(Vec<String>),
+    Scan {
+        ids: Vec<String>,
+        local: bool,
+        shared: bool,
+        details: bool,
+    },
 }
 
 struct Rule {
@@ -219,6 +227,10 @@ fn save(rule: &Rule, path: &Path, previous: Option<&str>) -> Result<()> {
         }
         return Ok(());
     }
+    store_text(path, &encoded, previous)
+}
+
+fn store_text(path: &Path, encoded: &str, previous: Option<&str>) -> Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -243,26 +255,38 @@ fn save(rule: &Rule, path: &Path, previous: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-async fn targets(client: &dyn Tools, ids: &[String]) -> Result<Vec<String>> {
+enum List {
+    Graphs,
+    Devices,
+}
+
+async fn targets(client: &dyn Tools, ids: &[String], list: List) -> Result<Vec<String>> {
     if !ids.is_empty() {
         return Ok(ids.to_vec());
     }
-    let result = client
-        .call("mijia_get_graphs", json!({"response_format":"json"}))
-        .await?;
-    let rows = result["graphs"]
+    let (tool, field, key) = match list {
+        List::Graphs => ("mijia_get_graphs", "graphs", "id"),
+        List::Devices => ("mijia_get_devices", "devices", "did"),
+    };
+    let result = client.call(tool, json!({"response_format":"json"})).await?;
+    let rows = result[field]
         .as_array()
-        .ok_or(Error::Protocol("missing graph list"))?;
+        .ok_or(Error::Protocol("missing inventory"))?;
     if result["truncated"] == true || result["count"].as_u64() != Some(rows.len() as u64) {
-        return Err(Error::Protocol("incomplete graph list"));
+        return Err(Error::Protocol("incomplete inventory"));
     }
     let mut seen = HashSet::with_capacity(rows.len());
     rows.iter()
         .map(|g| {
-            let id = g["id"].as_str().ok_or(Error::Protocol("missing ID"))?;
-            check_id(id)?;
+            let id = g[key]
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or(Error::Protocol("missing ID"))?;
+            if matches!(list, List::Graphs) {
+                check_id(id)?;
+            }
             if !seen.insert(id) {
-                return Err(Error::Protocol("duplicate graph ID"));
+                return Err(Error::Protocol("duplicate inventory ID"));
             }
             Ok(id.to_owned())
         })
@@ -276,11 +300,17 @@ impl Command {
             .ok_or(msg("请指定 rules 子命令", "expected rules subcommand"))?;
         let mut dir = None;
         let mut preview = false;
+        let mut local = false;
+        let mut shared = false;
+        let mut details = false;
         let mut items = vec![];
         let mut args = rest.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--dry-run" if command == "push" => preview = true,
+                "--local" if command == "scan" && !local => local = true,
+                "--shared" if command == "scan" && !shared => shared = true,
+                "--details" if command == "scan" && !details => details = true,
                 "--dir" if matches!(command.as_str(), "pull" | "status") => {
                     dir = Some(PathBuf::from(
                         args.next()
@@ -303,6 +333,24 @@ impl Command {
                 preview,
             )),
             "check" => Ok(Self::Check(items)),
+            "scan" => {
+                let mut seen = HashSet::new();
+                if items
+                    .iter()
+                    .any(|id| id.trim().is_empty() || !seen.insert(id))
+                {
+                    return Err(msg(
+                        "请提供非空且不重复的设备 ID",
+                        "expected nonempty, unique device IDs",
+                    ));
+                }
+                Ok(Self::Scan {
+                    ids: items,
+                    local,
+                    shared,
+                    details,
+                })
+            }
             "call" if (1..=2).contains(&items.len()) => {
                 require_callable(&items[0])?;
                 let args = if let Some(text) = items.get(1) {
@@ -320,8 +368,8 @@ impl Command {
                 Ok(Self::Call(items[0].clone(), args))
             }
             _ => Err(msg(
-                "请使用 rules pull、status、push、call 或 check",
-                "expected rules pull, status, push, call or check",
+                "请使用 rules pull、status、push、call、check 或 scan",
+                "expected rules pull, status, push, call, check or scan",
             )),
         }
     }
@@ -330,7 +378,14 @@ impl Command {
         let endpoint = std::env::var("OH_MY_SAGE_URL")
             .map_err(|_| Error::Invalid(msg("缺少 OH_MY_SAGE_URL", "missing OH_MY_SAGE_URL")))?;
         let client = Client::connect(&endpoint, std::env::var("OH_MY_SAGE_TOKEN").ok()).await?;
-        let result = self.execute(&client).await;
+        let result = if matches!(self, Self::Scan { shared: true, .. }) {
+            match shared::Reader::new(client.shared_reader()) {
+                Ok(reader) => self.execute(&reader).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            self.execute(&client).await
+        };
         client.close().await;
         result
     }
@@ -340,7 +395,7 @@ impl Command {
             Self::Pull(dir, ids) => {
                 fs::create_dir_all(dir)
                     .map_err(|_| Error::Storage("cannot create rules directory"))?;
-                for id in targets(client, ids).await? {
+                for id in targets(client, ids, List::Graphs).await? {
                     check_id(&id)?;
                     let path = dir.join(format!("{id}.rule"));
                     let prior = if path
@@ -448,7 +503,7 @@ impl Command {
                     .and_then(|d| d.get_mut("devList"))
                     .and_then(Value::as_object_mut)
                     .ok_or(Error::Protocol("missing devices"))?;
-                for id in targets(client, ids).await? {
+                for id in targets(client, ids, List::Graphs).await? {
                     check_id(&id)?;
                     let mut data = client
                         .call("mijia_get_graph", json!({"id":id,"detail":"full"}))
@@ -459,6 +514,29 @@ impl Command {
                     let count = check_round_trip(data["graph"].take(), devices)?;
                     println!("{id}: {count} {}", msg("个节点", "nodes"));
                 }
+            }
+            Self::Scan {
+                ids,
+                local,
+                shared,
+                details,
+            } => {
+                let archive = std::env::var_os("OH_MY_SAGE_EVIDENCE_DIR").map(PathBuf::from);
+                if archive
+                    .as_ref()
+                    .is_some_and(|d| !d.is_absolute() || !d.is_dir())
+                {
+                    return Err(Error::Invalid("OH_MY_SAGE_EVIDENCE_DIR"));
+                }
+                let result = scan::run(client, ids, *local, *shared, *details).await?;
+                let text = result.to_string();
+                if let Some(dir) = archive {
+                    let stamp = result["checkedAt"]
+                        .as_u64()
+                        .ok_or(Error::Protocol("scan time"))?;
+                    store_text(&dir.join(format!("scan-{stamp}.json")), &text, None)?;
+                }
+                println!("{text}");
             }
             Self::Call(name, args) => {
                 require_callable(name).map_err(Error::Invalid)?;

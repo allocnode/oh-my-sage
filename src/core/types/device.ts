@@ -73,6 +73,7 @@ export interface DeviceEvidenceItem {
     editor: GeekAvailability;
     reasons: string[];
     cards: string[];
+    unconfirmedCards?: string[];
     stored: Array<{ graphId: string; nodeId: string; type: string }>;
 }
 

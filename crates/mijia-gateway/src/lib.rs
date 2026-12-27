@@ -2,6 +2,7 @@
 
 pub mod cloud;
 pub mod miot;
+pub mod mips;
 pub mod protocol;
 mod rpc;
 pub mod session;

@@ -211,6 +211,52 @@ fn help_version_and_session_controls_do_not_contact_the_server() {
 }
 
 #[test]
+fn scan_requires_opt_in_for_local_reads_and_never_guesses_legacy_support() {
+    let fixture = Fixture::new();
+    let evidence: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/geek-evidence.json")).unwrap();
+    let response = json!({"count":1,"notFound":[],"devices":[{"did":"d","found":true,"evidence":evidence["expected"]}],"evidenceScan":evidence["evidenceScan"]});
+    let args = json!({"dids":["d"],"evidence":true,"response_format":"json"});
+    let out = fixture.run(
+        &["rules", "scan", "d"],
+        Some((
+            "mijia_get_device",
+            args.clone(),
+            structured(response.clone()),
+        )),
+        true,
+    );
+    let result: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(result["summary"], evidence["expected"]["summary"]);
+    assert_eq!(result["skippedGraphs"], json!(["missing"]));
+    assert_eq!(result["local"], false);
+    assert_eq!(result["complete"], false);
+    assert!(result["checkedAt"].as_u64().is_some_and(|ms| ms > 0));
+    assert!(result["devices"][0].get("evidence").is_none());
+    let out = fixture.run(
+        &["rules", "scan", "--details", "d"],
+        Some(("mijia_get_device", args.clone(), structured(response))),
+        true,
+    );
+    let result: Value = serde_json::from_str(&out).unwrap();
+    let prop = &result["devices"][0]["evidence"]["items"][2];
+    assert_eq!(prop["access"], json!(["notify", "read", "write"]));
+    assert_eq!(prop["stored"][0]["nodeId"], "p");
+    assert!(prop.get("spec").is_none());
+    let legacy = json!({"count":1,"notFound":[],"devices":[{"did":"d","found":true}]});
+    let err = fixture.run(
+        &["rules", "scan", "d"],
+        Some(("mijia_get_device", args, structured(legacy))),
+        false,
+    );
+    assert!(err.contains("0.6.0"));
+    fixture.run(&["rules", "scan", "d", "d"], None, false);
+    fixture.run(&["rules", "scan", "--shared", "--shared"], None, false);
+    fixture.run(&["rules", "scan", "--local", "--local"], None, false);
+    fixture.run(&["rules", "pull", "--local"], None, false);
+}
+
+#[test]
 fn real_cli_uses_structured_http_replies_and_chains_confirmed_revisions() {
     let fixture = Fixture::new();
     let file = fixture.root.path().join(FILE);

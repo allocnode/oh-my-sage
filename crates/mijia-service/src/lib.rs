@@ -9,6 +9,7 @@ pub mod inventory;
 pub mod plan;
 pub mod ports;
 pub mod query;
+pub mod read_evidence;
 pub use errors::{Error, Result};
 
 /// Leave the async workers free for unrelated reads and RPC deadlines. The

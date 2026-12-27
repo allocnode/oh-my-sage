@@ -523,6 +523,19 @@ impl Coordinator {
         progress: &mut Progress,
         terminal: bool,
     ) -> Result<bool> {
+        self.submit_guarded(method, params, expected, progress, terminal, &|| true)
+            .await
+    }
+
+    async fn submit_guarded(
+        &self,
+        method: WriteMethod,
+        params: Value,
+        expected: Expected,
+        progress: &mut Progress,
+        terminal: bool,
+        guard: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool> {
         let hub = self.hub()?;
         let identity = active_identity(hub)?;
         if progress.prior.as_ref().is_some_and(|p| p.hub != identity) {
@@ -559,7 +572,7 @@ impl Coordinator {
                 self.inventory.invalidate(id).await;
             }
         }
-        let outcome = if self.hub().and_then(active_identity).ok() == Some(identity) {
+        let outcome = if self.hub().and_then(active_identity).ok() == Some(identity) && guard() {
             hub.write(method, params, READ_TIMEOUT).await
         } else {
             Err(Error::NotSent("hub changed before dispatch"))
@@ -620,7 +633,12 @@ impl Coordinator {
         Ok(acknowledged)
     }
 
-    async fn variable(&self, edit: &VariableEdit, preview: bool) -> Result<Value> {
+    async fn variable(
+        &self,
+        edit: &VariableEdit,
+        preview: bool,
+        guard: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Value> {
         let (scope, id) = match edit {
             VariableEdit::Create(var) => {
                 let value = var.resolve(&"global".parse()?)?;
@@ -664,7 +682,7 @@ impl Coordinator {
                 return Err(Error::Conflict("variable changed during scan"));
             }
             let mut progress = Progress::new(vec![key]);
-            self.submit(method, body, expected, &mut progress, true)
+            self.submit_guarded(method, body, expected, &mut progress, true, guard)
                 .await?;
             return Ok(self
                 .complete(Applied {
@@ -995,6 +1013,46 @@ impl Coordinator {
         }
     }
 
+    /// Only the private bridge uses rule-local output slots. Use the existing
+    /// variable journal and serialize the revision check with all graph edits.
+    pub async fn publish_sample(
+        &self,
+        graph: &GraphId,
+        hash: &mijia_rules::ContentRevision,
+        guard: &(dyn Fn() -> bool + Sync),
+        expected: Option<(&VariableId, u64)>,
+        id: &VariableId,
+        value: Value,
+    ) -> Result<()> {
+        let _slot = self
+            .capacity
+            .try_acquire()
+            .map_err(|_| Error::Busy("mutation queue"))?;
+        let _turn = self.connections.writer().lock().await;
+        let _writer = self.journal.0.claim_writer().await?;
+        self.check_pending(&[Resource::Rule(graph.clone())]).await?;
+        let current = query::graph(self.hub()?, graph).await?;
+        if !current.enabled() || current.revisions()?.hash != *hash {
+            return Err(Error::Conflict("bridge rule disabled or edited"));
+        }
+        if let Some((request, stamp)) = expected
+            && query::request_timestamp(self.hub()?, graph, request).await? != stamp
+        {
+            return Err(Error::Conflict("bridge request superseded"));
+        }
+        self.variable(
+            &VariableEdit::Set {
+                scope: graph.scope(),
+                id: id.clone(),
+                value,
+            },
+            false,
+            guard,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn execute(&self, intent: &Intent, ctx: &Context, preview: bool) -> Result<Value> {
         let _slot = if preview {
             None
@@ -1016,7 +1074,7 @@ impl Coordinator {
             Some(self.journal.0.claim_writer().await?)
         };
         if let Intent::Variable(edit) = intent {
-            return self.variable(edit, preview).await;
+            return self.variable(edit, preview, &|| true).await;
         }
         if !preview && let Some(id) = intent.id() {
             self.check_pending(&[Resource::Rule(id.clone())]).await?;

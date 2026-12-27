@@ -103,6 +103,12 @@ pub struct EditorModel {
     missing: bool,
 }
 
+#[derive(Default)]
+pub struct CardOptions {
+    pub available: Vec<&'static str>,
+    pub unconfirmed: Vec<&'static str>,
+}
+
 fn supported(property: &Value) -> bool {
     property["dtype"]
         .as_str()
@@ -179,21 +185,23 @@ impl EditorModel {
 
     /// Device flags are never shared between instances of the same model.
     /// An unavailable push channel blocks triggers, not queries or outputs.
-    pub fn cards(&self, device: &Value) -> (&'static str, Vec<&'static str>, Vec<&'static str>) {
+    pub fn cards(&self, device: &Value) -> (&'static str, Vec<&'static str>, CardOptions) {
         let flags = Flags::from(device);
         let state = flags.state(true, !self.query && !self.set && !self.action, false);
-        let cards = [
+        let mut cards = CardOptions::default();
+        for (card, enabled, input) in [
             ("deviceInput", self.trigger, true),
             ("deviceInputSetVar", self.capture, true),
             ("deviceGet", self.query, false),
             ("deviceGetSetVar", self.query_capture, false),
             ("deviceOutput", self.set || self.action, false),
-        ]
-        .into_iter()
-        .filter_map(|(card, enabled, input)| {
-            (enabled && flags.state(enabled, input, false) == "available").then_some(card)
-        })
-        .collect();
+        ] {
+            match flags.state(enabled, input, false) {
+                "available" => cards.available.push(card),
+                "unknown" => cards.unconfirmed.push(card),
+                _ => {}
+            }
+        }
         (state, flags.reasons(self.trigger), cards)
     }
 

@@ -170,6 +170,15 @@ impl Hub for PhysicalHub {
 
 pub(crate) const MODEL: &str = "xiaomi.gateway.hub1";
 
+pub(crate) fn hub_identity(did: &str) -> HubIdentity {
+    let mut hash = Sha256::new();
+    hash.update(b"mijia-geek-mcp/hub/v1\0");
+    hash.update(MODEL.as_bytes());
+    hash.update([0]);
+    hash.update(did.as_bytes());
+    HubIdentity(hash.finalize().into())
+}
+
 pub struct WebSocketConnector {
     configured: Option<Url>,
     trusted: Option<Zeroizing<String>>,
@@ -236,12 +245,7 @@ impl WebSocketConnector {
         {
             return Err(Error::Conflict("cannot verify configured hub identity"));
         }
-        let mut hash = Sha256::new();
-        hash.update(b"mijia-geek-mcp/hub/v1\0");
-        hash.update(MODEL.as_bytes());
-        hash.update([0]);
-        hash.update(did.as_bytes());
-        Ok(Some(HubIdentity(hash.finalize().into())))
+        Ok(Some(hub_identity(did)))
     }
 
     async fn bind(&self, client: Arc<dyn Hub>) -> Result<Arc<dyn Hub>> {

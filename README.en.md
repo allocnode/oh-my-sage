@@ -24,6 +24,16 @@ Ask your assistant to check the sensor and the existing rule first. It can figur
 
 What you can automate depends on what Geek Mode exposes for each device. For the curtain rule, your assistant needs a way to set the opening percentage and check the position ten minutes later to see whether the curtains are closed.
 
+## 0.6.0 · Can the camera turn back to the door?
+
+> When the door opens, point the camera at it. Once the door has stayed closed for 30 seconds, turn back to the table. Did that happen last night?
+
+Ask the assistant to look up the camera's favorite positions. Some models have separate properties for the full list and the active position. Selecting a saved number leaves the other camera angles alone.
+
+The assistant can now compare individual properties, events and actions with Geek Mode cards and existing rules. A success entry in the log confirms that the command was accepted. Check a subsequent device report or the image to confirm where the camera ended up.
+
+[Scan your devices](docs/device-evidence.md#english) · [Optional local hub connection and variable cards](docs/native-mips.md#english)
+
 ## What can this device do in Geek Mode?
 
 > When I dim the study light to 15%, can you have the curtains close too?

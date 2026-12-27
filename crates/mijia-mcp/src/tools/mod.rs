@@ -2,6 +2,8 @@
 use mijia_rules::language::msg;
 use mijia_rules::localized_format;
 mod display;
+mod local;
+pub use local::{Binding, LocalHub};
 mod read;
 mod write;
 
@@ -39,6 +41,7 @@ pub struct Operations {
     models: Arc<dyn Models>,
     state: Arc<dyn State>,
     drafts: Drafts,
+    local: Option<Arc<dyn LocalHub>>,
     address: Option<String>,
     cache: Mutex<Option<Arc<Connected>>>,
 }
@@ -109,6 +112,7 @@ impl Operations {
             ids,
             address,
             drafts,
+            local: None,
             cache: Mutex::new(None),
         }
     }
@@ -233,6 +237,7 @@ impl Operations {
             | "mijia_graph_draft_commit"
             | "mijia_graph_draft_discard" => self.draft(name, &args).await,
             _ if contract.write => self.write(name, args).await,
+            "mijia_get_device" if args["local"] == true => self.local_evidence(&args).await,
             _ => self.read(name, &args).await,
         };
         let mut value = match outcome {

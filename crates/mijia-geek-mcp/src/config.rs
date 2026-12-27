@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 pub struct Gateway {
+    pub local: Option<crate::bootstrap::local::Configured>,
     pub automatic: Option<crate::account::Automatic>,
     pub address: Option<String>,
     pub connector: Option<WebSocketConnector>,
@@ -79,21 +80,22 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
         .map(gateway_url)
         .transpose()
         .map_err(|_| msg("GATEWAY_URL 无效", "invalid GATEWAY_URL"))?;
-    let connector = if env("MIJIA_LIVE_GATEWAY").as_deref() == Some("1") {
+    let live = env("MIJIA_LIVE_GATEWAY").as_deref() == Some("1");
+    let trusted = live.then(|| env("MIJIA_TRUSTED_HUB_DID")).flatten();
+    let connector = if live {
         Some(
-            WebSocketConnector::new(address.as_deref(), env("MIJIA_TRUSTED_HUB_DID")).map_err(
-                |_| {
-                    msg(
-                        "GATEWAY_URL 或 MIJIA_TRUSTED_HUB_DID 无效",
-                        "invalid GATEWAY_URL or MIJIA_TRUSTED_HUB_DID",
-                    )
-                },
-            )?,
+            WebSocketConnector::new(address.as_deref(), trusted.clone()).map_err(|_| {
+                msg(
+                    "GATEWAY_URL 或 MIJIA_TRUSTED_HUB_DID 无效",
+                    "invalid GATEWAY_URL or MIJIA_TRUSTED_HUB_DID",
+                )
+            })?,
         )
     } else {
         None
     };
     let gateway = Gateway {
+        local: crate::bootstrap::local::configure(&env, address.as_ref().and(trusted.as_deref()))?,
         automatic: crate::account::configured(&env, address.as_deref(), connector.is_some())?,
         address,
         connector,
@@ -123,6 +125,8 @@ fn service_settings(input: &str) -> Result<HashMap<&str, &str>, &'static str> {
                 | "MCP_AUTH_TOKEN"
                 | "MIJIA_LIVE_GATEWAY"
                 | "MIJIA_TRUSTED_HUB_DID"
+                | "MIJIA_MIPS_IDENTITY_DIR"
+                | "MIJIA_LOCAL_BRIDGE_FILE"
                 | "MIJIA_AUTO_LOGIN"
                 | "MIJIA_ACCOUNT_FILE"
         ) || settings.insert(name, value).is_some()
@@ -154,7 +158,8 @@ mod tests {
             Ok(Command::Stdio(Gateway {
                 address: None,
                 connector: None,
-                automatic: None
+                automatic: None,
+                local: None
             }))
         ));
         assert!(matches!(
@@ -164,7 +169,8 @@ mod tests {
                 Gateway {
                     address: None,
                     connector: None,
-                    automatic: None
+                    automatic: None,
+                    local: None
                 }
             ))
         ));
@@ -175,7 +181,8 @@ mod tests {
                 Gateway {
                     address: None,
                     connector: None,
-                    automatic: None
+                    automatic: None,
+                    local: None
                 }
             ))
         ));
@@ -190,10 +197,10 @@ mod tests {
         assert!(parse(&[], |key| (key == "GATEWAY_URL").then(|| "invalid".into())).is_err());
         let bare = |key: &str| (key == "GATEWAY_URL").then(|| "127.0.0.1:4321/".into());
         assert!(
-            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None,local:None})) if s=="http://127.0.0.1:4321")
         );
         assert!(
-            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None,local:None})) if s=="http://127.0.0.1:4321")
         );
         for bad in [
             "http:///missing",
@@ -211,7 +218,10 @@ mod tests {
             let env = |key: &str| match key {
                 "MIJIA_LIVE_GATEWAY" => Some(value.to_string()),
                 "GATEWAY_URL" => Some("http://test.invalid".into()),
-                "MIJIA_TRUSTED_HUB_DID" | "MIJIA_AUTO_LOGIN" => None,
+                "MIJIA_TRUSTED_HUB_DID"
+                | "MIJIA_AUTO_LOGIN"
+                | "MIJIA_MIPS_IDENTITY_DIR"
+                | "MIJIA_LOCAL_BRIDGE_FILE" => None,
                 other if other.starts_with("MCP_") => None,
                 _ => panic!("unexpected gateway setting"),
             };
