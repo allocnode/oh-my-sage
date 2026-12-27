@@ -345,3 +345,101 @@ test('provider rejection is never reported or persisted verbatim', async () => {
   expect(events.at(-1)?.type).toBe('error')
   expect(JSON.stringify([events, onMessages.mock.calls])).not.toContain(config.apiKey)
 })
+
+const local = { agent: 'codex' as const, model: '', apiKey: '', baseURL: '' }
+test.each(['codex', 'opencode', 'claude'] as const)(
+  'routes %s through the CLI without carrying API keys or hidden tool history',
+  async (agent) => {
+    invoke.mockResolvedValue('Hello')
+    const events = await send({
+      config: { ...config, agent, model: '' },
+      messages: [
+        { seq: 1, timestamp: '', role: 'user', content: 'earlier question' },
+        {
+          seq: 2,
+          timestamp: '',
+          role: 'assistant',
+          content: 'earlier reply',
+          toolCalls: [{ tool: 'get_graphs', args: {}, result: 'private-result', success: true }],
+        },
+        { seq: 3, timestamp: '', role: 'compressed', content: 'private-summary' },
+      ],
+    })
+    expect(events.at(-1)).toEqual({ type: 'complete', message: 'Hello' })
+    expect(invoke).toHaveBeenCalledTimes(1)
+    const [[cmd, args]] = invoke.mock.calls
+    expect(cmd).toEqual('agent_stream')
+    expect(args).toMatchObject({ agent, model: '' })
+    expect(args.prompt).toContain('earlier question')
+    expect(args.prompt).toContain('earlier reply')
+    expect(JSON.stringify(args)).not.toMatch(/private-|fixture-key|fixture.invalid|get_devices/)
+  },
+)
+
+test('CLI turns use the existing read policy and committed tool history', async () => {
+  invoke
+    .mockResolvedValueOnce(JSON.stringify({ tool: 'get_devices', args: {} }))
+    .mockResolvedValueOnce({ devices: [{ did: 'fixture-lamp' }] })
+    .mockResolvedValueOnce('One lamp')
+  const onMessages = vi.fn()
+  const events = await send({ config: local, allowReads: true, onMessages })
+  expect(events.map((e) => e.type)).toEqual(['tool_start', 'tool_result', 'thinking', 'complete'])
+  expect(invoke.mock.calls[1]).toEqual(['agent_read', { name: 'mijia_get_devices', args: {} }])
+  expect(invoke.mock.calls[2][1].prompt).toContain('fixture-lamp')
+  expect(onMessages.mock.lastCall?.[0].at(-1)).toMatchObject({
+    content: 'One lamp',
+    toolCalls: [{ tool: 'get_devices', success: true }],
+  })
+})
+
+test('a CLI-selected edit must pass the offline rehearsal before it can be attached', async () => {
+  const draft = example((zh) => zh)
+  const onDraft = vi.fn()
+  invoke
+    .mockResolvedValueOnce(
+      JSON.stringify({ tool: 'preview_delay', args: { node: 'wait', timeoutMs: 12000 } }),
+    )
+    .mockResolvedValueOnce({
+      execute: false,
+      complete: true,
+      before: { actions: [] },
+      after: { actions: [] },
+    })
+    .mockResolvedValueOnce('Rehearsed')
+  const events = await send({ config: local, draft, onDraft })
+  expect(events.at(-1)).toMatchObject({ type: 'complete', message: 'Rehearsed' })
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['agent_stream', 'compare_rules', 'agent_stream'])
+  expect(onDraft.mock.lastCall?.[0].after.nodes[1].props.timeout).toEqual(12000)
+  expect(draft.after.nodes[1].props?.timeout).toEqual(300000)
+})
+
+test.each([
+  '{"tool":"get_devices","args":{}}',
+  '{"tool":"mijia_delete_graph","args":{}}',
+  '{"tool":"read_skill_file","args":[]}',
+  '{"tool":"__proto__","args":{}}',
+  '{"tool":"read_skill_file"',
+])('refuses a malformed or unavailable CLI tool packet %s', async (packet) => {
+  invoke.mockResolvedValue(packet)
+  const events = await send({ config: local })
+  expect(events.at(-1)?.type).toEqual('error')
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['agent_stream'])
+})
+
+test('cancelling a CLI request calls the scoped native cancellation and ignores any later result', async () => {
+  const controller = new AbortController()
+  invoke.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(undefined)
+  const result = send({ config: local, signal: controller.signal })
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce())
+  controller.abort()
+  expect(await result).toEqual([])
+  expect(invoke.mock.calls[1]).toEqual(['cancel_stream', { id: invoke.mock.calls[0][1].id }])
+})
+
+test('a local CLI error neither exposes stderr nor silently falls back to the key provider', async () => {
+  invoke.mockRejectedValue(Error('private failure'))
+  const events = await send({ config: local })
+  expect(events.at(-1)).toMatchObject({ type: 'error', error: expect.stringContaining('本机助手') })
+  expect(JSON.stringify(events)).not.toContain('private')
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['agent_stream'])
+})

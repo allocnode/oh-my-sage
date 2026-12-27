@@ -81,6 +81,35 @@ pub fn parse(
 }
 
 fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &'static str> {
+    let mut waiting = false;
+    let binding = if env("MIJIA_USE_SETUP").as_deref() == Some("1") {
+        let invalid = msg(
+            "安装向导需独立账号目录和自动登录，不能覆盖手工配置的中枢",
+            "Setup requires a private account path, live mode and auto-login without a manual hub pin",
+        );
+        if env("MIJIA_LIVE_GATEWAY").as_deref() != Some("1")
+            || env("MIJIA_AUTO_LOGIN").as_deref() != Some("1")
+            || ["GATEWAY_URL", "MIJIA_TRUSTED_HUB_DID"]
+                .iter()
+                .any(|k| env(k).is_some_and(|v| !v.trim().is_empty()))
+        {
+            return Err(invalid);
+        }
+        let path = env("MIJIA_ACCOUNT_FILE").ok_or(invalid)?;
+        let pin = crate::account::binding(std::path::Path::new(&path)).map_err(|_| invalid)?;
+        waiting = pin.is_none();
+        pin
+    } else {
+        None
+    };
+    // Do not enable a live connector until the user has chosen a specific
+    // cloud-verified hub. Restart just this instance after first pairing.
+    let env = |key: &str| match (key, &binding) {
+        ("MIJIA_LIVE_GATEWAY" | "MIJIA_AUTO_LOGIN", None) if waiting => Some("0".to_owned()),
+        ("GATEWAY_URL", Some((_, ip))) => Some(format!("http://{ip}")),
+        ("MIJIA_TRUSTED_HUB_DID", Some((did, _))) => Some(did.clone()),
+        _ => env(key),
+    };
     let address = env("GATEWAY_URL")
         .filter(|s| !s.trim().is_empty())
         .as_deref()
@@ -102,13 +131,13 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
         None
     };
     let gateway = Gateway {
-        local: crate::bootstrap::local::configure(&env, address.as_ref().and(trusted.as_deref()))?,
-        automatic: crate::account::configured(&env, address.as_deref(), connector.is_some())?,
+        local: crate::bootstrap::local::configure(env, address.as_ref().and(trusted.as_deref()))?,
+        automatic: crate::account::configured(env, address.as_deref(), connector.is_some())?,
         address,
         connector,
     };
     if http || env("MCP_TRANSPORT").is_some_and(|v| v.eq_ignore_ascii_case("http")) {
-        return Ok(Command::Http(Options::parse(env)?, gateway));
+        return Ok(Command::Http(Options::parse_with_setup(env)?, gateway));
     }
     Ok(Command::Stdio(gateway))
 }
@@ -135,6 +164,7 @@ fn service_settings(input: &str) -> Result<HashMap<&str, &str>, &'static str> {
                 | "MIJIA_MIPS_IDENTITY_DIR"
                 | "MIJIA_LOCAL_BRIDGE_FILE"
                 | "MIJIA_AUTO_LOGIN"
+                | "MIJIA_USE_SETUP"
                 | "MIJIA_ACCOUNT_FILE"
         ) || settings.insert(name, value).is_some()
         {
@@ -226,6 +256,8 @@ mod tests {
                 "MIJIA_LIVE_GATEWAY" => Some(value.to_string()),
                 "GATEWAY_URL" => Some("http://test.invalid".into()),
                 "MIJIA_TRUSTED_HUB_DID"
+                | "MIJIA_USE_SETUP"
+                | "OH_MY_SAGE_SETUP"
                 | "MIJIA_AUTO_LOGIN"
                 | "MIJIA_MIPS_IDENTITY_DIR"
                 | "MIJIA_LOCAL_BRIDGE_FILE" => None,

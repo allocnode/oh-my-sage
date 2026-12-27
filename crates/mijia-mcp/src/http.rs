@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::Handler;
+mod provision;
+pub use provision::AccountSetup;
 
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
 pub type Transport = StreamableHttpService<Handler, LocalSessionManager>;
@@ -50,6 +52,7 @@ fn make_transport(
 }
 
 pub struct Options {
+    provisioning: Option<provision::Enrollment>,
     host: String,
     port: u16,
     hosts: Vec<String>,
@@ -186,6 +189,7 @@ impl Options {
             }
         }
         Ok(Self {
+            provisioning: None,
             host,
             port,
             hosts,
@@ -357,12 +361,22 @@ async fn health(State(shared): State<Arc<Shared>>) -> impl IntoResponse {
 }
 
 pub fn router(handler: Handler, options: Options, stop: CancellationToken) -> Router {
+    build_router(handler, options, stop, None)
+}
+
+fn build_router(
+    handler: Handler,
+    options: Options,
+    stop: CancellationToken,
+    setup: Option<AccountSetup>,
+) -> Router {
     let transport = make_transport(
         handler.clone(),
         options.hosts.clone(),
         options.idle,
         stop.clone(),
     );
+    let extra = provision::routes(&options, setup, stop.clone());
     Router::new()
         .route("/healthz", get(health))
         .route("/mcp", any(dispatch))
@@ -372,6 +386,7 @@ pub fn router(handler: Handler, options: Options, stop: CancellationToken) -> Ro
             handler,
             stop,
         }))
+        .merge(extra)
 }
 
 pub async fn serve(
@@ -388,18 +403,29 @@ pub async fn serve_with_startup(
     shutdown: impl Future<Output = ()> + Send + 'static,
     ready: impl FnOnce() + Send,
 ) -> std::io::Result<()> {
+    serve_managed(handler, options, shutdown, ready, None).await
+}
+
+pub async fn serve_managed(
+    handler: Handler,
+    options: Options,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    ready: impl FnOnce() + Send,
+    setup: Option<AccountSetup>,
+) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(options.address()).await?;
     let address = listener.local_addr()?;
     if options.host == "localhost" && !address.ip().is_loopback() {
         return Err(std::io::Error::other("invalid loopback address"));
     }
     let token = CancellationToken::new();
-    let app = router(handler, options, token.clone());
+    let _publication = provision::publish(&options);
+    let app = build_router(handler, options, token.clone(), setup);
     eprintln!("mijia-geek-mcp listening on {address}/mcp");
     ready();
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            shutdown.await;
+            tokio::select! { _=shutdown => (), _=token.cancelled()=>() }
             token.cancel();
         })
         .await

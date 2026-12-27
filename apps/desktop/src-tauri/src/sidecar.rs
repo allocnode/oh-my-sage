@@ -1,4 +1,4 @@
-//! One offline, loopback-only helper. The webview never chooses a program,
+//! One loopback-only helper, ephemeral or managed. The webview never chooses a program,
 //! supplies arguments, sees the temporary token or reads the child's logs.
 use std::{
     io::{BufRead, BufReader, Read},
@@ -14,7 +14,7 @@ use crate::{Reply, UNAVAILABLE};
 
 struct Process {
     child: Child,
-    _state: TempDir,
+    _state: Option<TempDir>,
 }
 
 impl Drop for Process {
@@ -38,7 +38,11 @@ impl Local {
         self.process().take();
     }
 
-    pub fn spawn(&self, token: &str) -> Reply<oneshot::Receiver<String>> {
+    pub fn spawn(
+        &self,
+        token: &str,
+        profile: Option<&std::path::Path>,
+    ) -> Reply<oneshot::Receiver<String>> {
         let mut current = self.process();
         if current.is_some() {
             return Err(UNAVAILABLE);
@@ -46,7 +50,15 @@ impl Local {
         let executable = std::env::current_exe()
             .map_err(|_| UNAVAILABLE)?
             .with_file_name(format!("mijia-geek-mcp{}", std::env::consts::EXE_SUFFIX));
-        let state = tempfile::tempdir().map_err(|_| UNAVAILABLE)?;
+        let state = if profile.is_none() {
+            Some(tempfile::tempdir().map_err(|_| UNAVAILABLE)?)
+        } else {
+            None
+        };
+        let dir = profile
+            .or_else(|| state.as_ref().map(TempDir::path))
+            .ok_or(UNAVAILABLE)?;
+        std::fs::create_dir_all(dir).map_err(|_| "account_storage")?;
         let mut command = Command::new(executable);
         let language = match mijia_service::language::current() {
             mijia_service::language::Language::Chinese => "zh",
@@ -55,16 +67,38 @@ impl Local {
         command
             .env_clear()
             .env("OH_MY_SAGE_LANG", language)
-            .env("OH_MY_SAGE_STATE_DIR", state.path())
+            .env("OH_MY_SAGE_STATE_DIR", dir.join("state"))
             .env("MCP_HTTP_HOST", "127.0.0.1")
             .env("MCP_HTTP_PORT", "0")
             .env("MCP_AUTH_TOKEN", token)
             .env("MIJIA_LIVE_GATEWAY", "0")
             .arg("--http")
-            .current_dir(state.path())
+            .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        if profile.is_some() {
+            command
+                .env("OH_MY_SAGE_SETUP", "1")
+                .env("MIJIA_USE_SETUP", "1")
+                .env("MIJIA_LIVE_GATEWAY", "1")
+                .env("MIJIA_AUTO_LOGIN", "1")
+                .env("MIJIA_ACCOUNT_FILE", dir.join("account").join("mijia.json"));
+            for key in [
+                "HOME",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "PATH",
+                "LANG",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

@@ -40,6 +40,8 @@ use zeroize::Zeroizing;
 
 use mijia_service::{Error, ports::LoginCode};
 
+pub mod enroll;
+
 const LOGIN: &str = "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=xiaomiio";
 const API: &str = "https://api.io.mi.com/app";
 const LIST: &str = "/v2/home/device_list_page";
@@ -49,19 +51,26 @@ const CLOUD: &str = "Xiaomi cloud request failed";
 
 type CloudResult<T> = Result<T, &'static str>;
 
+fn client(agent: &'static str, timeout: Duration) -> CloudResult<Client> {
+    // Check all redirects ourselves. In particular, never forward passToken.
+    Client::builder()
+        .user_agent(agent)
+        .https_only(true)
+        .redirect(Policy::none())
+        .no_proxy()
+        .timeout(timeout)
+        .build()
+        .map_err(|_| NETWORK)
+}
+
 async fn authorized(account: &str, pass_token: &str) -> CloudResult<(Client, Auth)> {
     if !decimal_id(account) || !cookie_value(pass_token) {
         return Err(AUTH);
     }
-    // Check all redirects ourselves. In particular, never forward passToken.
-    let client = Client::builder()
-        .user_agent(concat!("mijia-geek-mcp/", env!("CARGO_PKG_VERSION")))
-        .https_only(true)
-        .redirect(Policy::none())
-        .no_proxy()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| NETWORK)?;
+    let client = client(
+        concat!("mijia-geek-mcp/", env!("CARGO_PKG_VERSION")),
+        Duration::from_secs(15),
+    )?;
     let auth = login(&client, account, pass_token).await?;
     Ok((client, auth))
 }
@@ -81,6 +90,14 @@ struct Device {
     did: Option<String>,
     model: Option<String>,
     localip: Option<String>,
+    #[serde(default)]
+    name: serde_json::Value,
+    #[serde(default)]
+    home_name: serde_json::Value,
+    #[serde(default, rename = "homeName")]
+    alternate_home: serde_json::Value,
+    #[serde(default)]
+    home_id: serde_json::Value,
     #[serde(rename = "isOnline", default)]
     online: serde_json::Value,
 }
@@ -605,12 +622,7 @@ fn cloud_failure(reason: &'static str) -> Error {
     }
 }
 
-/// Request one fresh code through the signed-in owner's account. A returned
-/// code can only be consumed by the existing hub connector. Never cache it.
-pub async fn gateway_code(raw: &[u8], did: &str, ip: Ipv4Addr) -> mijia_service::Result<LoginCode> {
-    if !ip.is_private() || !(5..=18).contains(&did.len()) || !decimal_id(did) {
-        return Err(Error::Invalid("pinned gateway"));
-    }
+async fn inventory(raw: &[u8]) -> mijia_service::Result<(Client, Auth, Devices)> {
     let account: Account<'_> = serde_json::from_slice(raw)
         .map_err(|_| Error::Invalid("private Xiaomi Home account file"))?;
     let (client, auth) = authorized(account.account, account.pass_token)
@@ -620,6 +632,16 @@ pub async fn gateway_code(raw: &[u8], did: &str, ip: Ipv4Addr) -> mijia_service:
         .request(&client, LIST, "{}")
         .await
         .map_err(cloud_failure)?;
+    Ok((client, auth, devices))
+}
+
+/// Request one fresh code through the signed-in owner's account. A returned
+/// code can only be consumed by the existing hub connector. Never cache it.
+pub async fn gateway_code(raw: &[u8], did: &str, ip: Ipv4Addr) -> mijia_service::Result<LoginCode> {
+    if !ip.is_private() || !(5..=18).contains(&did.len()) || !decimal_id(did) {
+        return Err(Error::Invalid("pinned gateway"));
+    }
+    let (client, auth, devices) = inventory(raw).await?;
     verify_hub(&devices, did, ip)?;
     // Keep the RPC and its request shape fixed. No user-selected method or URL.
     let params = r#"{"method":"miIO.get_central_link_passcode","params":"{}"}"#;

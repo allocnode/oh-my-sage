@@ -1,22 +1,57 @@
-# 桌面版构建与发布
+# Oh My Sage 桌面试用版 · 0.8.0 Preview 4
 
-只想试用时，在 GitHub Actions 打开 **Desktop packages** 的构建记录，下载对应的 `desktop-<平台>` 和 `desktop-checksums`，解压后按下文校验。各平台完成后即可单独下载，校验文件在本次选中的平台全部成功后生成。预览产物保留 7 天。
+[English](#desktop-preview) · [NAS 离线导入](#offline-image) · [本地开发](#本地开发)
 
-## 从一句话到一份草稿
+本次只在 `preview/0.8.0-desktop` 分支试用，不发正式版。在 [Desktop packages](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) 找到该分支带安装包的成功构建，下载对应的 `desktop-<平台>` 和 `desktop-checksums`，解压后[核对 SHA256](#签名与校验)。文件保留 7 天。Windows 包未签名，macOS 包只有临时签名且未经公证，系统可能提示无法验证开发者。
 
-1. 打开安装好的应用，选择「试试走廊灯预演」。这一步完全离线。切换「预计指令」和「执行过程」核对延时卡片被第二次触发时的表现。
-2. 回到对话，点击「设置模型」，填入兼容 OpenAI Chat Completions 的服务地址、模型名和所需密钥。地址填到版本号，例如 `http://127.0.0.1:1234/v1`。模型要支持工具调用和流式响应。应用不提供模型或订阅。
-3. 在预演里点「在对话中讨论」，试着问「把延时改成四分钟，第二个人走过后，几点会关灯？」。助手可以生成草稿、修订整条规则或只调整延时。点击回复下方的「对比修改」查看时间线。
-4. 想查看真实规则，在「服务与 Agent」连接已登录的 Oh My Sage 服务，使用其 `/mcp` 地址和访问令牌。服务端仍负责登录。临时本机服务仅供测试启动和停止，不能替代已登录的服务。旧服务可能缺少设备接口证据。「本机工具」仅检测安装情况，不修改现有配置。
-5. 用「自动化」选取单条规则，或在「规则预演」导入 JSON。保存时选「另存为」，文件包含原图、候选图和测试场景。退出前请保存需要保留的修改。
+## 第一次打开
 
-家庭查询默认关闭。可单独分享当前草稿，或允许模型使用规则、设备、变量和日志查询。模型能看到本次发送的对话内容以及获准访问的数据。只有选择自己信任的服务时才开启。访问令牌、模型密钥都只在内存使用。默认退出即清除对话，手动打开「在本机保留对话」后，历史和工具结果会以明文存到当前设备。关闭会清空已保存的历史。
+安装包自带服务，无需另装 Node.js 或网页。想先看效果，可以离线试试走廊灯预演。
 
-## 桌面与原有入口
+1. **选运行位置。** 应用会先找已有服务。第一次用选「在本机运行」。有系统托盘时，关窗口后本机服务可以继续运行，托盘菜单可彻底退出。可选「登录电脑后自动启动」。想关机后多台电脑仍能共用登录，选「安装到 NAS」。已经写进中枢的原生规则一直由中枢执行。
+2. **登录米家。** 需中国大陆账号和已开启极客版的主中枢。用米家 App 扫码确认，或只在小米官网输入短信验证码。核对家庭和主中枢后点连接。登录状态保留在运行服务的电脑或 NAS 上。
+3. **选助手。** 可直接用已经登录的 Codex、OpenCode 或 Claude Code 命令行，用量计入原账号，无需另填密钥。也可以配置支持流式响应和工具调用的 OpenAI 兼容接口，或跳过助手。选一条自动化，点「在对话中讨论」，修改后在本机预演、另存 JSON。试用版不会下发草稿、启停规则或控制设备。
 
-桌面程序直接加载本地界面。Tauri 负责窗口、文件选择、模型请求和内置服务。网页与桌面共用同一套对话引擎、上下文压缩与工具定义，运行环境分别提供网络和会话存储。桌面只开放指定的查询与校验工具，由 Rust 再检查一遍。规则计算与 CLI 共用 `mijia-rules`。
+**隐私。** 家庭查询默认关闭，可以只分享附加的草稿。开启后助手可查询设备、规则、变量和日志。助手及其模型服务商可能收到并保留对话和获准分享的数据。启用「在本机保留对话」会以明文保存对话及工具结果，关闭后清除已保存的历史。
 
-安装包不需要 Node.js、Next.js 服务器或单独的网页。旧的网页入口继续兼容原有部署，桌面程序不会导入网页密钥、接管旧会话或替换现有服务。试用阶段不下发修改，不启停真实规则，不控制设备。
+登录页的[米家 App 图标](https://app.mi.com/details?id=com.xiaomi.smarthome)来自小米应用商店，仅用于识别扫码应用，权利归原权利人所有。
+
+## 安装到 NAS
+
+需要 Linux x64 或 ARM64、Docker 和 Compose。请核对 NAS 的内网 IPv4 地址。**桌面与 NAS 之间使用明文 HTTP，只在可信家庭网络中使用，别把端口开放到公网。**
+
+- **SSH 安装。** 电脑需有 OpenSSH。先核对主机指纹，再用可直接运行 Docker、能写入主目录的 NAS 账号。可用密码、密钥或 SSH Agent。安装器不保存 SSH 密码，会选择空闲端口、新建独立项目和数据卷，启动后自动配对。
+- **导入 Compose 文件。** 选择空闲端口，保存 `compose.yml`，在 NAS 容器管理器里新建项目并导入。等容器健康后，回到桌面点「已启动，连接 NAS」。文件含一次性配对码，请妥善保管。拉不到镜像时先[离线导入](#offline-image)。
+- **再连一台电脑。** 在已连接的电脑打开「服务与 Agent」→「配对新电脑」。新电脑选择发现的服务或手动输入地址，5 分钟内使用一次性配对码。旧服务仍可用原来的地址和令牌。
+
+## Desktop preview
+
+Preview 4 is available on the `preview/0.8.0-desktop` branch only. There is no GitHub Release. Find a successful [Desktop packages](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) run with installers for that branch. Download `desktop-<platform>` and `desktop-checksums` within seven days. Extract both and compare the installer’s SHA256 with `SHA256SUMS`. Windows packages are unsigned. macOS packages have an ad hoc signature without notarization.
+
+1. **Choose where to run.** The app looks for existing services first. **Run locally** uses the bundled service. On systems with a tray, you can close the window and quit later from the tray. Launch at sign-in is optional. **Install on NAS** keeps the service available when your computer is off. Existing hub automations run on the hub.
+2. **Sign in.** Use a mainland China Xiaomi account and a supported main hub with Geek mode enabled. Scan with Xiaomi Home or enter the SMS code only on Xiaomi’s website. Check the home and hub before connecting. The session stays on the computer or NAS running the service.
+3. **Choose an assistant.** A signed-in Codex, OpenCode or Claude Code CLI uses its existing account and quota. No additional key is needed. You can also use an OpenAI-compatible endpoint with streaming and tool calls, or skip this step. Select an automation and choose **Discuss**. Simulate changes and save a local JSON draft. The preview cannot deploy drafts, toggle rules or control devices.
+
+**Privacy.** Home queries are off by default. Share just the attached draft, or allow queries about devices, rules, variables and logs. Assistants and model providers may receive and retain chats and shared data. **Remember chats on this device** saves chats and tool results in plain text. Turning it off clears saved history.
+
+### Install on NAS
+
+Use a Linux x64 or ARM64 NAS with Docker and Compose. Verify its private IPv4 address. **Desktop traffic to the NAS uses unencrypted HTTP. Only use a trusted home network. Never expose the port to the internet.**
+
+- **SSH.** Install OpenSSH on the computer. Verify the NAS fingerprint and use an account with a writable home directory and direct Docker access. Use a password, key or SSH agent. The installer does not save SSH passwords. It picks a free port, creates a separate project and volumes, and pairs automatically.
+- **Import Compose file.** Pick a free port and save `compose.yml`. Import it as a new project in the NAS container manager. Once healthy, choose **Pair NAS** in the app. Keep the file private. It contains a one-time code. If the image is unavailable, [import it offline](#offline-image) first.
+- **Pair another computer.** On the connected computer, open **Services & agents → Pair another computer**. On the new computer, select the discovered service or enter its address and use the one-time code within five minutes. Older servers still accept the original endpoint and token.
+
+## Offline image
+
+如果无权读取或无法拉取 `ghcr.io/allocnode/oh-my-sage:0.8.0-preview.4`，从 [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml) 的同版本构建下载 `nas-linux-amd64` 或 `nas-linux-arm64`。解压到 NAS，在该目录校验并载入镜像，再按上文安装。ARM64 请把下面的 `amd64` 换成 `arm64`。
+
+If the preview image is private or unreachable, download the matching `nas-linux-amd64` or `nas-linux-arm64` artifact from [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml). Extract the ZIP on the NAS and run these commands there before installing. Replace `amd64` with `arm64` on ARM64.
+
+```sh
+image=oh-my-sage_0.8.0-preview.4_linux-amd64.tar.gz
+sha256sum -c "$image.sha256" && docker load -i "$image"
+```
 
 ## 本地开发
 
@@ -54,9 +89,10 @@ npm --prefix apps/desktop run tauri -- build --bundles nsis,msi -- --locked
 | `linux-arm64` | Linux ARM64 | DEB、RPM、AppImage |
 
 - 推送到 `preview/0.8.0-desktop` 时默认只检查版本、打包脚本和前端。最后一条提交信息含 `[desktop-win]` 时只打 Windows x64 包，含 `[desktop-build]` 时打全部 12 个包。
+- 上游试用分支最后一条提交信息含 `[nas-build]` 时，[desktop-nas.yml](../.github/workflows/desktop-nas.yml) 会分别构建、测试并归档两个架构的 NAS 镜像，再推送到 GHCR 的试用版标签，不更新 `latest`。
 - 工作流进入默认分支后，可在 **Desktop packages → Run workflow** 选择表中任一平台或 `all`。该入口不发布 npm 包或 GitHub Release。
 - [release.yml](../.github/workflows/release.yml) 调用全部六个平台。推送与源码版本一致的正式标签（如 `v0.8.0`）会触发发布。手动运行 **Release** 默认只演练，补发需选择已有正式标签并启用 `publish`。分支和带预发布后缀的标签不能发布。
-- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。预览版 `0.8.0-preview.1` 采用 `0.8.0.1`。正式发布会复核 12 个安装包的文件名和散列值，复用原 npm 可信发布流程，再把安装包和 `SHA256SUMS` 放进同一个 GitHub Release。
+- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。预览版 `0.8.0-preview.4` 采用 `0.8.0.4`。正式发布会复核 12 个安装包的文件名和散列值，复用原 npm 可信发布流程，再把安装包和 `SHA256SUMS` 放进同一个 GitHub Release。
 
 ## 签名与校验
 

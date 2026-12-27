@@ -1,0 +1,116 @@
+name: Desktop NAS preview
+
+on:
+  push:
+    branches: [preview/0.8.0-desktop]
+
+permissions:
+  contents: read
+
+# Only one preview can update this tag at a time.
+concurrency:
+  group: ${{ contains(github.event.head_commit.message, '[nas-build]') && 'nas-preview-4' || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/allocnode/oh-my-sage
+  VERSION: 0.8.0-preview.4
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'allocnode/oh-my-sage' &&
+      github.ref == 'refs/heads/preview/0.8.0-desktop' &&
+      contains(github.event.head_commit.message, '[nas-build]')
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate installer and pairing checks
+        run: |
+          python3 -I tests/desktop/nas-workflow.py
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/$ARCH"
+      - name: Build native Rust service
+        run: |
+          docker build --target native --platform "linux/$ARCH" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --tag "$IMAGE:$VERSION" .
+      - name: Test fresh install, pairing and restart with no network or account
+        run: python3 -I scripts/desktop-nas.py "$IMAGE:$VERSION" "$ARCH"
+      - name: Export the tested image for offline installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/nas
+          cd dist/nas
+          archive="oh-my-sage_${VERSION}_linux-${ARCH}.tar.gz"
+          docker image save "$IMAGE:$VERSION" | gzip -n > "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nas-linux-${{ matrix.arch }}
+          path: dist/nas/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nas-linux-*
+          merge-multiple: true
+          path: images
+      - name: Assemble exactly the two tested images without rebuilding
+        working-directory: images
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends podman
+          fi
+          index="localhost/oh-my-sage-index:$VERSION"
+          sudo podman manifest create "$index"
+          for arch in amd64 arm64; do
+            archive="oh-my-sage_${VERSION}_linux-${arch}.tar.gz"
+            sha256sum --check "$archive.sha256"
+            sudo podman load --input "$archive"
+            local_image="localhost/oh-my-sage-test:${arch}"
+            sudo podman tag "$IMAGE:$VERSION" "$local_image"
+            test "$(sudo podman image inspect --format '{{.Os}}/{{.Architecture}}' "$local_image")" = "linux/$arch"
+            sudo podman manifest add "$index" "containers-storage:$local_image"
+          done
+          sudo podman manifest inspect "$index" |
+            jq -e '[.manifests[].platform | (.os + "/" + .architecture)] | sort == ["linux/amd64","linux/arm64"]'
+      - name: Push only the NAS preview tag
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth="$RUNNER_TEMP/nas-preview-auth.json"
+          printf '%s' "$GHCR_TOKEN" | sudo podman login --authfile "$auth" \
+            --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          sudo podman manifest push --authfile "$auth" --all \
+            "localhost/oh-my-sage-index:$VERSION" "docker://$IMAGE:$VERSION"

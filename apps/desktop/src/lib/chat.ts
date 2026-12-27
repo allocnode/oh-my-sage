@@ -12,8 +12,9 @@ import { nativeAgentTools } from '../../../../src/server/ai/native-tools'
 import { delay, parseGraph, parseScenario, type Draft } from './model'
 import { native } from './native'
 import { guideTools } from './guide'
+import { agentModel, type LocalAgent } from './agent'
 
-export type ChatConfig = ModelConfig & { contextTokens?: number }
+export type ChatConfig = ModelConfig & { contextTokens?: number; agent?: LocalAgent }
 export type ChatMessage = SessionMessage
 export type ChatEvent = AgentOutput
 
@@ -316,14 +317,16 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatEven
       locale,
       model: () =>
         checkedModel(
-          createModel(
-            {
-              baseURL: 'https://desktop.invalid/v1',
-              apiKey: 'desktop',
-              model: config.model,
-            },
-            transport(config, turn.signal),
-          ),
+          config.agent
+            ? agentModel(config.agent, config.model, turn.signal)
+            : createModel(
+                {
+                  baseURL: 'https://desktop.invalid/v1',
+                  apiKey: 'desktop',
+                  model: config.model,
+                },
+                transport(config, turn.signal),
+              ),
         ),
       temperature: config.temperature,
       contextTokens: config.contextTokens,
@@ -342,9 +345,13 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatEven
         locale === 'zh' ? '用中文回答，保留设备名称和 ID。' : 'Reply in English, preserving names and IDs.',
       ].join('\n'),
       formatError: () =>
-        locale === 'zh'
-          ? '模型请求失败，请检查模型地址、密钥和工具调用支持。'
-          : 'Check the model endpoint, API key and tool calling support.',
+        config.agent
+          ? locale === 'zh'
+            ? '本机助手未完成回复。请确认命令行已安装、已登录并支持受限模式，或选择其他助手。'
+            : 'The local agent could not complete this turn. Check the CLI version, sign-in and restricted mode, or choose a different agent.'
+          : locale === 'zh'
+            ? '模型请求失败，请检查模型地址、密钥和工具调用支持。'
+            : 'Check the model endpoint, API key and tool calling support.',
     })
     agent.setSession('desktop')
     for await (const event of agent.run(message, { abortSignal: turn.signal })) {

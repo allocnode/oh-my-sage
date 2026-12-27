@@ -47,7 +47,9 @@ export type Comparison = {
   execute: false
 }
 export type Service = {
+  platform?: 'fnos' | 'synology'
   mode: 'offline' | 'local' | 'shared'
+  managed?: boolean
   endpoint?: string
   connected: boolean
   responsive: boolean
@@ -77,7 +79,36 @@ export type Evidence = {
   unconfirmedCards?: string[]
   stored?: unknown[]
 }
-export type Agents = { cli: boolean; agents: Array<{ id: string; installed: boolean; skill: boolean }> }
+export type Agents = {
+  cli: boolean
+  agents: Array<{ id: string; installed: boolean; skill: boolean; callable?: boolean }>
+}
+export type Target = {
+  host: string
+  port: number
+  user: string
+  fingerprint: string
+  password?: string
+  keyPath?: string
+}
+export type Plan = {
+  project: string
+  endpoint: string
+  pairCode: string
+  yaml?: string
+  platform?: Service['platform']
+}
+export type Hub = { did: string; name: string; home?: string; ip: string; model: string; online: boolean }
+export type Login = {
+  status: string
+  error?: string
+  attempt?: string
+  qr?: string
+  expiresIn?: number
+  hubs?: Hub[]
+  code?: string
+}
+export type Probe = { arch: string; docker: string; compose: string; imageReady: boolean; port: number }
 export const pretty = (input: unknown) => JSON.stringify(input, null, 2)
 export const maxBytes = 8 * 1024 * 1024
 export const mins = 60000

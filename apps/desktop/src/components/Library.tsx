@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Cable, Server, Blocks, Search, RefreshCw, ArrowUpRight, ChevronRight, PlugZap } from 'lucide-react'
 import { toast } from 'sonner'
+import { Switch } from './ui/switch'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Sheet } from './Fields'
+import { savedKey, setupKey } from './Welcome'
 import { native } from '@/lib/native'
 import {
   draftFrom,
@@ -18,186 +20,219 @@ import {
 } from '@/lib/model'
 
 export function serviceName(t: Text, s: Service) {
-  if (s.mode === 'offline') return t('未连接服务', 'Not connected')
-  if (s.unavailable) return t('服务无响应', 'Service unavailable')
-  if (!s.connected && s.autoLogin === 'pending') return t('等待中枢登录', 'Waiting for hub login')
-  if (!s.connected) return t('中枢未登录', 'Hub signed out')
-  return s.responsive ? t('中枢已连接', 'Hub connected') : t('中枢无响应', 'Hub unavailable')
-}
-function loginStatus(t: Text, s: Service) {
-  switch (s.autoLogin) {
-    case 'active':
-      return t('自动登录已启用', 'Automatic login active')
-    case 'paused':
-      return t('自动登录已暂停', 'Automatic login paused')
-    case 'stopped':
-      return t('自动登录已停止', 'Automatic login stopped')
-    case 'pending':
-      return s.retryAfterSeconds == null
-        ? t('正在自动登录', 'Signing in automatically')
-        : t('预计 ' + s.retryAfterSeconds + ' 秒后重试', 'Retry in about ' + s.retryAfterSeconds + ' s')
-  }
+  if (s.mode === 'offline') return t('开始连接米家', 'Connect Xiaomi Home')
+  if (s.unavailable) return t('暂时无法连接', 'Connection lost')
+  if (!s.connected)
+    return s.autoLogin === 'pending' ? t('正在连接中枢', 'Reconnecting') : t('登录米家', 'Sign in to Xiaomi')
+  if (!s.responsive) return t('中枢未响应', 'Hub unavailable')
+  return s.mode === 'local'
+    ? t('本机 · 已连接', 'Local · Connected')
+    : t('家庭服务 · 已连接', 'Home · Connected')
 }
 export function Connections({
   t,
   s,
   update,
   locked,
+  setup,
+  model,
 }: {
   t: Text
   s: Service
   update: (v: Service) => void
   locked: boolean
+  setup: () => void
+  model: () => void
 }) {
   const [agents, show] = useState<Agents>()
-  const [busy, setBusy] = useState(false)
-  const [url, setUrl] = useState('')
-  const [key, setKey] = useState('')
+  const [busy, wait] = useState(false)
+  const [startup, boot] = useState(false)
+  const [code, setCode] = useState('')
+  const [saved, remember] = useState(localStorage.getItem(setupKey) === 'nas')
   const detect = () => {
     native
       .agents()
       .then(show)
-      .catch(() => toast.error(t('无法检测本机工具', 'Could not detect local tools')))
+      .catch(() => {})
   }
-  useEffect(detect, [t])
-  async function act(f: () => Promise<Service>) {
-    setBusy(true)
+  useEffect(() => {
+    detect()
+    void native
+      .startup()
+      .then(boot)
+      .catch(() => {})
+  }, [])
+  const local = s.mode === 'local'
+  async function action(f: () => Promise<void>) {
+    wait(true)
     try {
-      update(await f())
-      setKey('')
-      toast.dismiss('connection-error')
-    } catch (e) {
-      // Preserve the profile so a failed check can be retried or disconnected.
-      if (f === native.status)
-        update({ mode: s.mode, endpoint: s.endpoint, connected: false, responsive: false, unavailable: true })
-      toast.error(errorLabel(t, e), { id: 'connection-error' })
+      await f()
+    } catch {
+      toast.error(t('没有完成，请检查连接与权限。', 'Check connection and permissions.'))
     } finally {
-      setBusy(false)
+      wait(false)
     }
   }
   return (
     <div className="page slim">
-      <h1>{t('连接米家中枢', 'Connect your hub')}</h1>
-      <p className="subtle">
-        {t(
-          '家里已有 Oh My Sage 服务，可以直接复用它的登录。',
-          'Use an existing Oh My Sage service to reuse its hub login.',
-        )}
-      </p>
-      <fieldset disabled={busy || locked} className="settings">
+      <h1>{t('服务与 Agent', 'Services & agents')}</h1>
+      <fieldset className="settings stack" disabled={locked || busy}>
+        <h2>
+          <PlugZap />
+          {serviceName(t, s)}
+        </h2>
         {s.mode === 'offline' ? (
           <>
-            <h2>
-              <Cable />
-              {t('连接已有服务', 'Existing service')}
-            </h2>
-            <form
-              className="stack"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void act(() => native.connect(url.trim(), key))
-              }}
-            >
-              <label>
-                {t('服务地址', 'Service URL')}
-                <Input
-                  type="url"
-                  required
-                  placeholder="https://example.org/mcp"
-                  value={url}
-                  onChange={(e) => {
-                    setUrl(e.target.value)
-                    setKey('')
-                  }}
-                />
-              </label>
-              <label>
-                {t('访问令牌（仅本次）', 'Access token for this session')}
-                <Input
-                  type="password"
-                  autoComplete="off"
-                  value={key}
-                  onChange={(e) => setKey(e.target.value)}
-                  placeholder={t('服务未设令牌时留空', 'Optional if the service allows it')}
-                />
-              </label>
-              <div className="end">
-                <Button disabled={!url.trim()}>
-                  {busy ? t('正在连接…', 'Connecting…') : t('连接', 'Connect')}
-                </Button>
-              </div>
-            </form>
-            <hr />
-            <h2>
-              <Server />
-              {t('临时本机服务', 'Temporary service')}
-            </h2>
-            <p className="subtle">
+            <div className="subtle">
               {t(
-                '只用于检查内置 MCP 能否启动。仅本机可访问，不登录中枢，退出应用即停止。',
-                'Check that the bundled MCP server starts. Loopback only, no hub login. Stops on exit.',
+                '在电脑上运行，或连接到 NAS。引导会帮你完成安装和登录。',
+                'Run locally or on your NAS. The guide covers installation and sign-in.',
               )}
-            </p>
-            <Button variant="outline" onClick={() => act(native.start)}>
-              {t('在本机启动', 'Start locally')}
-            </Button>
+            </div>
+            <Button onClick={setup}>{t('开始设置', 'Start setup')}</Button>
           </>
         ) : (
           <>
-            <h2>
-              <PlugZap />
-              {serviceName(t, s)}
-            </h2>
-            <p className="mono">{s.endpoint}</p>
             <div className="subtle">
-              {[
-                s.mode === 'local' ? t('临时本机服务', 'Local session') : t('共享服务', 'Shared service'),
-                s.latencyMs != null && s.latencyMs + ' ms',
-                loginStatus(t, s),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              {local
+                ? t(
+                    '在本机运行。关闭窗口后可从系统托盘重新打开，退出应用将停止本机服务。',
+                    'Running on this computer. Use the tray to reopen or quit the local service.',
+                  )
+                : t(
+                    '服务在另一台设备上运行。断开此电脑不会退出共享账号。',
+                    'Disconnecting this computer leaves the other device signed in.',
+                  )}
             </div>
-            <div className="end">
-              <Button variant="outline" onClick={() => act(native.disconnect)}>
-                {s.mode === 'local' ? t('停止', 'Stop') : t('断开此客户端', 'Disconnect app')}
+            {s.autoLogin === 'pending' && s.retryAfterSeconds != null && (
+              <p>
+                {t(
+                  '预计 ' + s.retryAfterSeconds + ' 秒后重试',
+                  'Retry in ' + s.retryAfterSeconds + ' seconds',
+                )}
+              </p>
+            )}
+            {local ? (
+              <label className="toggle">
+                {t('登录电脑后自动启动', 'Launch at sign-in')}
+                <Switch
+                  checked={startup}
+                  onCheckedChange={(enabled) => action(async () => boot(await native.startup(enabled)))}
+                />
+              </label>
+            ) : (
+              <>
+                <label className="toggle">
+                  {t('用系统凭据库记住连接', 'Remember connection')}
+                  <Switch
+                    checked={saved}
+                    onCheckedChange={(v) =>
+                      action(async () => {
+                        if (v) await native.remember()
+                        else await native.forget()
+                        remember(v)
+                        if (v) localStorage.setItem(savedKey, s.platform ?? 'yes')
+                        else localStorage.removeItem(savedKey)
+                        localStorage.setItem(setupKey, v ? 'nas' : 'later')
+                      })
+                    }
+                  />
+                </label>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    action(async () => {
+                      const invite = await native.login('invite')
+                      if (!invite.code) throw Error()
+                      setCode(invite.code)
+                      setTimeout(() => setCode(''), 300000)
+                    })
+                  }
+                >
+                  {t('配对新电脑', 'Pair another computer')}
+                </Button>
+                {code && (
+                  <div className="details">
+                    {s.endpoint}
+                    <code>{code}</code>
+                    <small>{t('5 分钟内有效，只能使用一次。', 'Valid once for five minutes.')}</small>
+                  </div>
+                )}
+              </>
+            )}
+            <details>
+              <summary>{t('连接详情', 'Connection details')}</summary>
+              <p className="mono">
+                {s.endpoint} {s.latencyMs != null && ' · ' + s.latencyMs + ' ms'}
+              </p>
+            </details>
+            <div className="controls">
+              <Button
+                variant="outline"
+                onClick={() =>
+                  action(async () => {
+                    const next = await native.disconnect()
+                    localStorage.setItem(setupKey, 'later')
+                    update(next)
+                    setCode('')
+                  })
+                }
+              >
+                {local ? t('停止本机服务', 'Stop local service') : t('断开此电脑', 'Disconnect')}
               </Button>
-              <Button onClick={() => act(native.status)}>
+              <Button
+                variant="outline"
+                onClick={() =>
+                  action(async () => {
+                    try {
+                      update(await native.status())
+                    } catch (e) {
+                      update({ ...s, unavailable: true, responsive: false })
+                      throw e
+                    }
+                  })
+                }
+              >
                 <RefreshCw />
                 {t('检查连接', 'Check status')}
               </Button>
+              {(!s.connected || !s.responsive) && <Button onClick={setup}>{t('登录米家', 'Sign in')}</Button>}
             </div>
           </>
         )}
-        {locked && <p>{t('请先停止当前对话。', 'Stop the active response to change connections.')}</p>}
       </fieldset>
-      <section className="settings">
+      <section className="settings stack">
         <h2>
           <Blocks />
-          {t('本机工具', 'Local tools')}
+          {t('这台电脑上的助手', 'Assistants on this computer')}
           <span className="spacer" />
           <Button variant="ghost" size="sm" onClick={detect}>
             <RefreshCw />
             {t('重新检测', 'Check again')}
           </Button>
         </h2>
+        {agents?.agents.map((a) => (
+          <div key={a.id} className="tool-row">
+            <b>{{ codex: 'Codex', opencode: 'OpenCode', claude: 'Claude Code' }[a.id] ?? a.id}</b>
+            <span>
+              {a.callable
+                ? t('可以调用', 'Available')
+                : a.installed
+                  ? t('已安装，未找到兼容入口', 'No compatible entry point')
+                  : t('未发现', 'Not found')}
+            </span>
+            {a.skill && <span className="tag">Skill</span>}
+          </div>
+        ))}
         <p className="subtle">
           {t(
-            '只检查默认路径和命令行入口，保留现有 Agent 配置。',
-            'Check standard paths and CLI availability. Agent settings stay unchanged.',
+            '检测到程序后，实际可用的模型取决于该助手的登录状态和权限。',
+            'Available models depend on each assistant’s sign-in and access.',
           )}
         </p>
-        {agents && (
-          <>
-            {[...agents.agents, { id: 'Oh My Sage CLI', installed: agents.cli, skill: false }].map((a) => (
-              <div className="tool-row" key={a.id}>
-                <b>{{ codex: 'Codex', opencode: 'OpenCode' }[a.id] ?? a.id}</b>
-                <span>{a.installed ? t('已检测到', 'Found') : t('未检测到', 'Not found')}</span>
-                {a.skill && <span className="tag">Skill</span>}
-              </div>
-            ))}
-          </>
-        )}
+        <Button variant="outline" disabled={locked} onClick={model}>
+          {t('选择助手或模型', 'Choose an assistant or model')}
+        </Button>
       </section>
     </div>
   )

@@ -9,6 +9,50 @@ use std::{
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
+mod enrollment;
+pub(crate) use enrollment::{binding, setup};
+
+pub(crate) fn setup_cli(args: &[String]) -> std::process::ExitCode {
+    use serde_json::{Value, json};
+    use std::{io::BufRead, process::ExitCode};
+    let reply = (|| {
+        let [op] = args else { return None };
+        let input = match op.as_str() {
+            "begin" | "status" => json!({}),
+            "wait" | "bind" | "cancel" => {
+                let mut data = Zeroizing::new(Vec::new());
+                std::io::stdin()
+                    .lock()
+                    .take(1025)
+                    .read_until(b'\n', &mut data)
+                    .ok()?;
+                if data.len() > 1024 {
+                    return None;
+                }
+                serde_json::from_slice::<Value>(&data).ok()?
+            }
+            _ => return None,
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        Some(rt.block_on(setup(op, input)))
+    })()
+    .unwrap_or_else(|| json!({"status":"error","error":"invalid_request"}));
+    println!("{reply}");
+    if reply["status"] == "error" {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn pending(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".pending");
+    PathBuf::from(name)
+}
 pub(crate) fn read(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     let fail = || Error::Storage("private Xiaomi credentials unavailable");
     let meta = path.symlink_metadata().map_err(|_| fail())?;
@@ -75,10 +119,7 @@ pub fn configured(
 // until the new grant has been checked for the exact configured gateway.
 impl Automatic {
     fn source(&self) -> (PathBuf, bool) {
-        let candidate = self.path.as_os_str().to_owned();
-        let mut pending = candidate;
-        pending.push(".pending");
-        let pending = PathBuf::from(pending);
+        let pending = pending(&self.path);
         if pending.symlink_metadata().is_ok() {
             (pending, true)
         } else {
@@ -136,6 +177,7 @@ impl LoginProvider for Automatic {
             let data = tokio::task::spawn_blocking(move || read(&source))
                 .await
                 .map_err(|_| Error::Storage("account reader stopped"))??;
+            enrollment::verify_pin(&data, &self.did, self.ip)?;
             let code = mijia_gateway::cloud::gateway_code(&data, &self.did, self.ip).await?;
             let accepted = OnConnect::pinned(&self.did, move || {
                 if staged {

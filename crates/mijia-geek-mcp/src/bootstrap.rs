@@ -91,7 +91,16 @@ pub async fn run(command: Command) -> std::io::Result<()> {
             stdio::serve_with_startup(handler, tokio::io::stdin(), tokio::io::stdout(), startup)
                 .await
         }
-        Some(options) => http::serve_with_startup(handler, options, shutdown(), startup).await,
+        Some(options) => {
+            http::serve_managed(
+                handler,
+                options,
+                shutdown(),
+                startup,
+                Some(|op, input| Box::pin(crate::account::setup(op, input))),
+            )
+            .await
+        }
     }
 }
 

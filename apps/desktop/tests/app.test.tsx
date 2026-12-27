@@ -21,6 +21,7 @@ const input = (name: string, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } })
 
 function open(remember = false) {
+  localStorage.setItem('sage.setup.v1', 'later')
   localStorage.setItem('sage.desktop.preferences.v1', JSON.stringify({ language: 'en', remember }))
   render(<App />)
 }

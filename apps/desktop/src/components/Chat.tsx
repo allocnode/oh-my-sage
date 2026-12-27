@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
+import { AgentChooser, agentName, normalizeModel } from './AgentChooser'
 import { Switch } from './ui/switch'
 import { Sheet } from './Fields'
 import type { ChatMessage, ChatConfig } from '@/lib/chat'
@@ -48,28 +48,17 @@ export function ModelEditor({
     <Sheet
       title={t('对话模型', 'Chat model')}
       description={t(
-        '使用兼容 OpenAI 的聊天接口，需支持流式回复和工具调用。',
-        'Use an OpenAI-compatible model with streaming and tool calls.',
+        '选择帮你处理米家自动化的助手。',
+        'Choose an assistant for your Xiaomi Home automations.',
       )}
       close={close}
     >
       <form
-        className="stack"
+        className="stack agent-form"
         onSubmit={(e) => {
           e.preventDefault()
           try {
-            const u = new URL(form.baseURL)
-            if (
-              !['https:', 'http:'].includes(u.protocol) ||
-              u.username ||
-              u.password ||
-              u.search ||
-              u.hash ||
-              /\/chat\/completions\/?$/.test(u.pathname) ||
-              !form.model.trim()
-            )
-              throw Error()
-            save({ ...form, model: form.model.trim(), baseURL: u.href.replace(/\/$/, '') }, share)
+            save(normalizeModel(form), share && !form.allowReads)
             close()
           } catch {
             toast.error(
@@ -81,43 +70,23 @@ export function ModelEditor({
           }
         }}
       >
-        <label>
-          {t('接口地址', 'Base URL')}
-          <Input
-            type="url"
-            value={form.baseURL}
-            placeholder="https://api.openai.com/v1"
-            required
-            onChange={(e) => {
-              permit(false)
-              set({ ...form, baseURL: e.target.value, apiKey: '', allowReads: false })
-            }}
-          />
-        </label>
-        <label>
-          {t('模型名称', 'Model ID')}
-          <Input
-            required
-            value={form.model}
-            autoComplete="off"
-            placeholder={t('填写服务商给出的模型名', 'Your provider’s model ID')}
-            maxLength={512}
-            onChange={(e) => set({ ...form, model: e.target.value })}
-          />
-        </label>
-        <label>
-          {t('API 密钥', 'API key')}
-          <Input
-            type="password"
-            value={form.apiKey}
-            autoComplete="off"
-            placeholder={t('仅本次使用，本地模型可留空', 'This session only. Optional for local models.')}
-            onChange={(e) => set({ ...form, apiKey: e.target.value })}
-          />
-        </label>
+        <AgentChooser
+          t={t}
+          config={form}
+          change={(v) => {
+            if (v.agent !== form.agent || v.baseURL !== form.baseURL || v.model !== form.model) permit(false)
+            set(v)
+          }}
+        />
         <label className="toggle">
           {t('允许模型查阅家庭数据', 'Allow home data queries')}
-          <Switch checked={form.allowReads} onCheckedChange={(v) => set({ ...form, allowReads: v })} />
+          <Switch
+            checked={form.allowReads}
+            onCheckedChange={(v) => {
+              permit(false)
+              set({ ...form, allowReads: v })
+            }}
+          />
         </label>
         {draft && !form.allowReads && (
           <label className="toggle">
@@ -127,8 +96,8 @@ export function ModelEditor({
         )}
         <p className="subtle">
           {t(
-            '开启后，模型可按需读取设备、规则、变量、日志和附加的草稿。对话历史会随提问发送给当前模型。切换服务后建议新建对话。',
-            'Allow access to devices, rules, variables, logs and attached drafts. History goes to the selected model. Start a new chat when switching services.',
+            '开启家庭查询可读取设备、规则、变量、日志和草稿。',
+            'Home queries include devices, rules, variables, logs and drafts.',
           )}
         </p>
         <div className="end">
@@ -359,7 +328,11 @@ export function Chat({
               <Plus />
             </Button>
             <Button variant="ghost" size="sm" disabled={!!progress} onClick={edit}>
-              <span className="model-name">{config.model || t('设置模型', 'Set up model')}</span>
+              <span className="model-name" title={config.agent ? config.model : undefined}>
+                {config.agent
+                  ? agentName(config.agent) + (config.model ? ' · ' + config.model : '')
+                  : config.model || t('设置模型', 'Set up model')}
+              </span>
               <ChevronDown />
             </Button>
             <span className="spacer" />

@@ -14,6 +14,8 @@ const OFFLINE: &str = "offline";
 struct Session {
     local: bool,
     endpoint: String,
+    token: Option<zeroize::Zeroizing<String>>,
+    managed: bool,
     client: Client,
 }
 
@@ -48,7 +50,7 @@ pub(crate) fn trusted_url(raw: &str) -> Reply<Url> {
     Ok(url)
 }
 
-fn endpoint(raw: &str) -> Reply<String> {
+pub(crate) fn endpoint(raw: &str) -> Reply<String> {
     let mut url = trusted_url(raw)?;
     if !matches!(url.path(), "/" | "/mcp" | "/mcp/") {
         return Err("invalid_endpoint");
@@ -70,10 +72,12 @@ pub(crate) fn validate_token(token: Option<String>) -> Reply<Option<String>> {
 
 impl Session {
     async fn open(endpoint: String, token: Option<String>, local: bool) -> Reply<(Self, Value)> {
-        let client = Client::connect(&endpoint, token)
+        let client = Client::connect(&endpoint, token.clone())
             .await
             .map_err(|_| UNAVAILABLE)?;
         let session = Self {
+            managed: false,
+            token: token.map(zeroize::Zeroizing::new),
             endpoint,
             local,
             client,
@@ -127,6 +131,7 @@ impl Session {
         let mut result = json!({
             "mode":if self.local {"local"} else {"shared"},
             "endpoint":self.endpoint,
+            "managed":self.managed,
             "connected":value["connected"].as_bool().ok_or(INVALID)?,
             "responsive":value["responsive"].as_bool().ok_or(INVALID)?,
         });
@@ -176,18 +181,67 @@ pub async fn connect_shared(
 
 #[tauri::command]
 pub async fn start_local(services: State<'_, Services>) -> Reply<Value> {
+    start_worker(&services, None).await
+}
+#[tauri::command]
+pub async fn start_managed(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
+    use tauri::Manager;
+    let path = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "account_storage")?
+        .join("local");
+    start_worker(&services, Some(path)).await
+}
+#[tauri::command]
+pub async fn reopen_service(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
+    let (url, token, local, managed) = services.access().await?;
+    if local && managed {
+        disconnect_service(services.clone()).await?;
+        return start_managed(app, services).await;
+    }
+    if local {
+        return Err(OFFLINE);
+    }
+    connect_shared(services, url, token.map(|s| s.to_string())).await
+}
+pub(crate) type Access = (String, Option<zeroize::Zeroizing<String>>, bool, bool);
+impl Services {
+    pub(crate) fn background(&self) -> bool {
+        self.active
+            .try_read()
+            .is_ok_and(|v| v.as_ref().is_some_and(|s| s.managed))
+    }
+    pub(crate) async fn access(&self) -> Reply<Access> {
+        let active = self.active.read().await;
+        let s = active.as_ref().ok_or(OFFLINE)?;
+        Ok((s.endpoint.clone(), s.token.clone(), s.local, s.managed))
+    }
+}
+async fn start_worker(services: &Services, dir: Option<std::path::PathBuf>) -> Reply<Value> {
     let mut active = services.active.write().await;
-    if let Some(current) = active.as_ref().filter(|s| s.local) {
+    if let Some(current) = active
+        .as_ref()
+        .filter(|s| s.local && s.managed == dir.is_some())
+    {
         return current.status().await;
     }
+    if active.as_ref().is_some_and(|s| s.local) {
+        if let Some(old) = active.take() {
+            old.client.close().await;
+        }
+        services.worker.stop();
+    }
     let token = uuid::Uuid::new_v4().to_string();
-    let receiver = services.worker.spawn(&token)?;
+    let receiver = services.worker.spawn(&token, dir.as_deref())?;
     let attempt = async {
         let url = sidecar::endpoint(receiver).await?;
         Session::open(url, Some(token), true).await
     }
     .await;
-    let (session, status) = attempt.inspect_err(|_| services.worker.stop())?;
+    let (mut session, mut status) = attempt.inspect_err(|_| services.worker.stop())?;
+    session.managed = dir.is_some();
+    status["managed"] = json!(session.managed);
     if let Some(old) = active.replace(session) {
         old.client.close().await;
     }

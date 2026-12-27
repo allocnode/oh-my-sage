@@ -10,6 +10,9 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     mijia_mcp::locale::initialize();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|s| s == "setup") {
+        return account::setup_cli(&args[1..]);
+    }
     match config::parse(&args, |key| std::env::var(key).ok()) {
         Err(reason) => {
             eprintln!("{reason}");
@@ -27,6 +30,7 @@ fn main() -> ExitCode {
             "{}{}",
             concat!(
                 "mijia-geek-mcp [--http | --env-file PATH --http | --version | --help]\n",
+                "mijia-geek-mcp setup begin|wait|bind|cancel|status\n",
                 "mijia-geek-mcp rules pull [ID...] [--dir PATH]\n",
                 "mijia-geek-mcp rules status [--dir PATH]\n",
                 "mijia-geek-mcp rules push FILE... [--dry-run]\n",

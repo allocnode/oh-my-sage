@@ -21,7 +21,7 @@ pub struct Streams(Mutex<HashMap<String, watch::Sender<bool>>>);
 
 // No registry lock lives across an await. The lease also removes its key if
 // the caller goes away or the upstream body fails midway through a response.
-struct Lease<'a> {
+pub(crate) struct Lease<'a> {
     streams: &'a Streams,
     id: String,
 }
@@ -35,7 +35,7 @@ impl Drop for Lease<'_> {
 }
 
 impl Streams {
-    fn register(&self, id: String) -> Reply<(Lease<'_>, watch::Receiver<bool>)> {
+    pub(crate) fn register(&self, id: String) -> Reply<(Lease<'_>, watch::Receiver<bool>)> {
         if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(INVALID);
         }

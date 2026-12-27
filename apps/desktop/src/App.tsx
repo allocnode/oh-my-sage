@@ -19,6 +19,8 @@ import { motion } from 'motion/react'
 import { Toaster, toast } from 'sonner'
 import { Chat, ModelEditor, type Model, type Progress, type Thread } from './components/Chat'
 import { Preview } from './components/Preview'
+import { Welcome, setupKey, assistantKey } from './components/Welcome'
+import { agentName } from './components/AgentChooser'
 import { Library, Connections, serviceName } from './components/Library'
 import { Choose, Sheet } from './components/Fields'
 import { Button } from './components/ui/button'
@@ -81,11 +83,22 @@ export function App() {
   const [id, activate] = useState(threads[0].id)
   const thread = threads.find((a) => a.id === id) ?? threads[0]
   const [rename, setRename] = useState({ id: '', name: '' })
-  const [config, setModel] = useState<Model>({
-    model: '',
-    apiKey: '',
-    baseURL: 'https://api.openai.com/v1',
-    allowReads: false,
+  const [wizard, tour] = useState<'first' | 'again' | null>(() =>
+    localStorage.getItem(setupKey) === 'later' ? null : 'first',
+  )
+  const [config, setModel] = useState<Model>(() => {
+    try {
+      const choice = JSON.parse(localStorage.getItem(assistantKey) ?? '{}')
+      if (['codex', 'opencode', 'claude'].includes(choice.agent) && typeof choice.model === 'string') {
+        return { agent: choice.agent, model: choice.model, apiKey: '', baseURL: '', allowReads: false }
+      }
+    } catch {}
+    return {
+      model: '',
+      apiKey: '',
+      baseURL: 'https://api.openai.com/v1',
+      allowReads: false,
+    }
   })
   const [progress, setProgress] = useState<Progress>()
   const abort = useRef<AbortController | null>(null)
@@ -102,10 +115,6 @@ export function App() {
     const media = matchMedia('(prefers-color-scheme: dark)')
     const change = () => setSystem(media.matches)
     media.addEventListener('change', change)
-    native
-      .status()
-      .then(setService)
-      .catch(() => {})
     return () => {
       media.removeEventListener('change', change)
       abort.current?.abort()
@@ -151,7 +160,13 @@ export function App() {
     return next.id
   }
   function applyModel(next: Model, share: boolean) {
-    const changed = config.baseURL !== next.baseURL
+    const changed =
+      config.baseURL !== next.baseURL ||
+      config.agent !== next.agent ||
+      (!!next.agent && next.model !== config.model)
+    if (next.agent)
+      localStorage.setItem(assistantKey, JSON.stringify({ agent: next.agent, model: next.model }))
+    else localStorage.removeItem(assistantKey)
     if (changed && thread.messages.length) {
       const nextId = fresh()
       write((q) => ({ ...q, [nextId]: ask }))
@@ -180,7 +195,10 @@ export function App() {
     const message = ask.trim()
     if (!message || abort.current) return
     const allowDraft = !!attached && attached === shared[id]
-    if (!config.model || (attached && !attached.example && !config.allowReads && !allowDraft)) {
+    if (
+      (!config.model && !config.agent) ||
+      (attached && !attached.example && !config.allowReads && !allowDraft)
+    ) {
       show('model')
       return
     }
@@ -230,10 +248,17 @@ export function App() {
       write((q) => ({ ...q, [id]: q[id] || message }))
       if (!flight.signal.aborted)
         fail(
-          t(
-            '没有收到完整回复，请检查地址、模型名称、密钥和工具调用支持。',
-            'Incomplete response. Check the URL, model ID, API key and tool support.',
-          ),
+          config.agent
+            ? t(
+                agentName(config.agent) +
+                  ' 没有完成回复。请确认电脑上的助手已登录，或在设置里换一个可用的模型。',
+                agentName(config.agent) +
+                  ' did not finish. Check its login or choose another available model.',
+              )
+            : t(
+                '没有收到完整回复，请检查地址、模型名称、密钥和工具调用支持。',
+                'Incomplete response. Check the URL, model ID, API key and tool support.',
+              ),
         )
     } finally {
       setProgress(undefined)
@@ -259,12 +284,55 @@ export function App() {
     close()
   }
   const connected = service.connected && service.responsive && !service.unavailable
+  useEffect(() => {
+    if (
+      wizard ||
+      connected ||
+      service.mode === 'offline' ||
+      !['active', 'pending'].includes(service.autoLogin ?? '')
+    )
+      return
+    let current = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const status = await native.status()
+        if (current) setService(status)
+      } catch {
+        if (current) timer = setTimeout(refresh, 15000)
+      }
+    }
+    timer = setTimeout(refresh, Math.max(4, Math.min(60, service.retryAfterSeconds ?? 8)) * 1000)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [wizard, connected, service])
   const Theme = prefs.theme === 'auto' ? Monitor : dark ? Moon : Sun
   const themes: [string, string][] = [
     ['auto', t('跟随系统', 'System')],
     ['light', t('浅色', 'Light')],
     ['dark', t('深色', 'Dark')],
   ]
+  if (wizard)
+    return (
+      <>
+        <Welcome
+          service={service}
+          t={t}
+          config={config}
+          first={wizard === 'first'}
+          update={updateService}
+          done={(v) => {
+            if (!localStorage.getItem(setupKey)) localStorage.setItem(setupKey, 'later')
+            if (v) applyModel(v, false)
+            tour(null)
+            go('chat')
+          }}
+        />
+        <Toaster position="bottom-right" theme={dark ? 'dark' : 'light'} richColors />
+      </>
+    )
   return (
     <div className={'shell ' + (collapsed ? 'collapsed' : '')}>
       <aside>
@@ -326,7 +394,13 @@ export function App() {
             ))}
         </div>
         <div className="sidebar-bottom">
-          <button className="status" onClick={() => go('service')}>
+          <button
+            className="status"
+            onClick={() => {
+              if (!progress && service.mode === 'offline') tour('again')
+              else go('service')
+            }}
+          >
             <i className={connected ? 'online' : ''} />
             {serviceName(t, service)}
           </button>
@@ -424,7 +498,16 @@ export function App() {
               }}
             />
           )}
-          {page === 'service' && <Connections t={t} s={service} update={updateService} locked={!!progress} />}
+          {page === 'service' && (
+            <Connections
+              t={t}
+              s={service}
+              update={updateService}
+              locked={!!progress}
+              setup={() => tour('again')}
+              model={() => show('model')}
+            />
+          )}
           {(page === 'devices' || page === 'rules') && (
             <Library
               devices={page === 'devices'}
@@ -489,8 +572,8 @@ export function App() {
             </label>
             <p className="subtle">
               {t(
-                '历史记录含工具返回的家庭数据，以明文保存在本机。关闭后清除已保存的记录。密钥和令牌仅保留到退出应用。',
-                'History includes tool results stored locally in plain text. Turning this off clears saved history. Keys and tokens are kept in memory only.',
+                '历史记录含工具返回的家庭数据，以明文保存在本机。关闭后清除已保存的记录。自填的模型密钥仅保留到退出应用。服务连接可另存到系统凭据库。',
+                'History includes tool results stored locally in plain text. Turning this off clears saved history. Custom model keys stay in memory. Service credentials can be saved in the system store.',
               )}
             </p>
             <Button variant="outline" disabled={!!progress} onClick={() => show('model')}>

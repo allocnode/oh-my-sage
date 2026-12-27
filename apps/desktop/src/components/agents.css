@@ -1,0 +1,122 @@
+.agent-chooser,
+.agent-api,
+.agent-model {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 14px;
+}
+.agent-api input {
+  margin-top: 5px;
+}
+.agent-label,
+.agent-options,
+.agent-options button,
+.agent-picker,
+.agent-results button,
+.agent-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.agent-label,
+.agent-picker,
+.agent-results button {
+  justify-content: space-between;
+}
+.agent-label {
+  font-weight: 500;
+}
+.agent-options {
+  flex-wrap: wrap;
+}
+.agent-options button,
+.agent-picker,
+.agent-pop {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.agent-options button,
+.agent-picker,
+.agent-results button {
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  padding: 8px 11px;
+  min-width: 0;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s;
+}
+.agent-options button:hover,
+.agent-picker:hover,
+.agent-results button:hover {
+  background: var(--rail);
+}
+.agent-options button[aria-pressed='true'],
+.agent-results button[aria-pressed='true'] {
+  background: var(--mint);
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 50%, var(--mint));
+}
+.agent-picker span,
+.agent-results button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-pop {
+  overflow: hidden;
+}
+.agent-search {
+  padding: 4px 10px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.agent-search input {
+  border: 0;
+  box-shadow: none;
+  margin: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.agent-search:focus-within {
+  border-bottom-color: var(--green);
+}
+.agent-results {
+  overflow: auto;
+  max-height: min(160px, 24vh);
+  padding: 4px;
+  overscroll-behavior: contain;
+}
+.agent-results button {
+  width: 100%;
+  border-radius: 6px;
+  font-weight: 400;
+}
+.agent-results p {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 10px;
+}
+.agent-privacy {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.agent-options button {
+  padding: 7px 9px;
+}
+.agent-form.stack {
+  gap: 13px;
+}
+.agent-form > .end {
+  position: sticky;
+  bottom: -1.5rem;
+  z-index: 2;
+  margin: 0 -1px -1.5rem;
+  padding: 10px 1px 1.5rem;
+  background: var(--paper);
+  box-shadow: 0 -8px 12px -4px var(--paper);
+}

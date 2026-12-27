@@ -34,6 +34,23 @@ try {
     window.isTauri = true
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, args) => {
+        if (command === 'discover_services') return { hosts: [], services: [] }
+        if (command === 'restore_service') return { mode: 'shared', connected: false, responsive: false }
+        if (command === 'account_step') {
+          if (args.op === 'begin')
+            return {
+              status: 'pending',
+              attempt: 'fixture',
+              qr: 'https://account.xiaomi.com/fixture',
+              expiresIn: 120,
+            }
+          if (args.op === 'wait') return new Promise(() => {})
+          if (args.op === 'cancel') return { status: 'cancelled' }
+        }
+        if (command === 'open_xiaomi') {
+          window.testOfficialLink = args.link
+          return
+        }
         if (command === 'compare_rules') return window.compareOffline(args)
         if (command === 'service_status') return { mode: 'offline', connected: false, responsive: false }
         if (command === 'detect_agents') return { cli: false, agents: [] }
@@ -51,6 +68,7 @@ try {
       '.js': 'text/javascript',
       '.css': 'text/css',
       '.svg': 'image/svg+xml',
+      '.png': 'image/png',
     }[extname(name)]
     if (!type) return r.abort()
     await r.fulfill({ body: await readFile(file), contentType: type + ';charset=utf-8' })
@@ -83,6 +101,11 @@ try {
   }
   const button = (name) => page.getByRole('button', { name, exact: true })
   await page.goto('https://sage.invalid/')
+  await button('先体验一下').waitFor()
+  await page.getByText('在本机运行', { exact: true }).waitFor()
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.wizard')).opacity === '1')
+  await page.screenshot({ path: resolve(output, 'welcome.png') })
+  await button('先体验一下').click()
   await button('试试走廊灯预演').waitFor()
   await snap('light')
   await button('试试走廊灯预演').click()
@@ -102,8 +125,27 @@ try {
   await snap('model')
   await page.keyboard.press('Escape')
   await button('服务与 Agent').click()
-  await page.locator('form').waitFor()
+  await page.locator('.settings').first().waitFor()
   await snap('service')
+  await page.evaluate(() => {
+    localStorage.setItem('sage.setup.v1', 'nas')
+    localStorage.setItem('sage.remembered-service.v1', 'fnos')
+  })
+  await page.reload()
+  await page.getByRole('heading', { name: '米家登录到飞牛' }).waitFor()
+  await page.getByAltText('米家 App').evaluate((img) => img.decode())
+  await button('米家 App 扫码').click()
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.qr-paper svg') &&
+      getComputedStyle(document.querySelector('.wizard')).opacity === '1',
+  )
+  await page.screenshot({ path: resolve(output, 'fn-login.png') })
+  await button('验证码登录').click()
+  await page.getByText(/在小米官网选择手机号登录/).waitFor()
+  assert.equal(await page.evaluate(() => window.testOfficialLink), 'https://account.xiaomi.com/fixture')
+  await button('取消登录').click()
+  await button('米家 App 扫码').waitFor()
   assert.deepEqual(errors, [])
   console.log('Offline browser exercise passed')
 } finally {

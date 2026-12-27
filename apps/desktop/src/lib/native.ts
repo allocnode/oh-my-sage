@@ -1,11 +1,40 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { Agents, Comparison, Device, Draft, Graph, Rule, Service } from './model'
+import type {
+  Agents,
+  Comparison,
+  Device,
+  Draft,
+  Graph,
+  Rule,
+  Service,
+  Login,
+  Plan,
+  Target,
+  Probe,
+} from './model'
 
 function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri()) return Promise.reject(Error('desktop_only'))
   return invoke<T>(command, args)
 }
 export const native = {
+  discover: () => call<{ services: string[]; hosts: string[] }>('discover_services'),
+  models: () => call<string[]>('agent_models', { agent: 'opencode' }),
+  setupLocal: () => call<Service>('start_managed'),
+  reopen: () => call<Service>('reopen_service'),
+  startup: (enabled?: boolean) => call<boolean>('manage_startup', { enabled }),
+  remember: () => call<void>('remember_service'),
+  forget: () => call<void>('forget_service'),
+  restore: () => call<Service>('restore_service'),
+  pair: (endpoint: string, code: string) => call<Service>('pair_service', { endpoint, code }),
+  login: (op: string, attempt?: string, did?: string) => call<Login>('account_step', { op, attempt, did }),
+  xiaomi: (link: string) => call<void>('open_xiaomi', { link }),
+  fingerprint: (host: string, port: number) =>
+    call<{ fingerprint: string; algorithm: string }>('nas_fingerprint', { host, port }),
+  probe: (target: Target) => call<Probe>('nas_probe', { target }),
+  install: (target: Target) => call<Plan>('nas_install', { target }),
+  manual: (host: string, port: number) => call<Plan>('nas_manual', { host, port }),
+  compose: (content: string) => call<boolean>('export_compose', { content }),
   save: (content: string) => call<boolean>('export_draft', { content }),
   status: () => call<Service>('service_status'),
   start: () => call<Service>('start_local'),

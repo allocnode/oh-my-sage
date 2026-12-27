@@ -24,13 +24,15 @@ Ask your assistant to check the sensor and the existing rule first. It can figur
 
 What you can automate depends on what Geek Mode exposes for each device. For the curtain rule, your assistant needs a way to set the opening percentage and check the position ten minutes later to see whether the curtains are closed.
 
-## 0.8.0 desktop preview
+## 0.8.0 Preview 4 · Desktop app
 
-Open Oh My Sage and select **Simulate a hallway light**. Someone walks by twice, three minutes apart. Compare a two-minute delay with a five-minute delay on the timeline. You can try this without a hub login or a model key.
+> The hallway goes dark before I get back from the kitchen. If I change the delay from two minutes to five and walk past the sensor again on my way back, when will the light turn off?
 
-For your own rules, open **Services & agents** and connect to a signed-in Oh My Sage service. Select an automation, choose **Discuss**, then configure an OpenAI-compatible chat model. You can share just the attached draft or allow the model to look up devices, automations and logs. Changes stay on your computer. This desktop preview cannot write to your hub.
+Choose **Simulate a hallway light** to compare the two timelines offline. To try your own rules, choose **Run locally** or **Install on NAS**, sign in with a Xiaomi Home QR scan or SMS, then select your main hub. You can also pair with an existing installation.
 
-[Desktop builds](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) · [Offline CLI example](docs/rehearsal.md)
+If you’re signed in to the Codex, OpenCode or Claude Code CLI, you can use it without another API key. Usage counts toward that account. Select an automation and choose **Discuss** to edit, simulate and save a draft on your computer. **The desktop preview has read-only access to your rules. It cannot deploy drafts or control devices.**
+
+[Preview builds, NAS setup and privacy](docs/desktop.md#desktop-preview) · [Offline CLI example](docs/rehearsal.md)
 
 ## 0.7.0 · What else can my devices do?
 

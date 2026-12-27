@@ -61,3 +61,4 @@ rules/
 /apps/desktop/src-tauri/binaries/
 /apps/desktop/src-tauri/gen/
 /apps/desktop/.vite/
+/scripts/__pycache__/

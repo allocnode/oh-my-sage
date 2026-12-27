@@ -31,7 +31,7 @@ fn check_access(meta: &fs::Metadata) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn directory(path: &Path) -> Result<()> {
+pub fn directory(path: &Path) -> Result<()> {
     let mut create = fs::DirBuilder::new();
     create.recursive(true);
     #[cfg(unix)]
@@ -60,7 +60,7 @@ fn regular_file(path: &Path) -> Result<bool> {
 }
 
 // The lock lives on a stable sibling. Never replace or unlink an active lock.
-pub(super) fn lock(path: &Path, wait: bool) -> Result<File> {
+pub fn lock(path: &Path, wait: bool) -> Result<File> {
     regular_file(path)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -119,7 +119,7 @@ impl<'de> Visitor<'de> for Records {
     }
 }
 
-pub(super) fn load(path: &Path) -> Result<Value> {
+pub fn load(path: &Path) -> Result<Value> {
     if !regular_file(path)? {
         return Ok(json!({}));
     }
@@ -193,7 +193,7 @@ fn persist(temp: NamedTempFile, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn replace(path: &Path, value: &Value) -> Result<()> {
+pub fn replace(path: &Path, value: &Value) -> Result<()> {
     let parent = path
         .parent()
         .ok_or(Error::Storage("missing state directory"))?;

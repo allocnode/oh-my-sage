@@ -8,9 +8,12 @@ const FAILED: &str = "export_failed";
 const LIMIT: usize = 8 * 1024 * 1024;
 
 fn save(path: &Path, content: &str) -> Reply<()> {
+    save_file(path, content, "json")
+}
+fn save_file(path: &Path, content: &str, extension: &str) -> Reply<()> {
     if path
         .extension()
-        .is_none_or(|s| !s.eq_ignore_ascii_case("json"))
+        .is_none_or(|s| !s.eq_ignore_ascii_case(extension))
         || path.symlink_metadata().is_ok_and(|m| !m.is_file())
     {
         return Err(FAILED);
@@ -28,11 +31,26 @@ pub async fn export_draft(app: tauri::AppHandle, content: String) -> Reply<bool>
     if content.len() > LIMIT || serde_json::from_str::<serde_json::Value>(&content).is_err() {
         return Err(FAILED);
     }
+    choose(app, content, "json", "oh-my-sage-draft.json").await
+}
+#[tauri::command]
+pub async fn export_compose(app: tauri::AppHandle, content: String) -> Reply<bool> {
+    if content.len() > 32768 || !content.contains("ghcr.io/allocnode/oh-my-sage:") {
+        return Err(FAILED);
+    }
+    choose(app, content, "yml", "compose.yml").await
+}
+async fn choose(
+    app: tauri::AppHandle,
+    content: String,
+    extension: &'static str,
+    name: &'static str,
+) -> Reply<bool> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .add_filter("JSON", &["json"])
-        .set_file_name("oh-my-sage-draft.json")
+        .add_filter(extension, &[extension])
+        .set_file_name(name)
         .save_file(move |file| {
             let _ = tx.send(file);
         });
@@ -40,9 +58,15 @@ pub async fn export_draft(app: tauri::AppHandle, content: String) -> Reply<bool>
         return Ok(false);
     };
     let path = file.into_path().map_err(|_| FAILED)?;
-    tokio::task::spawn_blocking(move || save(&path, &content))
-        .await
-        .map_err(|_| FAILED)??;
+    tokio::task::spawn_blocking(move || {
+        if extension == "json" {
+            save(&path, &content)
+        } else {
+            save_file(&path, &content, extension)
+        }
+    })
+    .await
+    .map_err(|_| FAILED)??;
     Ok(true)
 }
 

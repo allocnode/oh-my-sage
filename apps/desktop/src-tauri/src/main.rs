@@ -3,8 +3,11 @@
 mod agents;
 mod draft;
 mod model;
+mod nas;
+mod onboard;
 mod service;
 mod sidecar;
+mod tray;
 
 use serde_json::Value;
 use tauri::{Manager, RunEvent};
@@ -37,11 +40,25 @@ async fn compare_rules(before: Value, after: Value, scenario: Value) -> Reply<Va
 }
 
 fn main() {
+    if nas::askpass() {
+        return;
+    }
     mijia_mcp::locale::initialize();
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(service::Services::default())
         .manage(model::Streams::default())
+        .setup(tray::setup)
+        .on_window_event(tray::window_event)
         .invoke_handler(tauri::generate_handler![
             service::service_status,
             service::start_local,
@@ -52,6 +69,23 @@ fn main() {
             service::list_devices,
             service::get_device,
             agents::detect_agents,
+            agents::agent_stream,
+            agents::agent_models,
+            nas::nas_fingerprint,
+            nas::nas_probe,
+            nas::nas_install,
+            nas::nas_manual,
+            onboard::discover_services,
+            onboard::pair_service,
+            onboard::remember_service,
+            onboard::restore_service,
+            onboard::forget_service,
+            onboard::account_step,
+            onboard::open_xiaomi,
+            onboard::manage_startup,
+            service::start_managed,
+            service::reopen_service,
+            draft::export_compose,
             draft::export_draft,
             model::model_stream,
             model::cancel_stream,
