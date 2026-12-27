@@ -129,6 +129,12 @@ struct SharedReader(Peer<RoleClient>);
 
 fn shared_request(name: &str, args: &Value) -> Result<()> {
     match name {
+        "mijia_status" if args == &serde_json::json!({"verify":true}) => return Ok(()),
+        "mijia_get_data_sources" if args == &serde_json::json!({}) => return Ok(()),
+        "mijia_get_log" if args["graph"].as_str().is_some_and(|s| !s.is_empty()) => {
+            checked_contract(name, args)?;
+            return Ok(());
+        }
         "mijia_get_devices" | "mijia_get_device" | "mijia_get_graphs" | "mijia_get_graph" => {
             if args.get("local").is_none() && args.get("evidence").is_none() {
                 checked_contract(name, args)?;
@@ -140,7 +146,20 @@ fn shared_request(name: &str, args: &Value) -> Result<()> {
                 && args["device"]
                     .as_str()
                     .is_some_and(|v| !v.trim().is_empty())
-                && args["allProperties"] == true
+                && (args["allProperties"] == true
+                    || args["properties"].as_array().is_some_and(|props| {
+                        (1..=32).contains(&props.len())
+                            && props.iter().all(|p| {
+                                p.as_str()
+                                    .and_then(|s| s.split_once('/'))
+                                    .is_some_and(|(s, p)| {
+                                        [s, p].iter().all(|n| {
+                                            n.bytes().all(|b| b.is_ascii_digit())
+                                                && n.parse::<u32>().is_ok_and(|v| v > 0)
+                                        })
+                                    })
+                            })
+                    }))
                 && args["allowHa"] == false
                 && args["maxAgeSeconds"].as_u64() == Some(0) =>
         {
@@ -219,6 +238,22 @@ mod tests {
         let request = json!({"device":"d","allProperties":true,"allowHa":false,"maxAgeSeconds":0});
         assert!(shared_request(properties, &request).is_ok());
         assert!(checked_contract(properties, &request).is_err());
+        let mut exact =
+            json!({"device":"d","properties":["13/14"],"allowHa":false,"maxAgeSeconds":0});
+        assert!(shared_request(properties, &exact).is_ok());
+        for bad in [
+            json!([]),
+            json!(["2/"]),
+            json!(["0/1"]),
+            json!(["2/3/4"]),
+            json!(vec!["1/1"; 33]),
+        ] {
+            exact["properties"] = bad;
+            assert!(shared_request(properties, &exact).is_err());
+        }
+        assert!(shared_request("mijia_status", &json!({"verify":true})).is_ok());
+        assert!(shared_request("mijia_get_data_sources", &json!({"allowHa":true})).is_err());
+        assert!(shared_request("mijia_get_log", &json!({})).is_err());
         for key in ["allowHa", "refresh", "maxAgeSeconds"] {
             let mut malformed = request.clone();
             malformed[key] = json!(true);

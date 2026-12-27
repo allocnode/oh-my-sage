@@ -5,7 +5,7 @@ import {NextRequest} from 'next/server';
 import type {GatewayClient} from '../../src/core';
 import {createCoreTools} from '../../src/server/ai/tools-adapter';
 import {NativeGateway, nativeGateway} from '../../src/server/gateway/native';
-import {GET as chatStatus} from '../../src/app/api/chat/route';
+import {GET as chatStatus, POST as chat} from '../../src/app/api/chat/route';
 import {POST as login} from '../../src/app/api/auth/route';
 import {GET as deviceList} from '../../src/app/api/devices/route';
 import {GET as graphList, PATCH as toggle, DELETE as remove} from '../../src/app/api/graphs/route';
@@ -14,6 +14,15 @@ const endpoint = new URL('https://native.invalid/mcp');
 const token = 'synthetic-owner';
 const hash = '0123456789abcdef';
 const layoutHash = 'fedcba9876543210';
+
+test('无效聊天输入在联系共享服务之前拒绝', () => isolated(async () => {
+    let contacted = false;
+    globalThis.fetch = async () => { contacted = true; throw new Error('unexpected'); };
+    for (const body of ['{', 'null', '[]', '{"message":"ok","sessionId":42}', ...['  ', null, 1, {}, []].map(message => JSON.stringify({message}))]) {
+        assert.equal((await chat(new NextRequest('https://web.invalid/api/chat', {method: 'POST', body}))).status, 400);
+    }
+    assert.equal(contacted, false);
+}));
 
 async function isolated(run: () => Promise<void>) {
     const env = process.env;
@@ -45,7 +54,7 @@ test('共享模式配置错误不回退，不向浏览器暴露或复用 MCP 令
     assert.doesNotMatch(await reply.text(), /synthetic/);
 }));
 
-test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查询', () => isolated(async () => {
+test('Web 面板与 Agent 共享会话，传递版本，断线仅重试只读查询', () => isolated(async () => {
     let connected = false;
     let backoff: 'retry' | 'refused' | undefined;
     let initializations = 0;
@@ -70,14 +79,14 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查
         if (method === 'notifications/initialized') return new Response(null, {status: 202});
         assert.equal(method, 'tools/call');
         calls.push(params);
+        if (expired) {
+            expired = false;
+            return new Response(null, {status: 404});
+        }
         const ok = (data: unknown) => response({content: [], structuredContent: data});
         const args = params.arguments;
         switch (params.name) {
             case 'mijia_status':
-                if (expired) {
-                    expired = false;
-                    return new Response(null, {status: 404});
-                }
                 if (backoff === 'retry') return ok({connected:false, autoLogin:'pending', retryAfterSeconds:300});
                 if (backoff === 'refused') return ok({connected:false, autoLogin:'stopped'});
                 return ok({connected, responsive: connected, autoLogin: 'active'});
@@ -87,7 +96,8 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查
                 return ok({connected, success: true});
             case 'mijia_call_api':
                 if (args.method === 'getDevList') return ok({method: args.method, params: {}, result: {devList: {
-                    lamp: {name: '灯', roomName: '客厅', roomId: 'r', online: true, secret: 'omit'},
+                    lamp: {name: '灯', roomName: '客厅', roomId: 'r', online: 1, secret: 'omit'},
+                    other: {name: '台灯', roomName: '书房', roomId: 'other', online: 0},
                 }}});
                 assert.equal(args.method, 'getGraphList');
                 return ok({method: args.method, params: {}, result: [{id: 'g', userData: {name: '阅读', lastUpdateTime: 22}}]});
@@ -148,7 +158,14 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查
     assert.deepEqual(await status.json(), {status: 'ok', native: true, connected: true, autoLogin: 'active'});
     assert.equal(initializations, 1);
 
+    for (const bad of ['', 'NaN', '1.2', '-2', '0x10', '1&lastUpdateTime=2', '99999999999999999999']) {
+        assert.equal((await remove(request('graphs?id=g&lastUpdateTime=' + bad))).status, 400);
+    }
     const stale = await remove(request('graphs?id=g&lastUpdateTime=21'));
+    for (const lastUpdateTime of [null, '', '22', false, -1, 1.5, 1e18]) {
+        assert.equal((await toggle(request('graphs', {id: 'g', enable: true, lastUpdateTime}))).status, 400);
+    }
+    assert.ok(!calls.some(c => c.name === 'mijia_toggle_graph'));
     assert.equal((await stale.json()).success, false);
     assert.ok(!calls.some(c => c.name === 'mijia_delete_graph'));
     assert.equal((await toggle(request('graphs', {id: 'g', enable: true, lastUpdateTime: 22}))).status, 200);
@@ -199,11 +216,20 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试状态查
     expired = true;
     assert.equal((await (await chatStatus()).json()).connected, true);
     assert.equal(initializations, 2);
+    expired = true;
+    assert.equal((await nativeGateway()!.devices()).lamp.online, true);
+    assert.equal(initializations, 3);
+    expired = true;
+    assert.equal((await tools.get_devices.execute({})).data[0].did, 'lamp');
+    assert.equal(initializations, 4);
     const missing = await tools.create_graph.execute({name: 'g', nodes: []});
     assert.equal(missing.success, false);
     assert.match(missing.error, /不要重复提交/);
     assert.doesNotMatch(missing.error, /synthetic/);
     assert.equal(calls.filter(c => c.name === 'mijia_create_graph' && c.arguments.name === 'g').length, 1);
+    expired = true;
+    await assert.rejects(nativeGateway()!.call('mijia_delete_graph', {id: 'no-retry'}));
+    assert.equal(calls.filter(c => c.arguments.id === 'no-retry').length, 1);
 }));
 
 test('共享服务拒绝不完整回执，隐藏认证工具原始错误', async () => {

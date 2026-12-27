@@ -28,8 +28,8 @@ const {Text} = Typography;
 
 interface Device {
     did: string;
-    name: string;
-    model: string;
+    name?: string;
+    model?: string;
     modelName?: string;
     online: boolean;
     roomName?: string;
@@ -56,7 +56,7 @@ interface Room {
 /**
  * 获取设备图标
  */
-function getDeviceIcon(model: string) {
+function getDeviceIcon(model = '') {
     if (model.includes('light') || model.includes('lamp')) return <BulbOutlined/>;
     if (model.includes('switch') || model.includes('plug')) return <ThunderboltOutlined/>;
     if (model.includes('camera')) return <CameraOutlined/>;
@@ -94,8 +94,8 @@ export default function DevicePanel({
     const filteredRooms = rooms.map(room => ({
         ...room,
         devices: room.devices.filter(d =>
-            d.name.toLowerCase().includes(searchText.toLowerCase()) ||
-            d.model.toLowerCase().includes(searchText.toLowerCase())
+            (d.name || d.did).toLowerCase().includes(searchText.toLowerCase()) ||
+            (d.model || '').toLowerCase().includes(searchText.toLowerCase())
         ),
     })).filter(room => room.devices.length > 0);
 
@@ -169,7 +169,7 @@ export default function DevicePanel({
                                         >
                                             <Space>
                                                 {getDeviceIcon(device.model)}
-                                                <Text>{device.name}</Text>
+                                                <Text>{device.name || device.did}</Text>
                                             </Space>
                                             <Tag color={device.online ? 'success' : 'default'}>
                                                 {device.online ? t.online : t.offline}

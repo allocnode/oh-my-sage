@@ -2,7 +2,7 @@
 //! No advertised address, MQTT name or certificate can replace a provisioned pin.
 use super::{
     Address, Config, Mips,
-    discovery::{Advertisement, GatewayPin, SERVICE},
+    discovery::{Advertisement, DiscoveryError, GatewayPin, SERVICE},
     enrollment::{Identity, load_identity, read_hub},
 };
 use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent};
@@ -247,6 +247,37 @@ impl From<&ResolvedService> for Record {
         }
     }
 }
+fn remember(
+    records: &mut BTreeMap<String, Record>,
+    pin: &GatewayPin,
+    name: &str,
+    record: Record,
+) -> Result<()> {
+    // Reuse the pin matcher: even malformed profiles at the pinned IP and
+    // conflicting primaries must remain visible to the combined check.
+    let txt: Vec<_> = record.txt.iter().map(Vec::as_slice).collect();
+    let ad = Advertisement {
+        service_type: SERVICE,
+        addresses: &record.ips,
+        port: record.port,
+        txt: &txt,
+        expires_at: record.expires_at,
+    };
+    let now = Instant::now();
+    if pin.select(&[ad], now) == Err(DiscoveryError::Missing) {
+        records.remove(name);
+        return Ok(());
+    }
+    if records.len() >= 32 && !records.contains_key(name) {
+        records.retain(|_, r| r.expires_at > now);
+        if records.len() >= 32 {
+            return Err(UNAVAILABLE);
+        }
+    }
+    records.insert(name.to_owned(), record);
+    Ok(())
+}
+
 fn verified(records: &BTreeMap<String, Record>, p: &Provision) -> bool {
     let txt: Vec<Vec<&[u8]>> = records
         .values()
@@ -364,8 +395,7 @@ async fn monitor(
                 }
                 event=events.recv_async()=>match event.map_err(|_|UNAVAILABLE)?{
                     ServiceEvent::ServiceResolved(s) if s.ty_domain.eq_ignore_ascii_case(SERVICE)=>{
-                        if records.len()>=32 && !records.contains_key(&s.fullname){return Err(UNAVAILABLE);}
-                        records.insert(s.fullname.clone(),Record::from(s.as_ref()));
+                        remember(&mut records, &p.pin, &s.fullname, Record::from(s.as_ref()))?;
                     }
                     ServiceEvent::ServiceRemoved(_,name)=>{records.remove(&name);}
                     ServiceEvent::SearchStopped(_)=>return Err(UNAVAILABLE),
@@ -380,6 +410,30 @@ async fn monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrelated_services_do_not_exhaust_the_discovery_cache() {
+        let pin = GatewayPin::new(
+            "12345",
+            "0101010101010101",
+            "10.0.0.2:8883".parse().unwrap(),
+        )
+        .unwrap();
+        let record = |n| Record {
+            ips: vec![Ipv4Addr::new(10, 0, 0, n)],
+            port: 8883,
+            txt: vec![],
+            expires_at: Instant::now() + Duration::from_secs(90),
+        };
+        let mut records = BTreeMap::new();
+        remember(&mut records, &pin, "conflict", record(2)).unwrap();
+        for n in 3..100 {
+            remember(&mut records, &pin, &n.to_string(), record(n)).unwrap();
+        }
+        assert_eq!(records.len(), 1);
+        remember(&mut records, &pin, "conflict", record(3)).unwrap();
+        assert!(records.is_empty());
+    }
 
     fn binding() -> Value {
         json!({"interface":"10.0.0.1","host":"10.0.0.2","port":8883,

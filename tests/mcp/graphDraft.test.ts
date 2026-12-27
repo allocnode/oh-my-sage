@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,13 +70,17 @@ test('重复删除已不存在节点保持幂等', () => withStore((drafts) => {
     assert.doesNotThrow(() => drafts.edit(id, [], ['a']));
 }));
 
-test('草稿可从磁盘恢复并保留提交中的固定规则 ID', () => withStore((drafts, file) => {
+test('其他实例可以查询提交状态但不能抢占正在提交的草稿', () => withStore((drafts, file) => {
     const id = drafts.begin({ name: 'test' });
     drafts.append(id, [node('a')]);
     const first = drafts.beginCommit(id);
     const restored = new GraphDraftStore(file);
     assert.equal(restored.status(id).status, 'committing');
-    assert.equal(restored.beginCommit(id).input?.graphId, first.input?.graphId);
+    assert.throws(() => restored.beginCommit(id), /正在提交/);
+    assert.throws(() => restored.failCommit(id), /提交令牌不匹配/);
+    assert.throws(() => restored.completeCommit(id, first.input!.graphId!, 'stale'), /提交令牌不匹配/);
+    drafts.completeCommit(id, first.input!.graphId!, first.commitToken);
+    assert.deepEqual(restored.beginCommit(id), { committedGraphId: first.input!.graphId });
 }));
 
 test('提交完成后重复提交返回同一规则 ID', () => withStore((drafts) => {
@@ -146,9 +153,9 @@ test('默认草稿库写到 OH_MY_SAGE_STATE_DIR，目录 0700、文件 0600，�
     try {
         const drafts = new GraphDraftStore();
         const id = drafts.begin({ name: 'test' });
-        const file = path.join(stateDir, 'graph-drafts.json');
+        const file = path.join(stateDir, 'graph-drafts-ts.json');
         assert.ok(JSON.parse(fs.readFileSync(file, 'utf8'))[id]);
-        assert.deepEqual(fs.readdirSync(stateDir), ['graph-drafts.json']);
+        assert.deepEqual(fs.readdirSync(stateDir), ['graph-drafts-ts.json']);
         if (process.platform !== 'win32') {
             assert.equal(fs.statSync(stateDir).mode & 0o777, 0o700);
             assert.equal(fs.statSync(file).mode & 0o777, 0o600);
@@ -159,24 +166,135 @@ test('默认草稿库写到 OH_MY_SAGE_STATE_DIR，目录 0700、文件 0600，�
     }
 });
 
-test('读取草稿文件时跳过格式不对的条目，顶层不是对象时视为空', () => withStore((_drafts, file) => {
+test('读取时可以查看正常条目，损坏的草稿文件不能被静默覆盖', () => withStore((_drafts, file) => {
     const valid = { name: 'ok', nodes: [node('a')], status: 'building', updatedAt: Date.now() };
     fs.writeFileSync(file, JSON.stringify({ num: 1, nil: null, arr: [1], str: 'x', noNodes: { updatedAt: Date.now() }, good: valid }));
     const restored = new GraphDraftStore(file);
     assert.deepEqual(restored.status('good').nodeIds, ['a']);
     for (const id of ['num', 'nil', 'arr', 'str', 'noNodes']) assert.throws(() => restored.status(id), /不存在或已过期/);
-    // 新写入时坏条目被清掉
-    restored.begin({ name: 'another' });
-    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).filter((id) => id !== 'good').length, 1);
-
-    fs.writeFileSync(file, JSON.stringify([valid]));
-    assert.doesNotThrow(() => new GraphDraftStore(file).begin({ name: 'fresh' }));
+    for (const source of [fs.readFileSync(file, 'utf8'), JSON.stringify([valid]), '{']) {
+        fs.writeFileSync(file, source);
+        assert.throws(() => restored.begin({ name: 'another' }), /读取草稿失败/);
+        assert.equal(fs.readFileSync(file, 'utf8'), source);
+    }
 }));
 
-test('已删除草稿 ID 的记录有上限', () => withStore((drafts) => {
-    for (let index = 0; index < 600; index++) drafts.delete(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
-    assert.ok((drafts as unknown as { removed: Map<string, number> }).removed.size <= 500);
+test('跨实例编辑、删除和提交不能覆盖新版本或复活被丢弃的草稿', () => withStore((a, file) => {
+    const id = a.begin({ name: 'test' });
+    a.append(id, [node('a')]);
+    const b = new GraphDraftStore(file);
+    b.status(id);
+    a.append(id, [node('b')]);
+    assert.throws(() => b.edit(id, [], ['b']), /重新查询状态/);
+    assert.throws(() => b.delete(id), /重新查询状态/);
+    assert.throws(() => b.beginCommit(id), /重新查询状态/);
+    assert.deepEqual(b.status(id).nodeIds, ['a', 'b']);
+    a.edit(id, [], ['b']);
+    assert.throws(() => b.append(id, [node('b')]), /重新查询状态/);
+    assert.deepEqual(b.status(id).nodeIds, ['a']);
+    b.delete(id);
+    a.begin({ name: 'another' });
+    assert.throws(() => a.append(id, [node('c')]), /不存在或已过期/);
+    assert.throws(() => a.status(id), /不存在或已过期/);
 }));
+
+test('Rust 和旧版 TS 使用的文件保持原样，不能借 TS 修改或重放其提交', () => withStore((_, file) => {
+    const oldFile = path.join(path.dirname(file), 'graph-drafts.json');
+    const legacy = { name: 'old', status: 'building', updatedAt: Date.now(), nodes: [node('a')] };
+    const saved = { ...legacy, graphId: '1234567890123', status: 'committed' };
+    const raw = JSON.stringify({ building: legacy, pending: { ...saved, status: 'committing', confirmOnly: true }, saved });
+    fs.writeFileSync(oldFile, raw);
+    const store = new GraphDraftStore(oldFile);
+    store.begin({ name: 'fresh' });
+    assert.equal(store.status('saved').graphId, saved.graphId);
+    assert.throws(() => store.status('building'), /旧版或 Rust/);
+    assert.throws(() => store.beginCommit('pending'), /旧版或 Rust/);
+    assert.throws(() => store.delete('building'), /旧版或 Rust/);
+    assert.equal(fs.readFileSync(oldFile, 'utf8'), raw);
+    assert.equal(fs.existsSync(oldFile + '.lock'), false);
+}));
+
+const child = (file: string, code: string) => promisify(execFile)(
+    process.execPath,
+    ['--import', 'tsx', '-e', `
+        const { GraphDraftStore } = require('./src/mcp/tools/graphDraft.ts');
+        const file = process.argv[1], drafts = new GraphDraftStore(file);
+        ${code}
+    `, file],
+    { windowsHide: true, timeout: 30_000 },
+);
+
+test('另一个进程落盘时间超过 100 ms 时，等待释放后再追加', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-slow-lock-'));
+    try {
+        const file = path.join(dir, 'drafts.json');
+        const drafts = new GraphDraftStore(file);
+        const id = drafts.begin({ name: 'slow' });
+        const holder = child(file, `
+            const { withDraftLock } = require('./src/mcp/tools/graphDraftLock.ts');
+            withDraftLock(file, () => {
+                require('node:fs').writeSync(1, 'locked');
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+            });
+        `);
+        try {
+            await Promise.race([
+                once(holder.child.stdout!, 'data'),
+                holder.then(() => assert.fail('子进程未报告已取得草稿锁')),
+            ]);
+            drafts.append(id, [node('after')]);
+        } finally {
+            await holder;
+        }
+        assert.deepEqual(drafts.status(id).nodeIds, ['after']);
+        assert.deepEqual(fs.readdirSync(dir), ['drafts.json']);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('多个独立进程同时追加时，每个节点都保留一次', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-parallel-'));
+    try {
+        const file = path.join(dir, 'drafts.json');
+        const drafts = new GraphDraftStore(file);
+        const id = drafts.begin({ name: 'parallel' });
+        const prefixes = ['a', 'b', 'c'];
+        const runs = await Promise.allSettled(prefixes.map(p => child(file, `
+            for (let i = 0; i < 12; i++) drafts.append('${id}', [{ ...${JSON.stringify(node('n'))}, id: '${p}' + i }]);
+        `)));
+        for (const result of runs) if (result.status === 'rejected') throw result.reason;
+        assert.deepEqual(drafts.status(id).nodeIds.sort(), prefixes.flatMap(p => Array.from({ length: 12 }, (_, i) => p + i)).sort());
+        assert.deepEqual(fs.readdirSync(dir), ['drafts.json']);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('子进程中断后能回收文档锁和提交占用，并保持原规则 ID', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-interrupted-'));
+    try {
+        const file = path.join(dir, 'drafts.json');
+        const drafts = new GraphDraftStore(file);
+        const id = drafts.begin({ name: 'interrupted' });
+        drafts.append(id, [node('a')]);
+        await child(file, `
+            drafts.beginCommit('${id}');
+            const { withDraftLock } = require('./src/mcp/tools/graphDraftLock.ts');
+            withDraftLock(file, () => process.exit(0));
+        `);
+        const pending = drafts.status(id);
+        assert.equal(pending.status, 'committing');
+        assert.ok(pending.graphId);
+        const recovered = drafts.beginCommit(id);
+        assert.equal(recovered.input!.graphId, pending.graphId);
+        drafts.completeCommit(id, pending.graphId, recovered.commitToken);
+        assert.equal(drafts.status(id).status, 'committed');
+        assert.deepEqual(fs.readdirSync(dir), ['drafts.json']);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
 
 // ==================== 提交期间草稿被删除 ====================
 

@@ -428,21 +428,28 @@ fn label(value: &Value) -> Option<&str> {
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown") && *s != "未知")
 }
 
-/// URN 中的名称只供展示，不能作为属性值格式、权限或设备型号的证据。
-fn urn_name<'a>(value: &'a Value, kind: &str) -> Option<&'a str> {
-    let mut parts = value.as_str()?.split(':');
-    if parts.next()? != "urn" || parts.next()?.is_empty() || parts.next()? != kind {
+/// URN 的命名空间与名称仅用于展示分组，不决定属性格式或读写权限。
+pub(crate) fn urn_parts<'a>(value: &'a Value, kind: &str) -> Option<(&'a str, &'a str)> {
+    let urn = value.as_str()?;
+    if urn.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let mut parts = urn.split(':');
+    let prefix = parts.next()?;
+    let namespace = parts.next()?;
+    if prefix != "urn" || namespace.is_empty() || parts.next()? != kind {
         return None;
     }
     let name = parts.next()?;
-    (!name.is_empty() && !parts.next()?.is_empty()).then_some(name)
+    (!name.is_empty() && !parts.next()?.is_empty() && !parts.any(str::is_empty))
+        .then_some((namespace, name))
 }
 
 fn model_label(device: &Value) -> Option<String> {
     if let Some(name) = label(&device["modelName"]) {
         return Some(name.to_owned());
     }
-    let category = urn_name(&device["urn"], "device");
+    let category = urn_parts(&device["urn"], "device").map(|(_, name)| name);
     match (category, label(&device["model"])) {
         (Some(kind), Some(model)) => Some(localized_format!(
             "{kind}（型号 {model}）",
@@ -476,7 +483,7 @@ pub(crate) fn device_header(id: &str, device: &Value) -> Value {
 
 pub(crate) fn item_label(item: &Value, kind: &str, fallback: &str) -> String {
     label(&item["description"])
-        .or_else(|| urn_name(&item["type"], kind))
+        .or_else(|| urn_parts(&item["type"], kind).map(|(_, name)| name))
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{fallback} {}", item["iid"]))
 }

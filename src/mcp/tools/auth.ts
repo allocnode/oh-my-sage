@@ -6,7 +6,7 @@ import { mcpText, toolText } from "../../i18n/mcp.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { GatewayManager } from "../../core/gateway/manager.js";
-import { getConfig, type Config } from "../config.js";
+import { getConfig, normalizeGatewayUrl, type Config } from "../config.js";
 import { formatJson, textResult, writeResult, WriteReceiptSchema } from "../utils.js";
 
 export function registerAuthTools(
@@ -48,7 +48,7 @@ Error Handling:
   - "登录码已被使用或无效" - 登录码一次性，需重新获取新登录码`),
       inputSchema: z.object({
         passcode: z.string().regex(/^\d{6}$/, mcpText("必须是6位数字")).describe(mcpText("6位数字登录码（一次性，每次连接都需新的）")),
-        gateway_url: z.string().url().optional().describe(mcpText("网关地址，可选；缺省时使用 GATEWAY_URL 环境变量，两者都无则报错")),
+        gateway_url: z.string().min(1).optional().describe(mcpText("网关地址，可选；缺省时使用 GATEWAY_URL 环境变量，两者都无则报错")),
         reconnect: z.boolean().optional().describe(mcpText("已连接时仍重新登录（更换网关或刷新登录）；新连接成功后才替换现有连接，默认 false")),
       }),
       annotations: {
@@ -72,7 +72,7 @@ Error Handling:
         );
       }
       try {
-        const url = gateway_url || config.gatewayUrl;
+        const url = gateway_url === undefined ? config.gatewayUrl : normalizeGatewayUrl(gateway_url, "gateway_url");
         if (!url) {
           return textResult(formatJson({ success: false, error: mcpText("未配置网关地址：请在 gateway_url 参数中提供网关地址，或在 MCP 配置里设置 GATEWAY_URL 环境变量") }), undefined, true);
         }

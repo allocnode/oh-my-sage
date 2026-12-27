@@ -211,6 +211,22 @@ export class SessionStore {
         }
     }
 
+    // 全部会话共用索引。读改写必须在同一轮事件循环内完成，禁止在回调中 await。
+    private changeIndex(change: (index: SessionIndex) => undefined): void {
+        const index = this.readIndex();
+        change(index);
+        this.writeIndex(index);
+    }
+
+    private changeMeta(sessionId: string, change: (meta: SessionMeta) => undefined): void {
+        this.changeIndex(index => {
+            const meta = index.sessions.find(item => item.id === sessionId);
+            if (!meta) throw new Error('Session no longer exists');
+            change(meta);
+            meta.updatedAt = new Date().toISOString();
+        });
+    }
+
     /**
      * 生成唯一 ID
      */
@@ -236,14 +252,10 @@ export class SessionStore {
         };
 
         // 先读索引再建文件：索引缺失时会按会话文件重建，避免把新会话收录两次
-        const index = this.readIndex();
-
-        // 创建空的 Session 文件
-        fs.writeFileSync(this.getSessionPath(id), '');
-
-        // 更新索引
-        index.sessions.unshift(meta);
-        this.writeIndex(index);
+        this.changeIndex(index => {
+            fs.writeFileSync(this.getSessionPath(id), '', {flag: 'wx'});
+            index.sessions.unshift(meta);
+        });
 
         return meta;
     }
@@ -286,7 +298,10 @@ export class SessionStore {
 
         return content.trim().split('\n').map(line => {
             try {
-                return JSON.parse(line) as SessionMessage;
+                const message = JSON.parse(line) as SessionMessage | null;
+                return message && typeof message.content === 'string' &&
+                    Number.isSafeInteger(message.seq) && message.seq >= 0 &&
+                    ['user', 'assistant', 'compressed'].includes(message.role) ? message : null;
             } catch {
                 return null;
             }
@@ -303,6 +318,7 @@ export class SessionStore {
     }
 
     private async appendUnlocked(sessionId: string, message: Omit<SessionMessage, 'seq'>): Promise<SessionMessage> {
+        if (typeof message.content !== 'string') throw new TypeError('Invalid message content');
         const messages = await this.getMessages(sessionId);
         // seq 取最后一条的 seq + 1：截断或坏行被跳过后，数组长度不再等于下一个序号
         const seq = messages.length > 0 ? messages[messages.length - 1].seq + 1 : 0;
@@ -312,29 +328,19 @@ export class SessionStore {
             seq,
         };
 
-        // 追加到 JSONL 文件
+        // 迟到的回复不能重新创建已删除的会话。
         const sessionPath = this.getSessionPath(sessionId);
-        fs.appendFileSync(sessionPath, JSON.stringify(fullMessage) + '\n');
-
-        // 更新索引
-        const index = this.readIndex();
-        const sessionIndex = index.sessions.findIndex(s => s.id === sessionId);
-        if (sessionIndex >= 0) {
-            index.sessions[sessionIndex].messageCount = messages.length + 1;
-            index.sessions[sessionIndex].updatedAt = new Date().toISOString();
-
-            // 更新摘要（最后一条用户消息）
+        if (!fs.existsSync(sessionPath)) throw new Error('Session no longer exists');
+        this.changeMeta(sessionId, meta => {
+            fs.appendFileSync(sessionPath, JSON.stringify(fullMessage) + '\n');
+            meta.messageCount = messages.length + 1;
             if (message.role === 'user') {
-                index.sessions[sessionIndex].summary = message.content.substring(0, 100);
+                meta.summary = message.content.substring(0, 100);
+                if (seq <= 1 && (meta.title === '新对话' || meta.title === 'New chat')) {
+                    meta.title = this.generateTitle(message.content);
+                }
             }
-
-            // 自动生成标题（基于前两条消息）
-            if (seq <= 1 && message.role === 'user') {
-                index.sessions[sessionIndex].title = this.generateTitle(message.content);
-            }
-
-            this.writeIndex(index);
-        }
+        });
 
         return fullMessage;
     }
@@ -393,55 +399,40 @@ export class SessionStore {
 
         // 重写 JSONL 文件
         const sessionPath = this.getSessionPath(sessionId);
+        if (!fs.existsSync(sessionPath)) throw new Error('Session no longer exists');
         const content = keptMessages.map(m => JSON.stringify(m)).join('\n') + (keptMessages.length > 0 ? '\n' : '');
-        fs.writeFileSync(sessionPath, content);
-
-        // 更新索引
-        const index = this.readIndex();
-        const sessionIndex = index.sessions.findIndex(s => s.id === sessionId);
-        if (sessionIndex >= 0) {
-            index.sessions[sessionIndex].messageCount = keptMessages.length;
-            index.sessions[sessionIndex].updatedAt = new Date().toISOString();
-            // 更新摘要为最后一条用户消息
+        this.changeMeta(sessionId, meta => {
+            fs.writeFileSync(sessionPath, content);
+            meta.messageCount = keptMessages.length;
             const lastUserMsg = [...keptMessages].reverse().find(m => m.role === 'user');
-            if (lastUserMsg) {
-                index.sessions[sessionIndex].summary = lastUserMsg.content.substring(0, 100);
-            }
-            this.writeIndex(index);
-        }
+            meta.summary = lastUserMsg?.content.substring(0, 100) ?? '';
+        });
     }
 
     /**
      * 更新 Session 元数据
      */
     async updateSessionMeta(sessionId: string, updates: Partial<SessionMeta>): Promise<void> {
-        const index = this.readIndex();
-        const sessionIndex = index.sessions.findIndex(s => s.id === sessionId);
-
-        if (sessionIndex >= 0) {
-            index.sessions[sessionIndex] = {
-                ...index.sessions[sessionIndex],
-                ...updates,
-                updatedAt: new Date().toISOString(),
-            };
-            this.writeIndex(index);
-        }
+        this.getSessionPath(sessionId);
+        return this.withSessionLock(sessionId, async () => {
+            this.changeMeta(sessionId, meta => {
+                if (updates.title !== undefined) meta.title = updates.title;
+                if (updates.isActive !== undefined) meta.isActive = updates.isActive;
+            });
+        });
     }
 
     /**
      * 删除 Session
      */
     async deleteSession(sessionId: string): Promise<void> {
-        // 删除 Session 文件
         const sessionPath = this.getSessionPath(sessionId);
-        if (fs.existsSync(sessionPath)) {
-            fs.unlinkSync(sessionPath);
-        }
-
-        // 从索引中移除
-        const index = this.readIndex();
-        index.sessions = index.sessions.filter(s => s.id !== sessionId);
-        this.writeIndex(index);
+        return this.withSessionLock(sessionId, async () => {
+            this.changeIndex(index => {
+                if (fs.existsSync(sessionPath)) fs.unlinkSync(sessionPath);
+                index.sessions = index.sessions.filter(s => s.id !== sessionId);
+            });
+        });
     }
 }
 

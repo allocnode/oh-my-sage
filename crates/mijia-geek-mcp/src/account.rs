@@ -1,4 +1,4 @@
-use mijia_gateway::session::LoginProvider;
+use mijia_gateway::session::{LoginProvider, OnConnect};
 use mijia_service::{
     Error, Result,
     ports::{LoginCode, Operation},
@@ -86,27 +86,33 @@ impl Automatic {
         }
     }
 
-    fn discard_rejected(&self, path: &Path, expected: &[u8]) {
-        // A newer enrollment may have arrived during the network request.
-        if read(path).is_ok_and(|value| value.as_slice() == expected) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-
     fn promote(&self, path: &Path, expected: &[u8]) -> Result<()> {
-        if read(path)?.as_slice() != expected {
-            return Err(Error::Conflict("grant changed during verification"));
+        let parent = self
+            .path
+            .parent()
+            .ok_or(Error::Storage("account directory"))?;
+        // The web process replaces .pending atomically. Claim it before the
+        // final comparison so a later enrollment cannot slip into the rename.
+        let claim = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|_| Error::Storage("cannot reserve account grant"))?
+            .into_temp_path();
+        std::fs::rename(path, &claim).map_err(|_| Error::Storage("cannot claim account grant"))?;
+        let result = read(&claim).and_then(|current| {
+            if current.as_slice() != expected {
+                return Err(Error::Conflict("grant changed during verification"));
+            }
+            std::fs::rename(&claim, &self.path)
+                .map_err(|_| Error::Storage("cannot publish account grant"))
+        });
+        if let Err(error) = result {
+            // Never overwrite a newer .pending on rollback.
+            let _ = claim.persist_noclobber(path);
+            return Err(error);
         }
-        std::fs::rename(path, &self.path)
-            .map_err(|_| Error::Storage("cannot publish account grant"))?;
         #[cfg(unix)]
-        std::fs::File::open(
-            self.path
-                .parent()
-                .ok_or(Error::Storage("account directory"))?,
-        )
-        .and_then(|dir| dir.sync_all())
-        .map_err(|_| Error::Storage("cannot persist account grant"))?;
+        std::fs::File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| Error::Storage("cannot persist account grant"))?;
         Ok(())
     }
 }
@@ -120,26 +126,24 @@ impl LoginProvider for Automatic {
     }
 
     fn fresh(&self) -> Operation<'_, LoginCode> {
+        Box::pin(async move { Ok(self.prepare().await?.0) })
+    }
+
+    fn prepare(&self) -> Operation<'_, (LoginCode, Option<OnConnect<'_>>)> {
         Box::pin(async move {
             let (path, staged) = self.source();
             let source = path.clone();
             let data = tokio::task::spawn_blocking(move || read(&source))
                 .await
                 .map_err(|_| Error::Storage("account reader stopped"))??;
-            let result = mijia_gateway::cloud::gateway_code(&data, &self.did, self.ip).await;
-            if staged
-                && matches!(
-                    result,
-                    Err(Error::Conflict(_) | Error::Unavailable(_) | Error::Invalid(_))
-                )
-            {
-                self.discard_rejected(&path, &data);
-            }
-            let code = result?;
-            if staged {
-                self.promote(&path, &data)?;
-            }
-            Ok(code)
+            let code = mijia_gateway::cloud::gateway_code(&data, &self.did, self.ip).await?;
+            let accepted = OnConnect::pinned(&self.did, move || {
+                if staged {
+                    self.promote(&path, &data)?;
+                }
+                Ok(())
+            });
+            Ok((code, Some(accepted)))
         })
     }
 }
@@ -193,17 +197,30 @@ mod tests {
         file.persist(&path).unwrap();
         std::fs::write(&account.path, b"old").unwrap();
         assert!(account.source().1);
-        account.discard_rejected(&path, b"older");
         assert!(account.promote(&path, b"stale").is_err());
+        assert_eq!(read(&path).unwrap().as_slice(), b"pending");
         assert_eq!(std::fs::read(&account.path).unwrap(), b"old");
         account.promote(&path, b"pending").unwrap();
         assert!(!account.source().1);
         assert_eq!(read(&account.path).unwrap().as_slice(), b"pending");
-        let mut rejected = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-        rejected.write_all(b"rejected").unwrap();
-        rejected.persist(&path).unwrap();
-        account.discard_rejected(&path, b"rejected");
-        assert!(!account.source().1);
-        assert_eq!(read(&account.path).unwrap().as_slice(), b"pending");
+    }
+
+    #[tokio::test]
+    async fn failed_enrollment_neither_loses_the_candidate_nor_overwrites_the_active_grant() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let account = Automatic {
+            path: dir.path().join("account"),
+            did: "12345".into(),
+            ip: Ipv4Addr::new(192, 168, 1, 89),
+        };
+        let mut candidate = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        candidate.write_all(b"{}").unwrap();
+        let path = dir.path().join("account.pending");
+        candidate.persist(&path).unwrap();
+        std::fs::write(&account.path, b"old").unwrap();
+        assert!(matches!(account.prepare().await, Err(Error::Invalid(_))));
+        assert_eq!(read(&path).unwrap().as_slice(), b"{}");
+        assert_eq!(std::fs::read(&account.path).unwrap(), b"old");
     }
 }

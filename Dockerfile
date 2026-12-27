@@ -61,12 +61,16 @@ COPY src/i18n/mcp-catalog.json ./src/i18n/mcp-catalog.json
 COPY tests/fixtures/mcp/catalog.json ./tests/fixtures/mcp/catalog.json
 RUN cargo build --release --locked --bin mijia-geek-mcp
 
+# Linux 发布包只导出同一个 Bookworm 可执行文件，不带编译环境。
+FROM scratch AS native-binary
+COPY --from=native-build /build/target/release/mijia-geek-mcp /mijia-geek-mcp
+
 FROM debian:bookworm-slim AS native
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 sage && useradd --uid 1000 --gid sage --create-home sage \
     && install -d -m 0700 -o sage -g sage /var/lib/mijia-geek-mcp /data/account
-COPY --from=native-build /build/target/release/mijia-geek-mcp /usr/local/bin/mijia-geek-mcp
+COPY --from=native-binary /mijia-geek-mcp /usr/local/bin/mijia-geek-mcp
 COPY --chmod=0644 LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/mijia-geek-mcp/
 ENV MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=3790 OH_MY_SAGE_STATE_DIR=/var/lib/mijia-geek-mcp
 USER 1000:1000
@@ -92,7 +96,7 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=web-build --chown=node:node /app/.next/standalone ./
 COPY --from=web-build --chown=node:node /app/.next/static ./.next/static
-COPY --from=web-build /app/.agents/skills ./.agents/skills
+COPY --from=web-build --chown=node:node /app/.agents/skills ./.agents/skills
 RUN mkdir -p /app/.sessionstore /data/account \
     && chown 1000:1000 /app/.sessionstore /data/account \
     && chmod 0700 /app/.sessionstore /data/account

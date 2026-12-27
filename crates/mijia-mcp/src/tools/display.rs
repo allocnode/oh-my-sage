@@ -67,6 +67,9 @@ fn evidence_lines(evidence: &Value, lines: &mut Vec<String>) {
             format!("  - {}.{id} {}", item["siid"], value(&item["desc"])),
             value(&item["editor"]),
         ];
+        if item["visibility"] == "nonstandard" {
+            fields.push(msg("显示非标准功能", "Show non-standard features").to_owned());
+        }
         for key in ["cards", "unconfirmedCards", "reasons", "stored"] {
             if let Some(list) = item[key].as_array().filter(|v| !v.is_empty()) {
                 let text = list

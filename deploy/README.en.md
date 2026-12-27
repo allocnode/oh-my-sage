@@ -38,7 +38,9 @@ An unversioned `npx` command may reuse a cached package. Use `oh-my-sage-mcp@lat
 
 ## Local service
 
-Install the package globally, then run the installer for your platform. Both scripts start the TypeScript service at user login, check `/healthz` and print client settings.
+Install the package globally, then run the installer for your platform. Both scripts default to TypeScript, start at user login and check `/healthz`. To replace an existing installation, supply all options again and add `--replace` (Windows: `-Replace`). Service names start with an ASCII letter or digit and may also contain dots, underscores and hyphens, up to 80 characters.
+
+Use `--native` (Windows: `-Native`) to run the Rust binary bundled with the npm package. The installer checks the platform, SHA-256 and version. Rust starts offline by default. For a live hub, set `MIJIA_LIVE_GATEWAY=1` and `MIJIA_TRUSTED_HUB_DID` (numeric hub ID) before installing, then pass the address with `-g` or `-GatewayUrl`.
 
 ```bash
 npm install -g oh-my-sage-mcp
@@ -64,6 +66,8 @@ powershell -ExecutionPolicy Bypass -File "$(npm root -g)/oh-my-sage-mcp/deploy/i
 | Port, default 3790 | `-p` | `-Port` |
 | Optional loopback token | `-t` | `-Token` |
 | Service name, default `oh-my-sage-mcp` | `-n` | `-TaskName` |
+| Run the bundled Rust binary, offline by default | `--native` | `-Native` |
+| Replace this service’s configuration and supply all options again | `--replace` | `-Replace` |
 | Remove the service | `-u` | `-Uninstall` |
 
 To upgrade, repeat the global installation and rerun the installer. To run in the foreground instead, set `GATEWAY_URL` in your environment and run `oh-my-sage-mcp --http`.
@@ -116,7 +120,7 @@ LLM_API_KEY=<model-api-key>
 3. Enter the web token. Choose **Scan with Xiaomi Home** or **Sign in by SMS**. Enter your phone number and SMS code only on Xiaomi’s site. Keep the original tab open while confirming. If the request expires, start again.
 4. Check the hub with `mijia_status` and `{"verify":true}`. Both `connected` and `responsive` should be true.
 
-The web backend stages the authorization in the private `mijia-account` volume. Rust checks the hub identity with Xiaomi and obtains a single-use code before replacing an existing authorization. It checks the hub again over the LAN. Only the two services should have access to this volume.
+The web backend stages the authorization in the private `mijia-account` volume. Rust checks the hub identity with Xiaomi, obtains a single-use code and verifies the hub again over the LAN. It replaces the old authorization only after local authentication succeeds and the identity matches. Temporary outages keep the pending authorization for retry. An identity mismatch or rejection pauses automatic login. Only the two services should have access to this volume.
 
 Initial automatic sign-in and reconnection require Xiaomi’s services. An active session uses local reads and writes. Three consecutive missed one-minute probes trigger reconnection. Network retries wait one minute, then five, then fifteen minutes, continuing at fifteen-minute intervals. Reconnection never replays writes. Expired or revoked authorization requires a new sign-in.
 
@@ -210,6 +214,8 @@ Review changes before removing `--dry-run`. Keep the original rule revision (`ba
 Keep the state directory private. Set `OH_MY_SAGE_STATE_DIR` to select a dedicated location for drafts and recovery records. Defaults are `%LOCALAPPDATA%\oh-my-sage` on Windows and `$XDG_STATE_HOME/oh-my-sage` or `~/.local/state/oh-my-sage` elsewhere.
 
 ## Troubleshooting
+
+Keep the state directory (`OH_MY_SAGE_STATE_DIR`) private and local to one host. Rust keeps drafts in `graph-drafts.json`. TypeScript writes new drafts to `graph-drafts-ts.json` and never modifies the old file. Finish older drafts with their original service before upgrading or create them again. Drafts expire after 30 minutes.
 
 | Symptom | Check |
 | --- | --- |

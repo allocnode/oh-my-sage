@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 // Also used before TypeScript compilation. Keep in sync with src/i18n/system.ts.
 function cliLanguage() {
@@ -72,4 +73,13 @@ export function checkVersion(file, version) {
         encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
     if (reported !== version) throw new Error(cliText("需要同版本原生程序 {0}", "A matching native binary (version {0}) is required", version));
+}
+
+// 两个平台的本机服务均直接运行包内已校验的程序，不依赖启动时的用户环境。
+export function installedNative() {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const file = checkedArtifact(join(root, 'native'), hostTarget, version);
+    checkVersion(file, version);
+    return file;
 }

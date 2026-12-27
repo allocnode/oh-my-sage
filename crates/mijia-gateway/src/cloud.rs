@@ -81,6 +81,8 @@ struct Device {
     did: Option<String>,
     model: Option<String>,
     localip: Option<String>,
+    #[serde(rename = "isOnline", default)]
+    online: serde_json::Value,
 }
 
 async fn body(mut response: Response, limit: usize) -> CloudResult<Zeroizing<Vec<u8>>> {
@@ -340,12 +342,55 @@ struct Envelope<T> {
     result: Option<T>,
 }
 
+// An HTTP 200 can still contain an offline device or a busy RPC. Error
+// responses may have a different result shape. Only recognize explicit
+// transient conditions, never expose a server-provided message to callers.
+fn api_failure(bytes: &[u8]) -> &'static str {
+    #[derive(Deserialize)]
+    struct Status {
+        code: i64,
+        message: Option<String>,
+    }
+    let Ok(status) = serde_json::from_slice::<Status>(bytes) else {
+        return CLOUD;
+    };
+    if matches!(status.code, 408 | 429 | 500 | 502 | 503 | 504) {
+        return NETWORK;
+    }
+    if status.code == 0 || matches!(status.code, 401 | 403) {
+        return CLOUD;
+    }
+    match status
+        .message
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "device offline"
+        | "device is offline"
+        | "device not online"
+        | "device unavailable"
+        | "device is unavailable"
+        | "device busy"
+        | "device is busy"
+        | "device timeout"
+        | "设备离线"
+        | "设备不在线"
+        | "设备忙"
+        | "设备繁忙"
+        | "设备暂不可用" => NETWORK,
+        _ => CLOUD,
+    }
+}
+
 fn decode<T: DeserializeOwned>(key: &[u8; 32], wire: &[u8]) -> CloudResult<T> {
     let mut clear = Zeroizing::new(B64.decode(wire.trim_ascii()).map_err(|_| CLOUD)?);
     transform(key, &mut clear)?;
-    let envelope: Envelope<T> = serde_json::from_slice(&clear).map_err(|_| CLOUD)?;
+    let envelope: Envelope<T> = serde_json::from_slice(&clear).map_err(|_| api_failure(&clear))?;
     if envelope.code != 0 {
-        return Err(CLOUD);
+        return Err(api_failure(&clear));
     }
     envelope.result.ok_or(CLOUD)
 }
@@ -526,14 +571,30 @@ struct LinkReply {
     passcode: String,
 }
 
-fn verify_hub(devices: &Devices, did: &str, ip: Ipv4Addr) -> bool {
+fn verify_hub(devices: &Devices, did: &str, ip: Ipv4Addr) -> mijia_service::Result<()> {
     let mut matching = devices
         .list
         .iter()
         .filter(|d| d.did.as_deref() == Some(did));
-    matches!(matching.next(),Some(d) if d.model.as_deref() == Some(crate::transport::MODEL)
-        && d.localip.as_deref().and_then(|s| s.parse().ok()) == Some(ip))
-        && matching.next().is_none()
+    let mismatch = || Error::Conflict("Xiaomi Home gateway identity mismatch");
+    let row = matching.next().ok_or_else(mismatch)?;
+    if matching.next().is_some() || row.model.as_deref() != Some(crate::transport::MODEL) {
+        return Err(mismatch());
+    }
+    // Losing the local IP on an offline hub does not revoke the account.
+    // A real address mismatch must still stop before requesting a code.
+    match row.localip.as_deref() {
+        None | Some("" | "0.0.0.0") => return Err(Error::Disconnected),
+        Some(addr) if addr.parse::<Ipv4Addr>().ok() != Some(ip) => return Err(mismatch()),
+        _ => {}
+    }
+    if row.online == false || row.online == 0 {
+        return Err(Error::Disconnected);
+    }
+    if !row.online.is_null() && row.online != true && row.online != 1 {
+        return Err(Error::Protocol("invalid hub availability"));
+    }
+    Ok(())
 }
 
 fn cloud_failure(reason: &'static str) -> Error {
@@ -559,9 +620,7 @@ pub async fn gateway_code(raw: &[u8], did: &str, ip: Ipv4Addr) -> mijia_service:
         .request(&client, LIST, "{}")
         .await
         .map_err(cloud_failure)?;
-    if !verify_hub(&devices, did, ip) {
-        return Err(Error::Conflict("Xiaomi Home gateway identity mismatch"));
-    }
+    verify_hub(&devices, did, ip)?;
     // Keep the RPC and its request shape fixed. No user-selected method or URL.
     let params = r#"{"method":"miIO.get_central_link_passcode","params":"{}"}"#;
     let reply: LinkReply = auth
@@ -593,8 +652,66 @@ mod hub_tests {
         ] {
             let devices: Devices =
                 serde_json::from_value(serde_json::json!({"list":rows})).unwrap();
-            assert_eq!(verify_hub(&devices, "12345", ip), ok);
-            assert!(!verify_hub(&devices, "12346", ip));
+            assert_eq!(verify_hub(&devices, "12345", ip).is_ok(), ok);
+            assert!(matches!(
+                verify_hub(&devices, "12346", ip),
+                Err(Error::Conflict(_))
+            ));
+        }
+    }
+    #[test]
+    fn offline_hub_retries_without_tolerating_a_different_address() {
+        let ip = Ipv4Addr::new(192, 168, 9, 4);
+        for addr in [
+            None,
+            Some(""),
+            Some("0.0.0.0"),
+            Some("192.168.9.4"),
+            Some("192.168.9.8"),
+        ] {
+            let devices: Devices = serde_json::from_value(serde_json::json!({"list":[{
+                "did":"12345","model":crate::transport::MODEL,"localip":addr,"isOnline":false
+            }]}))
+            .unwrap();
+            let result = verify_hub(&devices, "12345", ip);
+            if addr == Some("192.168.9.8") {
+                assert!(matches!(result, Err(Error::Conflict(_))));
+            } else {
+                assert!(matches!(result, Err(Error::Disconnected)));
+            }
+        }
+        let mut devices: Devices = serde_json::from_value(serde_json::json!({"list":[
+            {"did":"12345","model":crate::transport::MODEL,"localip":ip,"isOnline":0},
+            {"did":"other","isOnline":"n/a"}
+        ]}))
+        .unwrap();
+        assert!(matches!(
+            verify_hub(&devices, "12345", ip),
+            Err(Error::Disconnected)
+        ));
+        devices.list[0].online = serde_json::json!(1);
+        assert!(verify_hub(&devices, "12345", ip).is_ok());
+    }
+
+    #[test]
+    fn explicit_temporary_api_errors_retry_but_rejections_and_unrecognized_responses_stop() {
+        let key = [7; 32];
+        for (message, expected) in [
+            (
+                r#"{"code":-1,"message":"Device offline","result":{}}"#,
+                NETWORK,
+            ),
+            (r#"{"code":-1,"message":"设备繁忙"}"#, NETWORK),
+            (r#"{"code":503,"result":null}"#, NETWORK),
+            (r#"{"code":401,"message":"device offline"}"#, CLOUD),
+            (r#"{"code":0,"message":"device busy"}"#, CLOUD),
+            (r#"{"code":-1,"message":"unknown"}"#, CLOUD),
+        ] {
+            let wire = encrypted_field(&key, message).unwrap();
+            assert_eq!(
+                decode::<LinkReply>(&key, wire.as_bytes()).err(),
+                Some(expected)
+            );
         }
     }
     #[tokio::test]

@@ -27,6 +27,7 @@ import { describeEvidence, knownFormat, scanEvidence, modelRoles, isDeviceInform
 export { INTEGER_BOUNDS, knownFormat } from './deviceCards';
 
 interface MiotSpecProperty {
+    type?: string;
     iid: number;
     description: string;
     format: string;
@@ -41,8 +42,8 @@ interface MiotSpecService {
     iid: number;
     description: string;
     properties?: MiotSpecProperty[];
-    events?: Array<{ iid: number; description: string; arguments?: number[] }>;
-    actions?: Array<{ iid: number; description: string; in?: number[] }>;
+    events?: Array<{ iid: number; type?: string; description: string; arguments?: number[] }>;
+    actions?: Array<{ iid: number; type?: string; description: string; in?: number[] }>;
 }
 
 export interface MiotSpec {
@@ -305,7 +306,7 @@ export async function getDevice(
 
         // 不同 URN 并行拉取，相同 URN 只请求一次
         const pendingScan = evidence ? scanEvidence(gateway, dids, devList) : undefined;
-        const urns = [...new Set(dids.map((did) => devList[did]?.urn).filter((urn): urn is string => Boolean(urn)))];
+        const urns = [...new Set(dids.map((did) => devList[did]?.urn).filter((urn): urn is string => typeof urn === 'string' && !!urn.trim()))];
         type SpecResult = { spec: ReturnType<typeof normalizeMiotSpec> } | { error: string };
         const specResults = new Map<string, SpecResult>(await mapLimit(urns, SCAN_CONCURRENCY, async (urn): Promise<[string, SpecResult]> => {
             try {
@@ -332,13 +333,14 @@ export async function getDevice(
                 modelName: device.modelName,
                 online: flag(device.online),
                 roomName: device.roomName,
-                urn: device.urn,
+                urn: typeof device.urn === 'string' ? device.urn : '',
             };
 
             const result = specResults.get(device.urn);
             const model = result && 'spec' in result ? result.spec : undefined;
             if (model) Object.assign(info, model);
             if (result && 'error' in result) info.specError = result.error;
+            if (!result) info.specError = mcpText("网关未提供设备规格 URN，无法校验属性");
             info.geek = geekCapabilities(device, model);
             if (scan) info.evidence = describeEvidence(model && declarations.get(model), model, device.urn, info.geek, scan.byDevice.get(did));
 

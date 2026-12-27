@@ -197,6 +197,42 @@ fn structured(data: Value) -> Value {
 }
 
 #[test]
+fn verify_keeps_valid_devices_when_a_peer_omits_one_urn() {
+    let fixture = Fixture::new();
+    let model = json!({"siid":2,"piid":1,"desc":"Switch","access":["read"],"dtype":"bool"});
+    let response = json!({"count":2,"notFound":[],"devices":[
+        {"did":"absent","found":true},
+        {"did":"lamp","found":true,"urn":"urn:fixture:light","properties":[model],"actions":[],"events":[],
+          "evidence":{"items":[{"siid":2,"piid":1,"cards":["deviceGet","deviceGetSetVar"],"editor":"available",
+          "visibility":"standard","spec":{"access":["read"],"format":"bool"},"stored":[]}],
+          "summary":{"declared":1,"eligible":1,"unknown":0,"unavailable":0,"stored":0}}}
+    ],"evidenceScan":{"complete":true,"skipped":[],"scanned":0}});
+    let run = |index: usize| {
+        let entry = &response["devices"][index];
+        let did = entry["did"].as_str().unwrap();
+        let page = json!({"count":1,"notFound":[],"devices":[entry],"evidenceScan":response["evidenceScan"]});
+        let args = json!({"dids":[did],"detail":"full","evidence":true,"response_format":"json"});
+        let out = fixture.run(
+            &["rules", "scan", "--verify", did],
+            Some(("mijia_get_device", args, structured(page))),
+            true,
+        );
+        serde_json::from_str::<Value>(&out).unwrap()
+    };
+    let missing = run(0);
+    assert_eq!(missing["complete"], false);
+    assert_eq!(missing["devices"][0]["error"], "spec_unavailable");
+    let report = run(1);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["verification"]["passedSamples"], 2);
+    assert_eq!(report["verification"]["timedQueryCandidates"], 1);
+    assert_eq!(
+        report["devices"][0]["evidence"]["items"][0]["nativeCards"],
+        json!(["deviceGet", "deviceGetSetVar"])
+    );
+}
+
+#[test]
 fn help_version_and_session_controls_do_not_contact_the_server() {
     let fixture = Fixture::new();
     assert_eq!(fixture.run(&["--version"], None, true).trim(), VERSION);
@@ -253,6 +289,8 @@ fn scan_requires_opt_in_for_local_reads_and_never_guesses_legacy_support() {
     fixture.run(&["rules", "scan", "d", "d"], None, false);
     fixture.run(&["rules", "scan", "--shared", "--shared"], None, false);
     fixture.run(&["rules", "scan", "--local", "--local"], None, false);
+    fixture.run(&["rules", "scan", "--verify", "--verify"], None, false);
+    fixture.run(&["rules", "push", "--verify"], None, false);
     fixture.run(&["rules", "pull", "--local"], None, false);
 }
 

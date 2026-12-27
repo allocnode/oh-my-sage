@@ -4,6 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { InvalidSessionIdError, isValidSessionId, parseSessionMetaUpdate, SessionStore } from '../../src/server/session/store';
+import { POST } from '../../src/app/api/sessions/route';
+import { NextRequest } from 'next/server';
+
+test('rejects invalid titles before creating a session', async () => {
+    for (const body of ['{', 'null', '[]', ...[null, 5, ' ', 'x'.repeat(101)].map(title => JSON.stringify({title}))]) {
+        const reply = await POST(new NextRequest('https://web.invalid/api/sessions', {method: 'POST', body}));
+        assert.equal(reply.status, 400);
+    }
+});
 
 test('Session ID 只接受 generateId 生成的格式，拒绝路径穿越', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
@@ -19,6 +28,42 @@ test('Session ID 只接受 generateId 生成的格式，拒绝路径穿越', asy
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('删除与追加共用队列，迟到的回复和截断不会重新生成会话', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    try {
+        const store = new SessionStore(dir);
+        const {id} = await store.createSession();
+        const m = {role: 'assistant' as const, content: 'done', timestamp: new Date().toISOString()};
+        await Promise.all([store.appendMessage(id, m), store.deleteSession(id)]);
+        await assert.rejects(store.appendMessage(id, m), /no longer exists/);
+        await assert.rejects(store.truncateSession(id, 0), /no longer exists/);
+        await assert.rejects(store.insertCompressedSummary(id, 'late'), /no longer exists/);
+        assert.equal(fs.readdirSync(dir).some(file => file.includes(id)), false);
+        assert.equal(await store.getSessionMeta(id), null);
+    } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
+});
+
+test('追加期间重命名，其他会话的新建和删除不丢失索引', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-session-'));
+    t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+    const store = new SessionStore(dir);
+    const [first, second, gone] = await Promise.all([store.createSession(), store.createSession('已命名'), store.createSession()]);
+    const message = {role: 'user' as const, content: '新消息', timestamp: new Date().toISOString()};
+    const [created] = await Promise.all([
+        store.createSession('新建'),
+        store.appendMessage(first.id, message),
+        store.updateSessionMeta(first.id, {title: '改名'}),
+        store.appendMessage(second.id, message),
+        store.deleteSession(gone.id),
+    ]);
+    const list = await store.listSessions();
+    assert.deepEqual(new Map(list.map(m => [m.id, [m.title, m.messageCount]])), new Map([
+        [first.id, ['改名', 1]], [second.id, ['已命名', 1]], [created.id, ['新建', 0]],
+    ]));
 });
 
 test('并发追加按顺序串行，seq 为 0、1、2', async () => {
@@ -68,6 +113,9 @@ test('索引损坏时按 jsonl 重建并写回，已有会话不会消失', asyn
         const store = new SessionStore(dir);
         const first = await store.createSession();
         const second = await store.createSession();
+        const corrupt = {seq: 0, role: 'user', content: {bad: true}, timestamp: new Date().toISOString()};
+        await assert.rejects(store.appendMessage(first.id, corrupt as never), /Invalid message content/);
+        fs.appendFileSync(path.join(dir, first.id + '.jsonl'), JSON.stringify(corrupt) + '\nnull\n');
         const message = (role: 'user' | 'assistant', content: string, timestamp: string) => ({ role, content, timestamp });
         await store.appendMessage(first.id, message('user', '帮我看看客厅灯', '2026-01-01T00:00:00.000Z'));
         await store.appendMessage(first.id, message('assistant', '好的', '2026-01-01T00:00:01.000Z'));

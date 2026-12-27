@@ -262,11 +262,12 @@ function evidenceLines({ summary, items }: NonNullable<DeviceInfo["evidence"]>):
   return [
     mcpText("规格共 {0} 项，可选 {1} 项，未知 {2} 项，不可选 {3} 项，已引用 {4} 项。",
       summary.declared, summary.eligible, summary.unknown, summary.unavailable, summary.stored),
-    ...items.map(({ siid, piid, eiid, aiid, desc, editor, cards, unconfirmedCards, reasons, stored }) => {
+    ...items.map(({ siid, piid, eiid, aiid, desc, editor, visibility, cards, unconfirmedCards, reasons, stored }) => {
       const iid = piid ?? (eiid !== undefined ? "e" + eiid : "a" + aiid);
       const refs = stored.map((entry) => entry.graphId + "/" + entry.nodeId);
       const pending = unconfirmedCards?.length ? mcpText("待验证 {0}", unconfirmedCards.join(",")) : "";
-      return ["- " + siid + "." + iid + " " + desc, editor, cards.join(","), pending, reasons.join(","), refs.join(",")].filter(Boolean).join(" | ");
+      const menu = visibility === "nonstandard" ? mcpText("显示非标准功能") : "";
+      return ["- " + siid + "." + iid + " " + desc, editor, menu, cards.join(","), pending, reasons.join(","), refs.join(",")].filter(Boolean).join(" | ");
     }),
   ];
 }

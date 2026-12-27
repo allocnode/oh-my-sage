@@ -5,12 +5,28 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { GatewayClient } from '../../src/core/gateway/client';
 import type { GatewayManager } from '../../src/core/gateway/manager';
 import { createServer } from '../../src/mcp/server';
-import { clearMiotSpecCache, getDevice } from '../../src/core/tools/device';
+import { clearMiotSpecCache, getDevice, normalizeMiotSpec } from '../../src/core/tools/device';
+import { describeEvidence } from '../../src/core/tools/deviceCards';
 import { getGraphLog } from '../../src/core/tools/graphText';
 import { withMcpLocale } from '../../src/i18n/mcp';
 import { filterDeviceBySiids, formatDeviceDetailsMarkdown, formatDeviceSummaryMarkdown, summarizeDevice } from '../../src/mcp/utils';
 import sample from '../fixtures/geek-evidence.json';
 import logs from '../fixtures/geek-log.json';
+
+test('服务和条目的命名空间共同决定分组，即使设备离线也不改变分组', () => {
+    for (const row of sample.visibilityCases) {
+        const spec = {services: [{iid: 2, description: 'Light', type: row.service,
+            properties: [{iid: 1, description: 'On', type: row.property, format: 'bool', access: ['read']}],
+        }]};
+        const result = describeEvidence(spec, normalizeMiotSpec(spec), 'urn:test:light', {
+            trigger: 'unavailable', capture: 'unavailable', query: 'unavailable',
+            set: 'unavailable', action: 'unavailable', reasons: ['offline'],
+        });
+        assert.equal(result.items[0].visibility, row.expected);
+        assert.equal(result.items[0].editor, 'unavailable');
+        assert.deepEqual(result.items[0].cards, []);
+    }
+});
 
 test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读到的规则', async (t) => {
     const original = globalThis.fetch;
@@ -75,6 +91,27 @@ test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读�
     assert.match(withMcpLocale('zh', () => formatDeviceSummaryMarkdown([summarizeDevice(d4)])), /待验证 deviceInput,deviceInputSetVar/);
     assert.match(withMcpLocale('en', () => formatDeviceDetailsMarkdown([d])), /10 declared, 5 eligible/);
     assert.match(withMcpLocale('zh', () => formatDeviceSummaryMarkdown([summarizeDevice(d)])), /10\.2 Camera-Active .*g\/p/);
+});
+
+test('缺少设备规格时标注单台错误，保留同批的正常设备', async (t) => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; clearMiotSpecCache(); });
+    clearMiotSpecCache();
+    let fetches = 0;
+    globalThis.fetch = async () => { fetches++; return Response.json(sample.spec); };
+    const gateway = {async callApi(method: string) {
+        if (method === 'getDevList') return {devList: {
+            d: sample.device, empty: {...sample.device, urn: '  '}, absent: {...sample.device, urn: undefined},
+        }};
+        return [];
+    }} as unknown as GatewayClient;
+    const result = await getDevice(gateway, ['absent', 'empty', 'd'], true);
+    assert.ok(result.success && result.data);
+    assert.equal(fetches, 1);
+    assert.match(result.data[0].specError ?? '', /URN/);
+    assert.match(result.data[1].specError ?? '', /URN/);
+    assert.equal(result.data[2].specError, undefined);
+    assert.ok(result.data[2].evidence?.items.length);
 });
 
 test('读取规则列表失败时不把未扫描误报为未引用，hex 属性不能作为变量值', async (t) => {

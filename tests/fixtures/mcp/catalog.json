@@ -14,7 +14,7 @@
           },
           "gateway_url": {
             "type": "string",
-            "format": "uri",
+            "minLength": 1,
             "description": "网关地址，可选；缺省时使用 GATEWAY_URL 环境变量，两者都无则报错"
           },
           "reconnect": {

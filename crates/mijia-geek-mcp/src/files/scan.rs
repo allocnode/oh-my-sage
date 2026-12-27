@@ -72,6 +72,7 @@ fn detail(item: &Value) -> Value {
             "aiid",
             "desc",
             "editor",
+            "visibility",
             "reasons",
             "cards",
             "unconfirmedCards",
@@ -96,6 +97,8 @@ fn detail(item: &Value) -> Value {
                     "hubRead",
                     "hubPush",
                     "subscriptionsVerified",
+                    "routeSource",
+                    "readRetried",
                     "lastEventAt",
                     "lastReportAt",
                 ],
@@ -123,6 +126,7 @@ pub(super) async fn run(
     local: bool,
     shared: bool,
     details: bool,
+    verify: bool,
 ) -> Result<Value> {
     let ids = targets(client, ids, List::Devices).await?;
     let mut devices = Vec::with_capacity(ids.len());
@@ -130,18 +134,22 @@ pub(super) async fn run(
     let mut totals = BTreeMap::from(COUNTS.map(|k| (k, 0_usize)));
     let mut skipped = BTreeSet::new();
     let mut complete = true;
+    let mut checks = verify::Checks::default();
     // Bound the structured reply size. A local request also has its own
     // limit of 256 property reads, so scan one device at a time in that mode.
     // The shared adapter batches its own requests and scans stored rules once.
     let batch_limit = if shared {
         ids.len().max(1)
-    } else if local {
+    } else if local || verify {
         1
     } else {
         4
     };
     for batch in ids.chunks(batch_limit) {
         let mut args = json!({"dids":batch, "evidence":true, "response_format":"json"});
+        if verify {
+            args["detail"] = json!("full");
+        }
         if local {
             args["local"] = json!(true);
         }
@@ -179,12 +187,16 @@ pub(super) async fn run(
                 return Err(invalid());
             }
             let mut row = json!({"did":did,"name":record["name"],"found":record["found"]});
-            if record["found"] == false || record.get("specError").is_some() {
+            let missing_urn = verify && record["urn"].as_str().is_none_or(|s| s.trim().is_empty());
+            if record["found"] == false || record.get("specError").is_some() || missing_urn {
                 complete = false;
-                row["error"] = record
-                    .get("specError")
-                    .cloned()
-                    .unwrap_or(json!("not_found"));
+                row["error"] = record.get("specError").cloned().unwrap_or_else(|| {
+                    if record["found"] == false {
+                        json!("not_found")
+                    } else {
+                        json!("spec_unavailable")
+                    }
+                });
             } else {
                 let evidence = record
                     .get("evidence")
@@ -202,8 +214,11 @@ pub(super) async fn run(
                     *totals.entry(key).or_default() += n as usize;
                 }
                 row["summary"] = summary.clone();
-                if details {
+                if details || verify {
                     row["evidence"] = json!({"items":items.iter().map(detail).collect::<Vec<_>>()});
+                    if verify {
+                        checks.inspect(record, &mut row)?;
+                    }
                 }
                 if local {
                     row["reads"] = reads(items, &mut counts)?;
@@ -212,9 +227,15 @@ pub(super) async fn run(
             devices.push(row);
         }
     }
-    Ok(json!({
+    let mut report = json!({
         "complete": complete && skipped.is_empty() && counts.keys().all(|status|status=="received"),
         "checkedAt":WallClock.millis(), "local":local, "shared":shared, "count":ids.len(), "summary":totals,
         "skippedGraphs":skipped, "reads":counts, "devices":devices
-    }))
+    });
+    if verify {
+        checks.finish(client, &mut report, shared).await?;
+    }
+    Ok(report)
 }
+
+mod verify;

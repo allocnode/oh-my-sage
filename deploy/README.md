@@ -36,7 +36,9 @@ oh-my-sage 的 MCP Server 有三种部署方式，工具和功能完全相同，
 npm install -g oh-my-sage-mcp
 ```
 
-下面命令里的 `$(npm root -g)/oh-my-sage-mcp` 是全局安装目录。服务直接运行这个目录里的代码，升级时重新 `npm install -g oh-my-sage-mcp`，再运行一次安装脚本让服务重启。
+下面命令里的 `$(npm root -g)/oh-my-sage-mcp` 是全局安装目录。升级后要覆盖已有服务，请重新提供全部参数，并加 `--replace`（Windows 用 `-Replace`）。服务名限 80 个字符，以英文字母或数字开头，后面还可以用点、下划线和短横线。
+
+默认安装 TypeScript 服务。加 `--native`（Windows 用 `-Native`）可改用 npm 包自带的 Rust 程序。脚本核对平台、SHA-256 和版本，不使用外部程序路径。Rust 默认离线。需要连接真实中枢时，安装前设置 `MIJIA_LIVE_GATEWAY=1`、`MIJIA_TRUSTED_HUB_DID`（中枢的数字 ID），并用 `-g` 或 `-GatewayUrl` 指定中枢地址。
 
 从仓库源码安装（开发用）：在仓库根目录执行 `npm run build:mcp`，再把命令里的路径换成仓库里的 `deploy/`。
 
@@ -52,6 +54,8 @@ bash "$(npm root -g)/oh-my-sage-mcp/deploy/install-local.sh" -g "http://<网关 
 | `-p, --port` | 监听端口，默认 `3790` |
 | `-t, --token` | Bearer token，回环地址可不设 |
 | `-n, --name` | 服务名，默认 `oh-my-sage-mcp` |
+| `--native` | 使用 npm 包内的 Rust 程序，默认离线。省略此项时安装 TypeScript 服务 |
+| `--replace` | 覆盖本服务的已有配置。请重新提供所有需要保留的参数 |
 | `-u, --uninstall` | 卸载服务 |
 
 - macOS 注册为 launchd LaunchAgent（`com.oh-my-sage.<name>`），日志在 `~/Library/Logs/<name>.log`
@@ -71,6 +75,8 @@ powershell -ExecutionPolicy Bypass -File "$(npm root -g)/oh-my-sage-mcp/deploy/i
 | `-Port` | 监听端口，默认 `3790` |
 | `-Token` | Bearer token，回环地址可不设 |
 | `-TaskName` | 计划任务名，默认 `oh-my-sage-mcp` |
+| `-Native` | 使用 npm 包内的 Rust 程序，默认离线。省略此项时安装 TypeScript 服务 |
+| `-Replace` | 覆盖本服务的已有任务和配置。请重新提供所有需要保留的参数 |
 | `-Uninstall` | 卸载任务 |
 
 注册为当前用户登录时启动的计划任务，无窗口运行，无需管理员权限。进程退出后一分钟内自动拉起。需要 **Node.js 20.6+**（配置通过 `node --env-file` 读取 `%LOCALAPPDATA%\oh-my-sage\<TaskName>.env`）。
@@ -127,7 +133,7 @@ WEB_AUTH_TOKEN=<独立网页密码>
 
 ### 连接和授权
 
-- 浏览器只显示确认入口。小米授权由网页后端暂存在独立的 `mijia-account` 卷中。Rust 向小米核对中枢的 DID、型号和 IP，成功取码后才替换旧授权。中枢连接还会再次核对设备身份。小米账号接口可能变动，仅在授权有效且小米服务可用时才能自动取码。
+- 网页后端把待验证的授权暂存到独立的 `mijia-account` 卷。Rust 向小米核对中枢的 DID、型号和 IP，取码后连接本地中枢，通过认证并再次核对身份后才替换旧授权。中枢临时离线或繁忙时会保留新授权并重试。身份不符或授权被拒绝时暂停，需检查绑定或重新登录。自动取码需要小米授权有效且小米服务可用。
 - 首次连接和重连需访问小米。已连接时复用局域网会话，每分钟在本地只读探测，连续三次超时后才重连。网络故障依次等待 1、5 和 15 分钟，此后每 15 分钟重试。不会重放写入。账号被拒绝时等待重新授权。授权撤销或过期需再次扫码或验证短信。
 - `mijia_disconnect` 会断开所有共享客户端并暂停本进程的自动登录。要持续停用，把 `MIJIA_AUTO_LOGIN` 改为 `0` 并重新创建服务。仍可使用手动登录码。停用不会删除卷内授权。
 - 账号卷内保存可复用的敏感凭据。只允许这两个服务访问，避免写入对话、配置示例或仓库。独立部署时将两端 `MIJIA_ACCOUNT_FILE` 设为同一私有文件的绝对路径。Linux 下父目录限服务用户访问，文件权限为 0600。网页后端另设 `OH_MY_SAGE_URL`（以 `/mcp` 结尾）和 `OH_MY_SAGE_TOKEN`。不设置这两项时，独立网页继续使用原来的连接方式。
@@ -259,7 +265,9 @@ oh-my-sage-mcp --http            # 或 MCP_TRANSPORT=http oh-my-sage-mcp
 
 监听 `0.0.0.0` 但未设置 `MCP_ALLOWED_HOSTS` 时，只接受 Host 为回环地址的请求，启动日志会给出提示。
 
-规则草稿（`mijia_graph_draft_*`）保存在当前用户的状态目录 `graph-drafts.json` 里，stdio 与 HTTP 模式相同：Windows 为 `%LOCALAPPDATA%\oh-my-sage`，其他系统为 `$XDG_STATE_HOME/oh-my-sage`，未设置时为 `~/.local/state/oh-my-sage`；设置 `OH_MY_SAGE_STATE_DIR` 可改到别处。目录只允许本用户访问。旧版本放在系统临时目录的 `oh-my-sage-graph-drafts.json` 不再读取（草稿 30 分钟就过期），可以删掉。
+规则草稿（`mijia_graph_draft_*`）保存在当前用户的状态目录。Windows 用 `%LOCALAPPDATA%\oh-my-sage`，其他系统用 `$XDG_STATE_HOME/oh-my-sage` 或 `~/.local/state/oh-my-sage`。可用 `OH_MY_SAGE_STATE_DIR` 指向本机私有目录，勿跨主机共享。stdio 和 HTTP 共用同一目录。
+
+Rust 继续使用 `graph-drafts.json`，TypeScript 新草稿写入 `graph-drafts-ts.json`。升级前请用原服务完成在编草稿。新版 TypeScript 不会改写旧文件，未完成的草稿需要回到原服务继续，或重新创建。草稿 30 分钟后过期。
 
 ---
 

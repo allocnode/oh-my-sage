@@ -13,6 +13,14 @@ import {GATEWAY_NOT_CONNECTED, toggleResultStatus} from '@/server/apiErrors';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function validTimestamp(value: unknown): value is number | undefined {
+    return value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+}
+
+function invalidTimestamp() {
+    return webJson({success: false, error: '规则更新时间无效'}, {status: 400});
+}
+
 /** 网关未连接时的统一响应，前端据 code 回到登录页 */
 function notConnected(extra: Record<string, unknown> = {}): NextResponse {
     return webJson({
@@ -102,6 +110,7 @@ export async function PATCH(request: NextRequest) {
             }, {status: 400});
         }
 
+        if (!validTimestamp(body.lastUpdateTime)) return invalidTimestamp();
         const result = gateway instanceof NativeGateway
             ? await gateway.editGraph(id, body.lastUpdateTime, enable)
             : await toggleGraph(gateway, id, enable);
@@ -140,8 +149,12 @@ export async function DELETE(request: NextRequest) {
         }
 
         const updated = searchParams.get('lastUpdateTime');
+        const timestamp = updated === null ? undefined : Number(updated);
+        if (!validTimestamp(timestamp) || (updated !== null && (!/^\d+$/.test(updated) || searchParams.getAll('lastUpdateTime').length !== 1))) {
+            return invalidTimestamp();
+        }
         const result = gateway instanceof NativeGateway
-            ? await gateway.editGraph(id, updated === null ? undefined : Number(updated))
+            ? await gateway.editGraph(id, timestamp)
             : await deleteGraph(gateway, id);
         if (!result.success) {
             return webJson(result, {status: 500});

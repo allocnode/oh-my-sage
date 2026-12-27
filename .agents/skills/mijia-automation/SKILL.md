@@ -18,6 +18,8 @@ metadata:
 
 ## 先看具体设备能用哪些卡片
 
+0.7.0 用 `oh-my-sage-mcp --native rules scan [DID] --verify` 检查型号卡片样例和已存卡片日志。优先 `nativeCards`，`visibility=nonstandard` 在「显示非标准功能」里。旧服务的 `--shared --local` 可推断 `inferredCards`，不能当作编辑器或设备执行证明。持续状态缺少推送时优先定时查询，瞬时事件不可用轮询替代。核对 `verification.history` 和当前节点含义。按需参考 [逐项核对](../../../docs/device-evidence.md)。
+
 0.6.0 起，用户想查具体接口、遗漏能力或原生卡片时，用 `mijia_get_device` 传 `evidence:true`，用 `siids` 限制服务。按同一 DID、版本 URN 和 siid 区分 piid、eiid、aiid。核对 items[].cards、reasons、stored 和 evidenceScan.skipped。优先引用已有常看位编号，勿重写收藏表。只有用户要求局域网验证且已配对 Rust 服务时才加 `local:true`。缺失值、超时、离线、不能显示、没有上报是不同结论。日志摘要 activity 区分节点输入输出与回执。不要自动操作实物来补齐证据。
 
 优先使用能在极客版打开、再次保存并执行的原生卡片。外部绑定须由服务维护者逐条配置，图中只能引用局部变量，并在 nop 注明功能、预设和常驻依赖。未核对绑定、规则版本或反馈时间时不要宣称成功。
