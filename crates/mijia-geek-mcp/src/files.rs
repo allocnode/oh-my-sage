@@ -30,6 +30,7 @@ pub enum Command {
         local: bool,
         shared: bool,
         details: bool,
+        verify: bool,
     },
 }
 
@@ -303,6 +304,7 @@ impl Command {
         let mut local = false;
         let mut shared = false;
         let mut details = false;
+        let mut verify = false;
         let mut items = vec![];
         let mut args = rest.iter();
         while let Some(arg) = args.next() {
@@ -311,6 +313,7 @@ impl Command {
                 "--local" if command == "scan" && !local => local = true,
                 "--shared" if command == "scan" && !shared => shared = true,
                 "--details" if command == "scan" && !details => details = true,
+                "--verify" if command == "scan" && !verify => verify = true,
                 "--dir" if matches!(command.as_str(), "pull" | "status") => {
                     dir = Some(PathBuf::from(
                         args.next()
@@ -349,6 +352,7 @@ impl Command {
                     local,
                     shared,
                     details,
+                    verify,
                 })
             }
             "call" if (1..=2).contains(&items.len()) => {
@@ -520,6 +524,7 @@ impl Command {
                 local,
                 shared,
                 details,
+                verify,
             } => {
                 let archive = std::env::var_os("OH_MY_SAGE_EVIDENCE_DIR").map(PathBuf::from);
                 if archive
@@ -528,7 +533,7 @@ impl Command {
                 {
                     return Err(Error::Invalid("OH_MY_SAGE_EVIDENCE_DIR"));
                 }
-                let result = scan::run(client, ids, *local, *shared, *details).await?;
+                let result = scan::run(client, ids, *local, *shared, *details, *verify).await?;
                 let text = result.to_string();
                 if let Some(dir) = archive {
                     let stamp = result["checkedAt"]

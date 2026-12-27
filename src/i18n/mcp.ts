@@ -22,6 +22,7 @@ const messages = {
   "规则扫描未完成，共检查 {0} 条，跳过 {1} 条。引用可能缺失。": "Rule scan incomplete. Checked {0} rules and skipped {1}. Some references may be missing.",
   "规格共 {0} 项，可选 {1} 项，未知 {2} 项，不可选 {3} 项，已引用 {4} 项。": "{0} declared, {1} eligible, {2} unknown, {3} unavailable, {4} referenced.",
   "待验证 {0}": "Unconfirmed {0}",
+  "显示非标准功能": "Show non-standard features",
   "。": ". ",
   "，": ", ",
   "；": ". ",

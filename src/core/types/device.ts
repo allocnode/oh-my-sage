@@ -70,6 +70,8 @@ export interface DeviceEvidenceItem {
     aiid?: number;
     desc: string;
     spec: object;
+    /** 型号规格在极客版的分组，与当前设备的联网状态和读写权限分开。 */
+    visibility: 'standard' | 'nonstandard' | 'excluded' | 'unknown';
     editor: GeekAvailability;
     reasons: string[];
     cards: string[];

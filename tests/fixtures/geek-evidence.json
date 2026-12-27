@@ -11,14 +11,15 @@
       {
         "iid": 10,
         "description": "Camera",
+        "type": "urn:miot-spec-v2:service:camera:00007802:demo:1",
         "properties": [
-          {"iid": 1, "description": "Table", "format": "string", "access": ["read"]},
-          {"iid": 2, "description": "Active", "format": "uint8", "access": ["notify", "read", "write"], "value-range": [0, 64, 1]},
+          {"iid": 1, "type": "urn:demo-spec:property:table:00000001:demo:1", "description": "Table", "format": "string", "access": ["read"]},
+          {"iid": 2, "type": "urn:miot-spec-v2:property:active:00000002:demo:1", "description": "Active", "format": "uint8", "access": ["notify", "read", "write"], "value-range": [0, 64, 1]},
           {"iid": 3, "description": "New", "format": "future", "access": ["read"]},
           {"iid": 4, "description": "Hidden", "format": "bool", "access": []}
         ],
-        "events": [{"iid": 2, "description": "Into", "arguments": [2]}, {"iid": 3, "description": "Exit", "arguments": []}],
-        "actions": [{"iid": 2, "description": "Go", "in": [2]}, {"iid": 3, "description": "Missing", "in": [9]}, {"iid": 4, "description": "Unsupported", "in": [3]}]
+        "events": [{"iid": 2, "type": "urn:demo-spec:event:into:00000002:demo:1", "description": "Into", "arguments": [2]}, {"iid": 3, "description": "Exit", "arguments": []}],
+        "actions": [{"iid": 2, "type": "urn:miot-spec-v2:action:go:00000002:demo:1", "description": "Go", "in": [2]}, {"iid": 3, "description": "Missing", "in": [9]}, {"iid": 4, "description": "Unsupported", "in": [3]}]
       }
     ]
   },
@@ -50,6 +51,7 @@
         "siid": 7,
         "piid": 1,
         "desc": "Metadata-Serial",
+        "visibility": "excluded",
         "editor": "unavailable",
         "reasons": ["device_information"],
         "cards": [],
@@ -60,26 +62,29 @@
         "siid": 10,
         "piid": 1,
         "desc": "Camera-Table",
+        "visibility": "nonstandard",
         "editor": "available",
         "reasons": [],
         "cards": ["deviceGet", "deviceGetSetVar"],
         "stored": [],
-        "spec": {"iid": 1, "description": "Table", "format": "string", "access": ["read"]}
+        "spec": {"iid": 1, "type": "urn:demo-spec:property:table:00000001:demo:1", "description": "Table", "format": "string", "access": ["read"]}
       },
       {
         "siid": 10,
         "piid": 2,
         "desc": "Camera-Active",
+        "visibility": "standard",
         "editor": "available",
         "reasons": [],
         "cards": ["deviceInput", "deviceInputSetVar", "deviceGet", "deviceGetSetVar", "deviceOutput"],
         "stored": [{"graphId": "g", "nodeId": "p", "type": "deviceOutput"}],
-        "spec": {"iid": 2, "description": "Active", "format": "uint8", "access": ["notify", "read", "write"], "value-range": [0, 64, 1]}
+        "spec": {"iid": 2, "type": "urn:miot-spec-v2:property:active:00000002:demo:1", "description": "Active", "format": "uint8", "access": ["notify", "read", "write"], "value-range": [0, 64, 1]}
       },
       {
         "siid": 10,
         "piid": 3,
         "desc": "Camera-New",
+        "visibility": "excluded",
         "editor": "unavailable",
         "reasons": ["unsupported_format"],
         "cards": [],
@@ -90,6 +95,7 @@
         "siid": 10,
         "piid": 4,
         "desc": "Camera-Hidden",
+        "visibility": "excluded",
         "editor": "unavailable",
         "reasons": ["no_access"],
         "cards": [],
@@ -100,16 +106,18 @@
         "siid": 10,
         "eiid": 2,
         "desc": "Camera-Into",
+        "visibility": "nonstandard",
         "editor": "available",
         "reasons": [],
         "cards": ["deviceInput", "deviceInputSetVar"],
         "stored": [{"graphId": "g", "nodeId": "e", "type": "deviceInput"}],
-        "spec": {"iid": 2, "description": "Into", "arguments": [2]}
+        "spec": {"iid": 2, "type": "urn:demo-spec:event:into:00000002:demo:1", "description": "Into", "arguments": [2]}
       },
       {
         "siid": 10,
         "eiid": 3,
         "desc": "Camera-Exit",
+        "visibility": "unknown",
         "editor": "available",
         "reasons": [],
         "cards": ["deviceInput"],
@@ -120,16 +128,18 @@
         "siid": 10,
         "aiid": 2,
         "desc": "Camera-Go",
+        "visibility": "standard",
         "editor": "available",
         "reasons": [],
         "cards": ["deviceOutput"],
         "stored": [{"graphId": "g", "nodeId": "a", "type": "deviceOutput"}],
-        "spec": {"iid": 2, "description": "Go", "in": [2]}
+        "spec": {"iid": 2, "type": "urn:miot-spec-v2:action:go:00000002:demo:1", "description": "Go", "in": [2]}
       },
       {
         "siid": 10,
         "aiid": 3,
         "desc": "Camera-Missing",
+        "visibility": "excluded",
         "editor": "unavailable",
         "reasons": ["missing_argument"],
         "cards": [],
@@ -140,6 +150,7 @@
         "siid": 10,
         "aiid": 4,
         "desc": "Camera-Unsupported",
+        "visibility": "excluded",
         "editor": "unavailable",
         "reasons": ["unsupported_format"],
         "cards": [],
@@ -148,5 +159,14 @@
       }
     ]
   },
-  "evidenceScan": {"complete": false, "scanned": 2, "skipped": ["missing"]}
+  "evidenceScan": {"complete": false, "scanned": 2, "skipped": ["missing"]},
+  "visibilityCases": [
+    {"service": "urn:demo-spec:service:light:00007802", "property": "urn:miot-spec-v2:property:on:00000001", "expected": "nonstandard"},
+    {"service": "urn:demo-spec:service:light:00007802", "property": "urn:demo-spec:property:on:00000001", "expected": "nonstandard"},
+    {"service": "urn:demo-spec:service:light:00007802", "property": "urn:demo-spec:property:on", "expected": "unknown"},
+    {"service": "urn:miot-spec-v2:service:light:00007802", "property": "urn:demo-spec:action:on:00000001", "expected": "unknown"},
+    {"service": "urn::service:light:00007802", "property": "urn:miot-spec-v2:property:on:00000001", "expected": "unknown"},
+    {"service": "urn:miot-spec-v2:service:light:00007802", "property": "urn:demo spec:property:on:00000001", "expected": "unknown"},
+    {"property": "urn:miot-spec-v2:property:on:00000001", "expected": "unknown"}
+  ]
 }

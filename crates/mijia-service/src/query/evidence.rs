@@ -2,7 +2,7 @@
 //! and saved cards. A graph match is never a runtime or physical receipt.
 use crate::{
     Result,
-    inventory::{Inventory, ScannedGraph, device_information, item_label},
+    inventory::{Inventory, ScannedGraph, device_information, item_label, urn_parts},
 };
 use mijia_rules::{
     language::msg,
@@ -16,6 +16,7 @@ type Address = (u64, &'static str, u64);
 struct Declaration<'a> {
     address: Address,
     desc: String,
+    visibility: &'static str,
     source: &'a Value,
     editor: std::result::Result<EditorModel, &'static str>,
 }
@@ -36,6 +37,7 @@ fn declarations<'a>(
         }
         let name = item_label(service, "service", msg("服务", "Service"));
         let metadata = device_information(service);
+        let service_urn = urn_parts(&service["type"], "service");
         for (field, key, kind, label) in [
             ("properties", "piid", "property", msg("属性", "Property")),
             ("events", "eiid", "event", msg("事件", "Event")),
@@ -54,9 +56,17 @@ fn declarations<'a>(
                 } else {
                     Err("missing_argument")
                 };
+                // “显示非标准功能”按服务和条目分组，在线状态与推送权限另算。
+                let visibility = match (service_urn, urn_parts(&item["type"], kind)) {
+                    _ if editor.is_err() => "excluded",
+                    (Some(("miot-spec-v2", _)), Some(("miot-spec-v2", _))) => "standard",
+                    (Some(_), Some(_)) => "nonstandard",
+                    _ => "unknown",
+                };
                 result.push(Declaration {
                     address: (siid, key, id),
                     desc: format!("{name}-{}", item_label(item, kind, label)),
+                    visibility,
                     source: item,
                     editor,
                 });
@@ -133,7 +143,7 @@ fn report(device: &Value, entries: &[Declaration<'_>], stored: &Stored<'_>) -> V
         unknown += usize::from(editor == "unknown");
         saved += usize::from(!hits.is_empty());
         let mut item = json!({
-            "siid":siid, (key):id, "desc":entry.desc, "editor":editor,
+            "siid":siid, (key):id, "desc":entry.desc, "editor":editor, "visibility":entry.visibility,
             "reasons":reasons, "cards":cards.available, "stored":hits, "spec":entry.source
         });
         if !cards.unconfirmed.is_empty() {
@@ -194,12 +204,32 @@ mod tests {
     use crate::inventory::normalize;
     use std::sync::Arc;
 
-    #[test]
-    fn matches_shared_evidence_fixture_without_granting_editor_permissions() {
-        let fixture: Value = serde_json::from_str(include_str!(
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!(
             "../../../../tests/fixtures/geek-evidence.json"
         ))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn visibility_uses_both_namespaces_even_when_offline() {
+        for row in fixture()["visibilityCases"].as_array().unwrap() {
+            let raw = json!({"services":[{"iid":2, "type":row["service"], "properties":[
+                {"iid":1, "type":row["property"], "format":"bool", "access":["read"]}
+            ]}]});
+            let model = Value::Object(normalize(&raw).unwrap());
+            let entries = declarations(&raw, &model, &[]);
+            let result = report(&json!({"online":false}), &entries, &Stored::new());
+            let item = &result["items"][0];
+            assert_eq!(item["visibility"], row["expected"]);
+            assert_eq!(item["editor"], "unavailable");
+            assert_eq!(item["cards"], json!([]));
+        }
+    }
+
+    #[test]
+    fn matches_shared_evidence_fixture_without_granting_editor_permissions() {
+        let fixture = fixture();
         let raw = &fixture["spec"];
         let model = Value::Object(normalize(raw).unwrap());
         let entries = declarations(raw, &model, &[]);

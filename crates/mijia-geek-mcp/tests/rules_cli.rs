@@ -253,6 +253,8 @@ fn scan_requires_opt_in_for_local_reads_and_never_guesses_legacy_support() {
     fixture.run(&["rules", "scan", "d", "d"], None, false);
     fixture.run(&["rules", "scan", "--shared", "--shared"], None, false);
     fixture.run(&["rules", "scan", "--local", "--local"], None, false);
+    fixture.run(&["rules", "scan", "--verify", "--verify"], None, false);
+    fixture.run(&["rules", "push", "--verify"], None, false);
     fixture.run(&["rules", "pull", "--local"], None, false);
 }
 

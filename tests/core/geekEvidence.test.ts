@@ -5,12 +5,28 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { GatewayClient } from '../../src/core/gateway/client';
 import type { GatewayManager } from '../../src/core/gateway/manager';
 import { createServer } from '../../src/mcp/server';
-import { clearMiotSpecCache, getDevice } from '../../src/core/tools/device';
+import { clearMiotSpecCache, getDevice, normalizeMiotSpec } from '../../src/core/tools/device';
+import { describeEvidence } from '../../src/core/tools/deviceCards';
 import { getGraphLog } from '../../src/core/tools/graphText';
 import { withMcpLocale } from '../../src/i18n/mcp';
 import { filterDeviceBySiids, formatDeviceDetailsMarkdown, formatDeviceSummaryMarkdown, summarizeDevice } from '../../src/mcp/utils';
 import sample from '../fixtures/geek-evidence.json';
 import logs from '../fixtures/geek-log.json';
+
+test('服务和条目的命名空间共同决定分组，即使设备离线也不改变分组', () => {
+    for (const row of sample.visibilityCases) {
+        const spec = {services: [{iid: 2, description: 'Light', type: row.service,
+            properties: [{iid: 1, description: 'On', type: row.property, format: 'bool', access: ['read']}],
+        }]};
+        const result = describeEvidence(spec, normalizeMiotSpec(spec), 'urn:test:light', {
+            trigger: 'unavailable', capture: 'unavailable', query: 'unavailable',
+            set: 'unavailable', action: 'unavailable', reasons: ['offline'],
+        });
+        assert.equal(result.items[0].visibility, row.expected);
+        assert.equal(result.items[0].editor, 'unavailable');
+        assert.deepEqual(result.items[0].cards, []);
+    }
+});
 
 test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读到的规则', async (t) => {
     const original = globalThis.fetch;

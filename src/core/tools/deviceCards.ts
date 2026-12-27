@@ -23,7 +23,14 @@ function variableFormat(dtype: string): boolean {
 }
 
 export function isDeviceInformation(service: { type?: string }): boolean {
-    return service.type?.split(':')[3] === 'device-information';
+    return typeof service.type === 'string' && service.type.split(':')[3] === 'device-information';
+}
+
+function urnNamespace(urn: unknown, kind: string): string | undefined {
+    if (typeof urn !== 'string' || /[\s\p{Cc}]/u.test(urn)) return;
+    const fields = urn.split(':');
+    if (fields.length < 5 || fields[0] !== 'urn' || fields[2] !== kind || fields.includes('')) return;
+    return fields[1];
 }
 
 // 规则校验、引用查询和设备目录共用同一组原生设备卡片。
@@ -36,6 +43,7 @@ const cards = {
 } as const;
 type Card = keyof typeof cards;
 type Address = 'piid' | 'eiid' | 'aiid';
+const kinds = { piid: 'property', eiid: 'event', aiid: 'action' } as const;
 const names = Object.keys(cards) as Card[];
 
 export function deviceCard(name: string): typeof cards[Card] | undefined {
@@ -156,6 +164,7 @@ export function modelRoles(model: NormalizedModel): ModelRoles {
 interface Declaration {
     siid: number;
     field: Address;
+    visibility: DeviceEvidenceItem['visibility'];
     spec: { iid: number };
     desc: string;
     candidates: Card[];
@@ -171,10 +180,16 @@ function inspect(spec: MiotSpec, model: NormalizedModel, urn: string): Declarati
     const items: Declaration[] = [];
     for (const service of spec.services ?? []) {
         const metadata = isDeviceInformation(service);
+        const serviceNamespace = urnNamespace(service.type, 'service');
         const id = (item: {iid: number}) => service.iid + '/' + item.iid;
-        const add = (field: Address, entry: { iid: number; description: string }, candidates: Card[], excluded?: string) => {
+        const add = (field: Address, entry: { iid: number; type?: string; description: string }, candidates: Card[], reason?: string) => {
+            const excluded = metadata ? 'device_information' : reason;
+            const itemNamespace = urnNamespace(entry.type, kinds[field]);
+            // 任一合法 URN 指向厂商命名空间，原生编辑器就将条目折叠到“显示非标准功能”。
+            const visibility = excluded ? 'excluded' : !serviceNamespace || !itemNamespace ? 'unknown'
+                : serviceNamespace === 'miot-spec-v2' && itemNamespace === 'miot-spec-v2' ? 'standard' : 'nonstandard';
             items.push({ siid: service.iid, field, spec: entry, desc: `${service.description}-${entry.description}`,
-                candidates, excluded: metadata ? 'device_information' : excluded });
+                candidates, excluded, visibility });
         };
         for (const p of service.properties ?? []) {
             const normalized = index.properties.get(id(p));
@@ -207,7 +222,7 @@ export function describeEvidence(
     spec: MiotSpec | undefined, model: NormalizedModel | undefined, urn: string, geek: GeekCapabilities, refs?: References,
 ): DeviceEvidence {
     const items = spec && model ? inspect(spec, model, urn) : [];
-    return summarizeEvidence(items.map(({ siid, field, spec, desc, candidates, excluded }) => {
+    return summarizeEvidence(items.map(({ siid, field, spec, desc, candidates, excluded, visibility }) => {
         const state = (name: Card) => geek[field === 'aiid' ? 'action' : cards[name].selection];
         const available: Card[] = [];
         const unconfirmedCards: Card[] = [];
@@ -220,7 +235,7 @@ export function describeEvidence(
         }
         const input = candidates.some((name) => cards[name].role === 'trigger');
         return {
-            siid, [field]: spec.iid, desc, spec,
+            siid, [field]: spec.iid, desc, spec, visibility,
             cards: available,
             ...(unconfirmedCards.length ? { unconfirmedCards } : {}),
             editor: available.length ? 'available' : unconfirmedCards.length ? 'unknown' : 'unavailable',

@@ -20,6 +20,8 @@ use crate::{
     ports::{HubReader, ReadMethod},
 };
 
+mod card_checks;
+pub use card_checks::{CardChecks, check_cards};
 mod evidence;
 pub use evidence::device_evidence;
 

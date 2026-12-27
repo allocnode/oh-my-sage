@@ -27,6 +27,7 @@ import { describeEvidence, knownFormat, scanEvidence, modelRoles, isDeviceInform
 export { INTEGER_BOUNDS, knownFormat } from './deviceCards';
 
 interface MiotSpecProperty {
+    type?: string;
     iid: number;
     description: string;
     format: string;
@@ -41,8 +42,8 @@ interface MiotSpecService {
     iid: number;
     description: string;
     properties?: MiotSpecProperty[];
-    events?: Array<{ iid: number; description: string; arguments?: number[] }>;
-    actions?: Array<{ iid: number; description: string; in?: number[] }>;
+    events?: Array<{ iid: number; type?: string; description: string; arguments?: number[] }>;
+    actions?: Array<{ iid: number; type?: string; description: string; in?: number[] }>;
 }
 
 export interface MiotSpec {

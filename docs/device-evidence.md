@@ -22,7 +22,22 @@
 oh-my-sage-mcp --native rules scan
 oh-my-sage-mcp --native rules scan exampleCamera --details
 oh-my-sage-mcp --native rules scan exampleCamera --local --details
+oh-my-sage-mcp --native rules scan exampleCamera --verify --local
 ```
+
+### 先选原生卡片
+
+`--verify` 包含明细。它按型号构造样例，在内存里校验查询、触发、赋值、设置和动作的参数。它不保存测试图，不会为了验证事件而按门铃。关闭电脑后仍要运行的规则，先看以下几项。
+
+| 字段 | 怎么用 |
+|---|---|
+| `visibility` | `standard` 正常显示，`nonstandard` 在「显示非标准功能」里，`excluded` 被过滤或只用作参数，`unknown` 缺少依据。 |
+| `validation.passed / failed` | 通过的卡片类型和失败原因。同一个属性可以有多种卡片，因此样例数可以大于接口数。 |
+| `nativeCards` | 已通过样例校验且符合编辑器权限的卡片。仍需在实际编辑器确认保存和执行。 |
+| `inferredCards` | 老服务缺失权限字段时，按已核对的本地路由推断。只有推送可用才推荐触发卡。不能确认推送时，先考虑定时加查询卡。 |
+| `stored[].activity` | 最近七天同一规则、节点 ID 对应的成功、失败和连线输出次数。改过卡片、日志轮转或 ID 复用都会影响判断。连线次数不能当执行次数。 |
+
+在 `verification.history` 里查 `unavailable` 和 `limited`。它们分别表示日志不可用和达到返回上限。看不到记录时保留未知。旧服务的整批读取耗尽时间时，最多补读一次、最多 32 个明确标记的属性，见 `local.readRetried`。不补发设备指令。
 
 默认核对规格和已存规则。加 `--local` 才主动读取，要求 Rust 服务有独立 MIPS 身份，对应 MCP 参数为 `evidence:true, local:true`。不会试写、调用动作或修改规则。每次原生查询最多请求 256 个属性，超出时用 MCP 按服务拆分。扫码登录不会签发 MIPS 证书。
 
@@ -31,6 +46,10 @@ oh-my-sage-mcp --native rules scan exampleCamera --local --details
 `checkedAt` 是扫描完成时间。读取结果可能是收到、无值、类型不符、离线或超时。订阅到的最近事件时间不保证没有漏报。完整性为 false 时查看未读项目和跳过的规则。若要保留记录，把 `OH_MY_SAGE_EVIDENCE_DIR` 设为仅自己可读的现有目录绝对路径，每次扫描新增一个带时间戳的 JSON 文件。内容可含设备名、设备编号和规则引用，不含属性实值。按需要清理旧记录。
 
 ## English
+
+`--verify` includes details and tests sample card parameters per model in memory. Multiple card types can use the same address. Check `validation.passed` and `validation.failed` separately from the device's actual readings. The `visibility` field distinguishes standard entries, nonstandard entries under **Show non-standard features**, excluded entries and unknowns. Prefer `nativeCards` when the editor flags and validation agree. With `--shared --local`, a verified native route can suggest `inferredCards` when the legacy server omits flags. A timed query can replace a missing change notification for persistent states.
+
+`stored[].activity` reports exact success and failure markers and outgoing links for the same graph and node ID over the last seven days. An ID can be reused. Links do not count device executions. Check `verification.history.unavailable` and `limited` for gaps and capped logs. On a legacy server, up to 32 properties marked as out of budget can get one additional read, marked `local.readRetried`. No commands are replayed.
 
 Call `mijia_get_device` with the JSON above. Supply the exact device ID and service numbers for this model revision. Check `evidence.items` for each property, event or action. The editor projection predicts eligible cards. Check candidates under `unconfirmedCards` in the original editor before use. Follow `stored` to the actual graph and node. Check `evidenceScan.skipped` before concluding there are no references.
 

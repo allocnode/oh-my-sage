@@ -24,7 +24,15 @@ Ask your assistant to check the sensor and the existing rule first. It can figur
 
 What you can automate depends on what Geek Mode exposes for each device. For the curtain rule, your assistant needs a way to set the opening percentage and check the position ten minutes later to see whether the curtains are closed.
 
-## 0.6.0 · Can the camera turn back to the door?
+## 0.7.0 · What else can my devices do?
+
+> Can my speaker tell me if the pump in the pet fountain jams?
+
+Ask your assistant to look for a blocked pump under **Show non-standard features** in the device card. Some models can report the current state only when asked. In that case, a timer in Geek Mode can check it every few minutes, even with your computer switched off.
+
+Run `oh-my-sage-mcp --native rules scan --verify` to check sample cards and look up activity for saved rules. Add `--local` to read properties through a paired hub. Neither check changes a rule or sends a device command.
+
+## Can the camera turn back to the door?
 
 > When the door opens, point the camera at it. Once the door has stayed closed for 30 seconds, turn back to the table. Did that happen last night?
 

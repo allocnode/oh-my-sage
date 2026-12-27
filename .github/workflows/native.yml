@@ -58,8 +58,13 @@ jobs:
         with:
           node-version: 22
           cache: ""
-      - run: rustup toolchain install 1.99.1 --profile minimal
-      - run: cargo +1.99.1 build --release --locked --bin mijia-geek-mcp
+      - name: Build Linux release on Debian 12 for the runner architecture
+        if: runner.os == 'Linux'
+        run: docker build --target native-binary --output type=local,dest=target/release .
+      - if: runner.os == 'Windows'
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - if: runner.os == 'Windows'
+        run: cargo +1.99.1 build --release --locked --bin mijia-geek-mcp
       - run: node --test tests/native-install/launcher.test.mjs
       - run: node scripts/pack-native.mjs
       - name: Verify staged binary and protocol compatibility
@@ -70,6 +75,18 @@ jobs:
           binary=mijia-geek-mcp
           if [ "$RUNNER_OS" = Windows ]; then binary="$binary.exe"; fi
           python -I tests/fixtures/mcp/package.py "dist/native/$PLATFORM/$binary" "$(node -p "require('./package.json').version")"
+      - name: Exercise the packaged Linux binary on glibc 2.36
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          image=python:3.12-slim-bookworm
+          test "$(docker run --rm --network none "$image" getconf GNU_LIBC_VERSION)" = "glibc 2.36"
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            -v "$PWD/dist/native/$PLATFORM:/native:ro" \
+            -v "$PWD/tests/fixtures/mcp:/checks:ro" \
+            "$image" python -I /checks/package.py /native/mijia-geek-mcp "$(node -p "require('./package.json').version")"
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.platform }}
