@@ -2,6 +2,10 @@
 
 [简体中文](README.md) · **English** · [Setup guide](deploy/README.en.md) · [Releases](https://github.com/allocnode/oh-my-sage/releases)
 
+**[Download Oh My Sage 0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_macos-intel.dmg) · [Linux and other installers](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0)
+
+The release also includes offline NAS images for AMD64 and ARM64, plus SHA256 checksums.
+
 **Want to change an automation? Tell your AI assistant what you’d like it to do. With Oh My Sage, it can pick the right cards in Xiaomi Home Geek Mode, connect them, and edit an existing rule or build one from scratch.**
 
 ## Sound familiar?
@@ -64,7 +68,7 @@ Your assistant can look through the hub’s log for a rule that sent the command
 
 Older entries may already be gone. And the log alone can’t tell you whether someone pressed the wall switch.
 
-## How to make a change
+## How to change a rule through MCP
 
 ![Describe the change, let the assistant check your setup, review its plan, then save the rule to the hub.](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@f2cab18755446d24f0a665ceaa8b9da023e13cc7/docs/images/08-how-it-works-en.png)
 
@@ -73,7 +77,7 @@ Older entries may already be gone. And the log alone can’t tell you whether so
 3. **Review the plan.** Ask what it’ll change and which rules that affects.
 4. **Have it save the rule to your hub.** Ask it to check the connections between cards and what your devices support first. If you just edited the same rule on your phone, ask it to read the rule again.
 
-New rules are enabled by default when saved. They run when their conditions are met. The stable version doesn’t always ask for confirmation, so if you want to review changes first, add this to your request.
+New rules are enabled by default when saved. They run when their conditions are met. Your assistant may save changes through MCP without asking first. To review the plan before it does, add this to your request.
 
 > Tell me what you’re going to change and wait for my OK before you do it.
 
@@ -93,23 +97,21 @@ AI can misunderstand a request. And even if the hub acknowledges a command, the 
 
 1. **A Xiaomi Home hub with Geek Mode.** In the Xiaomi Home app, open your hub and tap **···** in the top right. Look for **自动化极客版** (Geek Mode). If it’s missing, you can’t use Oh My Sage with that hub yet.
 2. **A computer on the same home network as the hub.** You only need it on when you want to check or change a rule.
-3. **An AI assistant installed on your computer.** Codex, Claude Code, Cursor, and OpenCode are a few options. The setup below won’t work with a chat app that only runs in a browser or on your phone.
+3. **To edit rules through MCP, install an AI assistant on your computer.** Codex, Claude Code, Cursor, and OpenCode are a few options. The setup below won’t work with a chat app that only runs in a browser or on your phone. You can skip this step if you just want to simulate a rule in the desktop app.
 
 Oh My Sage is free. Your assistant’s usual charges still apply.
 
-## Choose a version
+## Two ways to use Oh My Sage 0.8.0
 
-![The stable version lets your assistant edit rules on the hub. The desktop preview edits local drafts.](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@f2cab18755446d24f0a665ceaa8b9da023e13cc7/docs/images/11-two-ways-en.png)
+![Your assistant can edit rules on the hub through MCP. The desktop app simulates changes and saves drafts on your computer.](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@4463bef9f9336b8c14687778774611c004725b74/docs/images/11-two-ways-en.png)
 
-| | Stable 0.7.0 | Desktop 0.8.0 Preview 5 |
+| | Connect your AI assistant | Desktop app |
 | --- | --- | --- |
-| Best for | Having your assistant change your automations | Trying changes before you touch your home setup |
-| Where you use it | In your assistant’s chat | In a desktop app |
-| Can it change rules on the hub? | Yes | No. Edited drafts stay on your computer. |
-| How you connect | Hub address and a six-digit Geek Mode code | Scan a QR code with Xiaomi Home or sign in by SMS |
-| Release status | Released | Still in preview |
+| What can I do? | Ask your assistant to create, edit, or disable automations | Try different delays and conditions to see what happens |
+| Where do changes go? | Your hub can run the rule as soon as it’s saved. | Drafts stay on your computer. The rule on the hub stays as it was. |
+| How do I connect? | The setup below uses your hub’s address and a six-digit Geek Mode code. | Run locally and sign in by QR code or SMS, or connect to an existing service. |
 
-### Install the stable version to edit automations
+### Set up MCP in your assistant to edit automations
 
 <a id="connect-your-assistant-to-your-hub"></a>
 
@@ -127,7 +129,7 @@ Send this to the assistant you normally use. Replace `<hub-ip>` on the last line
 Please install Oh My Sage so you can check my Xiaomi Home devices and edit automations in Geek Mode.
 
 The project is at https://github.com/allocnode/oh-my-sage
-Follow the stable setup instructions to install oh-my-sage-mcp and mijia-automation.
+Follow the MCP setup instructions in the README to install oh-my-sage-mcp and mijia-automation.
 Set them up for this assistant only. Check for Node.js 22.20+ and Git first.
 Install either one if it’s missing, and update Node.js if it’s too old.
 Tell me how to connect when you’re done. Leave my automations alone for now.
@@ -146,7 +148,7 @@ If it can list the devices in your living room, you’re connected.
 Each code works once. With this setup, you’ll usually need a fresh code after restarting your assistant. To keep the connection open, [run Oh My Sage in the background](deploy/README.en.md#local-service).
 
 <details>
-<summary>Install the stable version yourself</summary>
+<summary>Install the MCP server and skill yourself</summary>
 
 1. Install [Node.js](https://nodejs.org/) 22.20.0 or later and [Git](https://git-scm.com/).
 2. On Windows, press the Windows key, type `cmd`, and press Enter. On a Mac, open Terminal.
@@ -164,10 +166,10 @@ The first command lets your assistant connect to the hub. The second teaches it 
 
 </details>
 
-### Try the desktop preview
+### Simulate changes and save drafts in the desktop app
 
-1. **Download the app.** Sign in to GitHub, open the [Preview 5 installers](https://github.com/allocnode/oh-my-sage/actions/runs/52069068416), and scroll down to **Artifacts**. Most Windows users will want `desktop-windows-x64`. On a Mac, choose `desktop-macos-arm64` for Apple silicon or `desktop-macos-intel` for Intel. Downloads expire after seven days. If they’ve expired, check the [list of desktop builds](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml?query=branch%3Apreview%2F0.8.0-desktop+is%3Asuccess). Some runs only perform checks, so look for one with installers under **Artifacts**.
-2. **Install it.** Unzip the download and open the installer inside. Your computer may warn that it can’t verify the developer. The preview doesn’t have a verified developer signature yet. You can wait for the official release if you prefer.
+1. Download the installer for your computer from [GitHub Release v0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0). Most Windows PCs use the x64 EXE. On a Mac, choose the DMG for Apple silicon or Intel.
+2. [Check the SHA256 checksum](docs/desktop.md#desktop-app), then open the installer. Your computer may warn that it can’t verify the developer.
 3. **Try the example.** Open the app, click **Explore first** in the top right, then **Simulate a hallway light**. You don’t need to sign in or set up an AI assistant.
 
 ![With a two-minute timer, the hallway is dark on the way back. With five minutes, the light stays on until 00:07.](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@f2cab18755446d24f0a665ceaa8b9da023e13cc7/docs/images/13-hallway-preview-en.png)
@@ -176,13 +178,13 @@ You walk down the hall for a glass of water at 23:59 and come back at 00:02. Wit
 
 That’s a simulation. Your computer works out the timing and the lights in your home stay as they are.
 
-**Want to try one of your own rules?** Click **Connect Xiaomi Home** in the bottom left and choose **Run locally**. Scan the QR code with Xiaomi Home, check that you’ve got the right home and hub, then pick an assistant. If you’re already signed in to the Codex, OpenCode, or Claude Code command-line app on this computer, you can use that account. You can also skip this step.
+**Want to try one of your own rules?** Click **Connect Xiaomi Home** in the bottom left and choose **Run locally**. You don’t need an access password. Scan the QR code with Xiaomi Home and check the home and hub. Sign-in requires a mainland China Xiaomi account and a Xiaomi Home hub with the model number `xiaomi.gateway.hub1`. If you’re signed in to the Codex, OpenCode, or Claude Code command-line app on this computer, you can use that account or skip the assistant.
 
-Open **Automations**, pick a rule with a delay, and change the timing to see what happens. The app will tell you if it finds a card it can’t simulate yet.
+Open **Automations**, pick a rule with a delay, and change the timing to see what happens. The app tells you if it finds a card it can’t simulate. Save your changes as a draft on your computer. Device controls are off by default. If you set them up separately and grant access, confirming a command by hand will operate a real device.
 
-The desktop preview edits automation drafts on your computer only. **Device controls are off by default.** If you set them up separately and grant access, confirming a command by hand will operate a real device.
+**Using a NAS?** When you [install the service](docs/desktop.md#install-on-nas), choose an access password of 8 to 128 characters and enter it twice. The app pairs automatically. To connect another computer, enter the service address and that password. An IP address alone uses port `3790`. If you installed on a different port, enter `IP:port`.
 
-Sign-in currently requires a mainland China Xiaomi account and a Xiaomi Home hub with the model number `xiaomi.gateway.hub1`. For Linux or a NAS running fnOS or Synology DSM, see the [desktop preview guide](docs/desktop.md#desktop-preview).
+The app tries to restore your saved connection first. It also looks for local Codex and OpenCode settings. If you see **Connect directly**, check the source and address before clicking. For manual setup, enter an older server’s access token in the password field or use a one-time code under **Advanced options**. [Which settings allow a direct connection?](docs/desktop.md#connect-to-an-existing-service)
 
 ## More things to ask your assistant
 
@@ -196,7 +198,7 @@ Sign-in currently requires a mainland China Xiaomi account and a Xiaomi Home hub
 
 ## Before you start
 
-- **Your assistant can see information about your home.** Your chosen AI provider may process device names, rules, and log entries. In the desktop preview, you have to turn on access to home data yourself.
+- **Your assistant can see information about your home.** Your chosen AI provider may process device names, rules, and log entries. In the desktop app, you have to turn on access to home data yourself.
 - **Keep your Xiaomi password and SMS codes out of chat.** Scan QR codes with Xiaomi Home. Enter SMS codes only on Xiaomi’s own sign-in page. The six-digit Geek Mode code you get from the hub is a separate code.
 - **You can’t undo a deletion.** If you’re unsure, disable the rule for now. Before a big change, ask your assistant to save a complete copy of the original rule on your computer.
 - **Keep Oh My Sage on your home network.** Don’t open a port on your router to let people connect from the internet.
@@ -242,17 +244,17 @@ Check that your computer and hub are on the same home network, the hub’s addre
 
 ## Technical details
 
-Oh My Sage is an MCP server. It comes with a skill that teaches your assistant how to build rules in Geek Mode.
+Oh My Sage includes an MCP server, a desktop app, and a skill that teaches your assistant how to build rules in Geek Mode.
 
 - [Deployment guide](deploy/README.en.md) covers three ways to run the server, client settings, automatic Xiaomi account sign-in, and Docker.
-- [Desktop preview guide](docs/desktop.md#desktop-preview) covers NAS setup, device controls, privacy, and how to verify your download.
+- The [desktop app guide](docs/desktop.md#desktop-app) covers NAS setup, device controls, privacy, and how to verify your download.
 - [Simulate a rule](docs/rehearsal.md) · [Check device capabilities](docs/device-evidence.md#english) · [Connect directly to the local hub](docs/native-mips.md#english)
 - [Performance tests and results](tests/rehearsal/README.md#english)
 
 <details>
 <summary>Tool list</summary>
 
-The stable version has 32 tools for connecting to the hub, looking up devices, reading and editing rules, and managing variables. The Rust server in the desktop preview adds 15 more.
+The default TypeScript MCP server has 32 tools for connecting to the hub, looking up devices, reading and editing rules, and managing variables. The Rust server bundled with the desktop app and used for NAS installations adds 15 more.
 
 | Purpose | Tools |
 | --- | --- |

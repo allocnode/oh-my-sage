@@ -39,6 +39,9 @@ jobs:
       APPLE_PASSWORD: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_PASSWORD || '' }}
       APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_TEAM_ID || '' }}
 
+  nas:
+    uses: ./.github/workflows/desktop-nas.yml
+
   native:
     permissions:
       contents: read
@@ -118,8 +121,61 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  publish-nas:
+    needs: [package, desktop, nas]
+    if: >-
+      github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
+      !contains(github.ref_name, '-') && (github.event_name == 'push' || inputs.publish)
+    env:
+      VERSION: ${{ needs.nas.outputs.version }}
+      IMAGE: ghcr.io/allocnode/oh-my-sage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nas-linux-*
+          merge-multiple: true
+          path: images
+      - name: Assemble exactly the two tested images without rebuilding
+        working-directory: images
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends podman
+          fi
+          index="localhost/oh-my-sage-index:$VERSION"
+          sudo podman manifest create "$index"
+          for arch in amd64 arm64; do
+            archive="oh-my-sage_${VERSION}_linux-${arch}.tar.gz"
+            sha256sum --check "$archive.sha256"
+            sudo podman load --input "$archive"
+            local_image="localhost/oh-my-sage-test:${arch}"
+            sudo podman tag "$IMAGE:$VERSION" "$local_image"
+            test "$(sudo podman image inspect --format '{{.Os}}/{{.Architecture}}' "$local_image")" = "linux/$arch"
+            sudo podman manifest add "$index" "containers-storage:$local_image"
+          done
+          sudo podman manifest inspect "$index" |
+            jq -e '[.manifests[].platform | (.os + "/" + .architecture)] | sort == ["linux/amd64","linux/arm64"]'
+      - name: Push the versioned NAS image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth="$RUNNER_TEMP/nas-image-auth.json"
+          printf '%s' "$GHCR_TOKEN" | sudo podman login --authfile "$auth" \
+            --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          sudo podman manifest push --authfile "$auth" --all \
+            "localhost/oh-my-sage-index:$VERSION" "docker://$IMAGE:$VERSION"
+
   publish:
-    needs: [package, desktop]
+    needs: publish-nas
     if: >-
       github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
       !contains(github.ref_name, '-') && (github.event_name == 'push' || inputs.publish)
@@ -145,6 +201,17 @@ jobs:
         with:
           name: npm-tarball
           path: dist/tarball
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nas-linux-*
+          merge-multiple: true
+          path: dist/nas
+      - name: Verify both offline NAS archives
+        working-directory: dist/nas
+        run: |
+          for arch in amd64 arm64; do
+            sha256sum --check "oh-my-sage_${GITHUB_REF_NAME#v}_linux-${arch}.tar.gz.sha256"
+          done
       - name: Verify all twelve installers and publish the tested npm tarball
         run: |
           node scripts/desktop-packages.mjs verify
@@ -161,7 +228,9 @@ jobs:
       - name: Create the GitHub release
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/desktop/*
+          files: |
+            dist/desktop/*
+            dist/nas/*
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |

@@ -14,10 +14,14 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 use zeroize::Zeroizing;
+#[path = "discovery.rs"]
+mod discovery;
+use discovery::Configured;
+
 const STORE: &str = "credential_store";
 const BAD: &str = "invalid_request";
 
-fn http(timeout: u64) -> Reply<reqwest::Client> {
+pub(crate) fn http(timeout: u64) -> Reply<reqwest::Client> {
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -27,7 +31,7 @@ fn http(timeout: u64) -> Reply<reqwest::Client> {
         .build()
         .map_err(|_| UNAVAILABLE)
 }
-async fn send(url: &str, token: Option<&str>, body: Value) -> Reply<Value> {
+pub(crate) async fn send(url: &str, token: Option<&str>, body: Value) -> Reply<Value> {
     let wait = body["op"] == "wait";
     let mut addr = service::trusted_url(&service::endpoint(url)?)?;
     addr.set_path("/desktop/v1");
@@ -37,7 +41,16 @@ async fn send(url: &str, token: Option<&str>, body: Value) -> Reply<Value> {
     }
     let mut res = req.send().await.map_err(|_| UNAVAILABLE)?;
     match res.status().as_u16() {
+        400 if matches!(
+            body["op"].as_str(),
+            Some("password" | "pair_password" | "set_password")
+        ) =>
+        {
+            return Err("invalid_password");
+        }
         401 | 403 => return Err("pair_rejected"),
+        409 => return Err("password_already_set"),
+        429 => return Err("password_locked"),
         200 => (),
         _ => return Err("setup_unsupported"),
     }
@@ -193,9 +206,25 @@ pub async fn pair_service(
     services: State<'_, Services>,
     endpoint: String,
     code: String,
+    password: Option<String>,
 ) -> Reply<Value> {
     let url = service::endpoint(&endpoint)?;
     let code = Zeroizing::new(code);
+    if let Some(password) = password {
+        let password = Zeroizing::new(password);
+        uuid::Uuid::parse_str(&code).map_err(|_| "pair_rejected")?;
+        let response = send(
+            &url,
+            None,
+            json!({"op":"pair_password","code":code.as_str(),"password":password.as_str()}),
+        )
+        .await?;
+        let token = crate::password::issued_token(response)?;
+        if token == *code {
+            return Err(BAD);
+        }
+        return service::connect_shared(services, url, Some(token)).await;
+    }
     let mut slot = PAIR_RETRY.try_lock().map_err(|_| UNAVAILABLE)?;
     let receipt = PairRetry::obtain(
         slot.take(),
@@ -259,13 +288,17 @@ fn discover() -> (BTreeSet<String>, BTreeSet<String>) {
                         if !a.is_private() {
                             continue;
                         }
-                        if i == 0 && s.get_port() > 0 && services.len() < 24 {
+                        if i == 0 && s.get_port() > 0 {
                             services.insert(format!("http://{a}:{}/mcp", s.get_port()));
+                            if services.len() > 24 {
+                                services.pop_last();
+                            }
                         }
                         // A NAS with SMB disabled can still advertise Oh My Sage.
                         // These are host suggestions only, never trusted identities.
-                        if hosts.len() < 32 {
-                            hosts.insert(a.to_string());
+                        hosts.insert(a.to_string());
+                        if hosts.len() > 32 {
+                            hosts.pop_last();
                         }
                     }
                 }
@@ -278,25 +311,50 @@ fn discover() -> (BTreeSet<String>, BTreeSet<String>) {
 }
 #[tauri::command]
 pub async fn discover_services() -> Reply<Value> {
-    let (mut services, hosts) = tokio::task::spawn_blocking(discover)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    if let Ok(raw) = std::env::var("OH_MY_SAGE_URL")
-        && let Ok(url) = service::endpoint(&raw)
-    {
-        services.insert(url);
-    }
+    // The welcome flow restores and verifies the saved profile first. This
+    // fallback must not authenticate or contact any configured address.
+    let lan = tokio::task::spawn_blocking(discover);
+    let explicit = std::env::var("OH_MY_SAGE_URL")
+        .ok()
+        .and_then(|raw| service::endpoint(&raw).ok());
     let loopback = "http://127.0.0.1:3790";
-    if let Ok(res) = http(1)?.get(format!("{loopback}/healthz")).send().await
+    let healthy = if let Ok(res) = http(1)?.get(format!("{loopback}/healthz")).send().await
         && res.status().is_success()
         && res.content_length().is_some_and(|n| n < 4096)
         && let Ok(v) = res.json::<Value>().await
-        && v["ok"] == true
-        && v["connected"].is_boolean()
     {
+        v["ok"] == true && v["connected"].is_boolean()
+    } else {
+        false
+    };
+    let (mut services, hosts) = lan.await.map_err(|_| UNAVAILABLE)?;
+    if healthy {
         services.insert(format!("{loopback}/mcp"));
     }
-    Ok(json!({"services":services,"hosts":hosts}))
+    tokio::task::spawn_blocking(move || {
+        Configured::load(None).suggestions(explicit, services, hosts)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)
+}
+
+#[tauri::command]
+pub async fn connect_configured(
+    services: State<'_, Services>,
+    endpoint: String,
+    source: String,
+) -> Reply<Value> {
+    // Match the exact canonical pair returned by discovery. Never accept a
+    // replacement origin, path, filename, or credential from the renderer.
+    let (endpoint, token) = tokio::task::spawn_blocking(move || {
+        Configured::load(Some(&source))
+            .take(&source, &endpoint)
+            .map(|token| (endpoint, token))
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+    .ok_or("configured_unavailable")?;
+    service::connect_shared(services, endpoint, Some(token.to_string())).await
 }
 
 #[cfg(test)]

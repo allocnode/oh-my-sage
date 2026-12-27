@@ -3,18 +3,21 @@ import { ArrowRight, Check, Download, HardDrive, KeyRound, Server } from 'lucide
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Choose } from './Fields'
+import { ServiceAccess } from './ServiceAccess'
 import { native } from '@/lib/native'
 import type { Text, Target, Probe, Plan, Service } from '@/lib/model'
 
 type Props = {
   t: Text
   hosts: string[]
-  connect: (v: Service, managed: boolean) => Promise<void>
+  connect: (v: Service, save: boolean) => Promise<void>
+  error: string
+  clearError: () => void
   busy: boolean
   work: (f: () => Promise<void>) => void
   back: () => void
 }
-export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
+export function NasSetup({ t, hosts, connect, clearError, error, busy, work, back }: Props) {
   const [host, setHost] = useState(hosts.length === 1 ? hosts[0] : '')
   const [port, setPort] = useState('22')
   const [webPort, web] = useState('13790')
@@ -25,6 +28,7 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
   const [finger, setFinger] = useState('')
   const [probe, result] = useState<Probe>()
   const [plan, receipt] = useState<Plan>()
+  const [ready, setReady] = useState(false)
   const manual = mode === 'manual'
   const target = (): Target => ({
     host: host.trim(),
@@ -40,17 +44,33 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
     pass('')
     keyPath('')
   }
-  const link = async (p: Plan) =>
-    connect({ ...(await native.pair(p.endpoint, p.pairCode)), platform: p.platform }, true)
+  if (plan && ready)
+    return (
+      <ServiceAccess
+        t={t}
+        initialAddress={plan.endpoint}
+        plan={plan}
+        busy={busy}
+        error={error}
+        clearError={clearError}
+        work={work}
+        connected={connect}
+        back={() => {
+          clearError()
+          setReady(false)
+        }}
+      />
+    )
   return (
     <form
       className="wizard-form"
+      onChange={clearError}
       onSubmit={(e) => {
         e.preventDefault()
         if (busy) return
         work(async () => {
           if (plan) {
-            await link(plan)
+            setReady(true)
             return
           }
           if (manual) {
@@ -62,7 +82,7 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
             const p = await native.install(target())
             reset()
             receipt(p)
-            await link(p)
+            setReady(true)
           }
         })
       }}
@@ -219,6 +239,7 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
                   ['manual', t('导入 Compose 文件', 'Import Compose file')],
                 ]}
                 change={(v) => {
+                  clearError()
                   choose(v)
                   reset()
                 }}
@@ -267,6 +288,7 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
             type="button"
             variant="ghost"
             onClick={() => {
+              clearError()
               if (finger) {
                 reset()
               } else back()
@@ -278,11 +300,11 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
             {busy ? (
               t('正在处理…', 'Working…')
             ) : plan ? (
-              t('已启动，连接 NAS', 'Pair NAS')
+              t('服务已启动，设置访问密码', 'Continue to password setup')
             ) : probe ? (
               <>
                 <Server />
-                {t('安装并连接', 'Install and pair')}
+                {t('安装服务', 'Install service')}
               </>
             ) : finger ? (
               <>
@@ -303,6 +325,11 @@ export function NasSetup({ t, hosts, connect, busy, work, back }: Props) {
           </Button>
         </div>
       </fieldset>
+      {error && (
+        <div role="alert" className="warning">
+          {error}
+        </div>
+      )}
     </form>
   )
 }

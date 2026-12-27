@@ -3,8 +3,11 @@ use super::*;
 use axum::{extract::DefaultBodyLimit, routing::post};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use serde_json::Value;
-use std::{fs, io::Write, path::PathBuf, pin::Pin, sync::Mutex, time::Instant};
+use std::{fs, io::Write, path::PathBuf, pin::Pin, time::Instant};
+use tokio::sync::Mutex;
 use uuid::Uuid;
+
+mod password;
 
 pub type AccountSetup = fn(&'static str, Value) -> Pin<Box<dyn Future<Output = Value> + Send>>;
 const FAILED: &str = "desktop setup storage unavailable";
@@ -27,20 +30,21 @@ impl Ticket {
 pub(super) struct Enrollment {
     token: Arc<Zeroizing<String>>,
     ticket: Arc<Mutex<Option<Ticket>>>,
+    password: Option<Arc<password::Access>>,
     advertise: Option<std::net::SocketAddrV4>,
 }
 
 fn write_new(path: &std::path::Path, s: &str) -> std::io::Result<()> {
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create_new(true);
+    // A crash while writing an identity or hash must not leave a partial
+    // enrollment. Use the same no-clobber publication as local rule files.
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(s.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|e| e.error)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(path)?;
-    f.write_all(s.as_bytes())?;
-    f.sync_all()
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 impl Options {
@@ -51,6 +55,7 @@ impl Options {
         let code = env("OH_MY_SAGE_PAIR_CODE");
         let provided = env("MCP_AUTH_TOKEN");
         let mut ticket = None;
+        let mut password = None;
         let token = if let Some(code) = code {
             if provided.is_some() || Uuid::parse_str(&code).is_err() {
                 return Err("invalid desktop setup");
@@ -81,8 +86,11 @@ impl Options {
             }
             let token = fs::read_to_string(path).map_err(|_| FAILED)?;
             Uuid::parse_str(&token).map_err(|_| FAILED)?;
+            password = Some(Arc::new(password::Access::new(dir.join("password.phc"))));
             let spent = dir.join("paired");
-            if !spent.try_exists().map_err(|_| FAILED)? {
+            if !spent.try_exists().map_err(|_| FAILED)?
+                && !password.as_ref().is_some_and(|p| p.is_set())
+            {
                 ticket = Some(Ticket::new(&code, 3600, Some(spent)));
             }
             token
@@ -104,6 +112,7 @@ impl Options {
         cfg.provisioning = Some(Enrollment {
             token: Arc::new(Zeroizing::new(token)),
             ticket: Arc::new(Mutex::new(ticket)),
+            password,
             advertise,
         });
         Ok(cfg)
@@ -177,25 +186,59 @@ async fn request(
     }
     let op = input["op"].as_str().unwrap_or_default();
     if op == "hello" {
-        return response(json!({"application":"oh-my-sage","version":env!("CARGO_PKG_VERSION")}));
+        return response(json!({
+            "application":"oh-my-sage",
+            "version":env!("CARGO_PKG_VERSION"),
+            "passwordSet":c.access.password.as_ref().is_some_and(|p| p.is_set())
+        }));
     }
-    if op == "pair" {
-        let Ok(mut ticket) = c.access.ticket.lock() else {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    if matches!(op, "password" | "set_password") {
+        let setting = op == "set_password";
+        if setting && !c.options.authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let Some(access) = c.access.password else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        return match access.check(input, setting).await {
+            Ok(()) if setting => response(json!({"status":"ok"})),
+            Ok(()) => response(json!({"token":c.access.token.as_str()})),
+            Err(status) => status.into_response(),
+        };
+    }
+    if matches!(op, "pair" | "pair_password") {
+        // Hold the ticket for this exchange only. A bad password must not
+        // consume it. A persisted password also retires the bootstrap code
+        // if power is lost before the marker is written.
+        let Ok(mut ticket) = c.access.ticket.try_lock() else {
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
         };
         let digest: [u8; 32] =
             Sha256::digest(input["code"].as_str().unwrap_or_default().as_bytes()).into();
-        if let Some(t) = ticket.as_ref()
-            && Instant::now() < t.until
-            && bool::from(digest.ct_eq(&t.digest))
-            && t.spent
-                .as_ref()
-                .is_none_or(|p| write_new(p, "paired").is_ok())
-        {
-            *ticket = None;
-            return response(json!({"token":c.access.token.as_str()}));
+        let Some(t) = ticket
+            .as_ref()
+            .filter(|t| Instant::now() < t.until && bool::from(digest.ct_eq(&t.digest)))
+        else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        if t.spent.is_some() && c.access.password.as_ref().is_some_and(|p| p.is_set()) {
+            return StatusCode::UNAUTHORIZED.into_response();
         }
-        return StatusCode::UNAUTHORIZED.into_response();
+        if op == "pair_password" {
+            let Some(access) = c.access.password.filter(|_| t.spent.is_some()) else {
+                return StatusCode::FORBIDDEN.into_response();
+            };
+            if let Err(status) = access.check(input, true).await {
+                return status.into_response();
+            }
+        }
+        if let Some(path) = &t.spent
+            && write_new(path, "paired").is_err()
+        {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        *ticket = None;
+        return response(json!({"token":c.access.token.as_str()}));
     }
     if !c.options.authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -204,7 +247,7 @@ async fn request(
         if c.access.advertise.is_none() {
             return StatusCode::FORBIDDEN.into_response();
         }
-        let Ok(mut slot) = c.access.ticket.lock() else {
+        let Ok(mut slot) = c.access.ticket.try_lock() else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         let code = Uuid::new_v4().to_string();
@@ -235,49 +278,168 @@ mod tests {
     fn mock(op: &'static str, _: Value) -> Pin<Box<dyn Future<Output = Value> + Send>> {
         Box::pin(async move { json!({"status":op}) })
     }
+
+    async fn call(app: &Router, input: Value, token: Option<&str>, expected: u16) -> Value {
+        let mut request = Request::builder()
+            .uri("/desktop/v1")
+            .method("POST")
+            .header("Host", "localhost")
+            .header("Content-Type", "application/json");
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::from(input.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == 200 {
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        }
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        if expected != 200 {
+            assert!(body.is_empty());
+            return Value::Null;
+        }
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    fn persistent(dir: &std::path::Path, code: &str) -> Router {
+        let cfg = Options::parse_with_setup(|k| match k {
+            "OH_MY_SAGE_STATE_DIR" => Some(dir.to_string_lossy().into_owned()),
+            "OH_MY_SAGE_SETUP" => Some("1".into()),
+            "OH_MY_SAGE_PAIR_CODE" => Some(code.into()),
+            _ => None,
+        })
+        .unwrap();
+        routes(&cfg, Some(mock), CancellationToken::new())
+    }
+
+    #[tokio::test]
+    async fn initial_password_precedes_ticket_consumption_and_survives_a_lost_reply() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let code = Uuid::new_v4().to_string();
+        let app = persistent(&dir, &code);
+        let password = Uuid::new_v4().to_string();
+        let pair = |code: &str, password: &str| json!({"op":"pair_password","code":code,"password":password});
+        call(&app, pair("unknown", &password), None, 401).await;
+        call(&app, pair(&code, "short"), None, 400).await;
+        let ok = call(&app, pair(&code, &password), None, 200).await;
+        call(&app, pair(&code, &password), None, 401).await;
+        // Simulate interruption after the file was synced but before the marker.
+        fs::remove_file(dir.join("enrollment/paired")).unwrap();
+        let resumed = persistent(&dir, &code);
+        call(&resumed, json!({"op":"pair","code":code}), None, 401).await;
+        assert_eq!(
+            call(
+                &resumed,
+                json!({"op":"password","password":password}),
+                None,
+                200
+            )
+            .await,
+            ok
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn password_is_write_once_and_recovers_the_same_identity_after_restart() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let code = Uuid::new_v4().to_string();
+        let password = "密".repeat(8);
+        let app = persistent(&dir, &code);
+        let hello = json!({"op":"hello"});
+        let set = |v: &str| json!({"op":"set_password","password":v});
+        let login = |v: &str| json!({"op":"password","password":v});
+        assert_eq!(
+            call(&app, hello.clone(), None, 200).await["passwordSet"],
+            false
+        );
+        call(&app, login(&password), None, 401).await;
+        call(&app, set(&password), None, 401).await;
+        call(&app, set(&password), Some(&code), 401).await;
+        let paired = call(&app, json!({"op":"pair","code":code}), None, 200).await;
+        let token = Some(paired["token"].as_str().unwrap());
+        for invalid in [
+            "字".repeat(7),
+            "x".repeat(129),
+            format!(" {password}"),
+            format!("{password}\t"),
+        ] {
+            call(&app, set(&invalid), token, 400).await;
+        }
+        let file = dir.join("enrollment/password.phc");
+        assert!(!file.exists());
+        assert_eq!(
+            call(&app, set(&password), token, 200).await,
+            json!({"status":"ok"})
+        );
+        assert_eq!(
+            call(&app, hello.clone(), None, 200).await["passwordSet"],
+            true
+        );
+        let stored = fs::read_to_string(&file).unwrap();
+        assert!(stored.starts_with("$argon2id$") && !stored.contains(&password));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+        drop(app);
+        let app = persistent(&dir, &code);
+        assert_eq!(call(&app, hello, None, 200).await["passwordSet"], true);
+        call(&app, set(&password), token, 200).await;
+        call(&app, set("different"), token, 409).await;
+        call(&app, set("different"), None, 401).await;
+        assert_eq!(fs::read_to_string(&file).unwrap(), stored);
+        call(&app, login("different"), None, 401).await;
+        assert!(call(&app, login(&password), None, 200).await == paired);
+        drop(app);
+        fs::write(&file, stored.replace("m=19456", "m=65536")).unwrap();
+        let app = persistent(&dir, &code);
+        call(&app, set(&password), token, 503).await;
+        call(&app, login(&password), None, 503).await;
+        call(&app, json!({"op":"status"}), token, 200).await;
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_setup_keeps_bearer_only() {
+        let token = Uuid::new_v4().to_string();
+        let cfg = Options::parse_with_setup(|k| match k {
+            "OH_MY_SAGE_SETUP" => Some("1".into()),
+            "MCP_AUTH_TOKEN" => Some(token.clone()),
+            _ => None,
+        })
+        .unwrap();
+        let app = routes(&cfg, Some(mock), CancellationToken::new());
+        call(&app, json!({"op":"status"}), Some(&token), 200).await;
+        for op in ["password", "set_password"] {
+            call(
+                &app,
+                json!({"op":op,"password":"test-only"}),
+                Some(&token),
+                403,
+            )
+            .await;
+        }
+    }
+
     #[tokio::test]
     async fn setup_pairing_is_single_use_across_restarts() {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let code = Uuid::new_v4().to_string();
-        let make = || {
-            Options::parse_with_setup(|k| match k {
-                "OH_MY_SAGE_STATE_DIR" => Some(dir.to_string_lossy().into_owned()),
-                "OH_MY_SAGE_SETUP" => Some("1".into()),
-                "OH_MY_SAGE_PAIR_CODE" => Some(code.clone()),
-                _ => None,
-            })
-            .unwrap()
-        };
-        let body = |op: &str| {
-            Request::builder()
-                .uri("/desktop/v1")
-                .method("POST")
-                .header("Host", "localhost")
-                .header("Content-Type", "application/json")
-                .body(Body::from(json!({"op":op,"code":code}).to_string()))
-                .unwrap()
-        };
-        let cfg = make();
-        let app = routes(&cfg, Some(mock), CancellationToken::new());
-        assert_eq!(
-            app.clone().oneshot(body("begin")).await.unwrap().status(),
-            401
-        );
-        assert_eq!(
-            app.clone().oneshot(body("pair")).await.unwrap().status(),
-            200
-        );
-        assert_eq!(app.oneshot(body("pair")).await.unwrap().status(), 401);
-        let next = make();
-        assert_eq!(cfg.digest, next.digest);
-        assert_eq!(
-            routes(&next, Some(mock), CancellationToken::new())
-                .oneshot(body("pair"))
-                .await
-                .unwrap()
-                .status(),
-            401
-        );
+        let app = persistent(&dir, &code);
+        let pair = json!({"op":"pair","code":code});
+        call(&app, json!({"op":"begin"}), None, 401).await;
+        let paired = call(&app, pair.clone(), None, 200).await;
+        call(&app, pair.clone(), None, 401).await;
+        drop(app);
+        let next = persistent(&dir, &code);
+        call(&next, pair, None, 401).await;
+        call(&next, json!({"op":"status"}), paired["token"].as_str(), 200).await;
         fs::remove_dir_all(dir).unwrap()
     }
 }

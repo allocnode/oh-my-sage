@@ -17,6 +17,16 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri()) return Promise.reject(Error('desktop_only'))
   return invoke<T>(command, args)
 }
+export interface ConfiguredService {
+  endpoint: string
+  source: string
+  canConnect: boolean
+}
+interface Discovery {
+  services: string[]
+  hosts: string[]
+  configured?: ConfiguredService[]
+}
 export const native = {
   features: () => call<string[]>('home_tools'),
   read: (name: string, args: Record<string, unknown> = {}) =>
@@ -24,7 +34,9 @@ export const native = {
   preview: (name: string, args: Record<string, unknown>) =>
     call<{ token: string; report: Record<string, unknown> }>('home_preview', { name: 'mijia_' + name, args }),
   confirm: (token: string) => call<Record<string, unknown>>('home_confirm', { token }),
-  discover: () => call<{ services: string[]; hosts: string[] }>('discover_services'),
+  discover: () => call<Discovery>('discover_services'),
+  connectConfigured: (endpoint: string, source: string) =>
+    call<Service>('connect_configured', { endpoint, source }),
   models: () => call<string[]>('agent_models', { agent: 'opencode' }),
   setupLocal: () => call<Service>('start_managed'),
   reopen: () => call<Service>('reopen_service'),
@@ -32,7 +44,8 @@ export const native = {
   remember: () => call<void>('remember_service'),
   forget: () => call<void>('forget_service'),
   restore: () => call<Service>('restore_service'),
-  pair: (endpoint: string, code: string) => call<Service>('pair_service', { endpoint, code }),
+  pair: (endpoint: string, code: string, password?: string) =>
+    call<Service>('pair_service', { endpoint, code, password }),
   login: (op: string, attempt?: string, did?: string) => call<Login>('account_step', { op, attempt, did }),
   xiaomi: (link: string) => call<void>('open_xiaomi', { link }),
   fingerprint: (host: string, port: number) =>
@@ -45,7 +58,7 @@ export const native = {
   status: () => call<Service>('service_status'),
   start: () => call<Service>('start_local'),
   connect: (endpoint: string, token: string) =>
-    call<Service>('connect_shared', { endpoint, token: token || undefined }),
+    call<Service>('connect_with_password', { endpoint, token: token || undefined }),
   disconnect: () => call<Service>('disconnect_service'),
   rules: () => call<{ graphs: Rule[] }>('list_graphs'),
   graph: (id: string) => call<{ graph: Graph }>('get_graph', { id }),

@@ -29,6 +29,15 @@ pub struct Services {
     pub worker: sidecar::Local,
 }
 
+pub(crate) fn local_host(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+        None => false,
+    }
+}
+
 pub(crate) fn trusted_url(raw: &str) -> Reply<Url> {
     let invalid = "invalid_endpoint";
     if raw.len() > 2048
@@ -38,14 +47,11 @@ pub(crate) fn trusted_url(raw: &str) -> Reply<Url> {
         return Err(invalid);
     }
     let url = Url::parse(raw).map_err(|_| invalid)?;
-    let local = match url.host().ok_or(invalid)? {
-        Host::Domain(name) => name == "localhost",
-        Host::Ipv4(ip) => ip.is_loopback() || ip.is_private(),
-        Host::Ipv6(ip) => ip.is_loopback() || ip.is_unique_local(),
-    };
-    if !raw.split_once("://").is_some_and(|(scheme, rest)| {
-        scheme.eq_ignore_ascii_case(url.scheme()) && !rest.starts_with('/')
-    }) || !(url.scheme() == "https" || url.scheme() == "http" && local)
+    if url.host().is_none()
+        || !raw.split_once("://").is_some_and(|(scheme, rest)| {
+            scheme.eq_ignore_ascii_case(url.scheme()) && !rest.starts_with('/')
+        })
+        || !(url.scheme() == "https" || url.scheme() == "http" && local_host(&url))
         || url.port() == Some(0)
     {
         return Err(invalid);
@@ -142,7 +148,9 @@ impl Session {
         if let Some(ms) = value["latencyMs"].as_u64() {
             result["latencyMs"] = json!(ms);
         }
-        if let Some(state) = value["autoLogin"].as_str().filter(|s| s.len() <= 40) {
+        if let Some(state @ ("pending" | "active" | "paused" | "stopped")) =
+            value["autoLogin"].as_str()
+        {
             result["autoLogin"] = json!(state);
             if state == "pending"
                 && let Some(seconds) = value["retryAfterSeconds"].as_u64()

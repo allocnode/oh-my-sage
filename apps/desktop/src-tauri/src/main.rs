@@ -5,6 +5,7 @@ mod draft;
 mod model;
 mod nas;
 mod onboard;
+mod password;
 mod service;
 mod sidecar;
 mod tray;
@@ -62,7 +63,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             service::service_status,
             service::start_local,
-            service::connect_shared,
+            password::connect_with_password,
+            onboard::connect_configured,
             service::disconnect_service,
             service::list_graphs,
             service::get_graph,

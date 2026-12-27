@@ -19,14 +19,14 @@ import {
 } from 'lucide-react'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
-import { native } from '@/lib/native'
+import { native, type ConfiguredService } from '@/lib/native'
 import type { Service, Text, Hub, Login } from '@/lib/model'
 import type { Model } from './Chat'
 import { AgentChooser, normalizeModel } from './AgentChooser'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
 import { Switch } from './ui/switch'
 import { NasSetup } from './NasSetup'
+import { ServiceAccess } from './ServiceAccess'
 import './welcome.css'
 
 type Step = 'detect' | 'location' | 'pair' | 'nas' | 'signin' | 'choose' | 'bound' | 'assistant'
@@ -49,14 +49,43 @@ type Props = {
 export function explain(e: unknown, t: Text) {
   const code = String(e instanceof Error ? e.message : e)
   const words: Record<string, string> = {
-    invalid_endpoint: t('请使用完整的服务地址。', 'Enter the full service address.'),
+    invalid_endpoint: t(
+      '请检查 IP 地址、端口或完整服务地址。',
+      'Check the IP address, port or full service URL.',
+    ),
+    configured_unavailable: t(
+      '本机配置已更改或无法读取。请重新查找，或手动输入访问密码。',
+      'The local configuration changed or is unavailable. Search again or enter the password manually.',
+    ),
+    invalid_password: t(
+      '访问密码不正确，请核对密码和服务地址。',
+      'Incorrect access password. Check the password and service address.',
+    ),
+    invalid_token: t(
+      '旧版服务的访问令牌格式有误，请检查是否多复制了空格或换行。',
+      'Check the legacy access token for extra spaces or line breaks.',
+    ),
+    pairing_unsupported: t(
+      '此服务不支持配对，请改用访问密码或旧版访问令牌。',
+      'This service does not support pairing. Use its access password or legacy access token.',
+    ),
+    password_locked: t('尝试次数过多，请稍后重试。', 'Too many attempts. Please try again later.'),
+    password_already_set: t(
+      '该服务已设置密码。请用已有的访问密码重新连接。',
+      'A password is already set. Reconnect with the existing access password.',
+    ),
+    password_mismatch: t('两次输入的密码不一致。', 'The passwords do not match.'),
+    password_format: t(
+      '请输入 8 到 128 个字符，首尾不能有空格。',
+      'Enter 8 to 128 characters without leading or trailing spaces.',
+    ),
     unavailable: t(
       '暂时连不上，请确认服务已启动，且在同一网络中。',
       'Check that the service is running on your network.',
     ),
     pair_rejected: t(
-      '配对码无效、已用过或已过期。请从已配对的电脑生成新码。',
-      'This code is invalid, used or expired. Generate a new one on a paired desktop.',
+      '服务未接受配对码。请获取新码，或改用访问密码连接。',
+      'The service rejected the pairing code. Request a new code or use the access password.',
     ),
     credential_store: t(
       '无法打开系统凭据库，请解锁后重试。',
@@ -142,15 +171,12 @@ function checked(v: Login) {
 }
 export function Welcome({ t, service, config, update, done, first }: Props) {
   const [step, set] = useState<Step>('detect')
-  const [servers, found] = useState<string[]>([])
+  const [servers, found] = useState<ConfiguredService[]>([])
   const [hosts, hostsFound] = useState<string[]>([])
   const [model, modelChange] = useState(config)
   const [busy, lock] = useState(false)
   const [error, fail] = useState('')
   const [endpoint, address] = useState('')
-  const [code, key] = useState('')
-  const [legacy, legacyMode] = useState(false)
-  const [persist, remember] = useState(true)
   const [login, show] = useState<Login>()
   const [hubs, list] = useState<Hub[]>([])
   const [hub, select] = useState<Hub>()
@@ -226,9 +252,15 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
     }
     try {
       const v = await native.discover()
-      found(v.services)
+      const configured = v.configured ?? []
+      const endpoints = new Set(configured.map((s) => s.endpoint))
+      const lan = v.services.filter((url) => !endpoints.has(url))
+      found([...configured, ...lan.map((endpoint) => ({ endpoint, source: '', canConnect: false }))])
       hostsFound(v.hosts)
-    } catch {}
+    } catch {
+      found([])
+      hostsFound([])
+    }
     if (alive.current) {
       set('location')
       fail(problem)
@@ -295,17 +327,16 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
         )
       }
     } else localStorage.setItem(setupKey, 'later')
-    key('')
     if (s.connected && s.responsive) shift('assistant')
     else if (s.autoLogin === 'pending' || s.autoLogin === 'active') shift('bound')
     else shift('signin')
   }
   function pair(u: string) {
     address(u)
-    key('')
-    legacyMode(false)
     shift('pair')
   }
+  const configured = servers.filter((s) => s.source)
+  const preferred = new Set((configured.length ? configured : servers).map((s) => s.endpoint))
   function chooseMethod(mode: 'sms' | 'qr', link: string) {
     const n = epoch.current
     fail('')
@@ -405,6 +436,34 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
       current = false
     }
   }, [local, step])
+  const locationActions = step === 'location' && (
+    <div className="under">
+      {localStorage.getItem(savedKey) && (
+        <Button
+          disabled={busy}
+          variant="outline"
+          onClick={() => work(async () => connected(await savedService(), true, true))}
+        >
+          <Server />
+          {t('连接已保存的服务', 'Reconnect saved service')}
+        </Button>
+      )}
+      <Button
+        disabled={busy}
+        variant="ghost"
+        onClick={() => pair(preferred.size === 1 ? [...preferred][0] : '')}
+      >
+        <KeyRound />
+        {configured.length
+          ? t('使用其他服务', 'Use another service')
+          : t('已经安装过，手动连接', 'Connect manually')}
+      </Button>
+      <Button variant="ghost" disabled={busy} onClick={() => void detect()}>
+        <RefreshCw />
+        {t('重新查找', 'Search again')}
+      </Button>
+    </div>
+  )
   const complete = (i: number) => i < n && (i !== 1 || (service.connected && service.responsive))
   const n = ['detect', 'location', 'pair', 'nas'].includes(step)
     ? 0
@@ -453,34 +512,55 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
             <>
               <h1>
                 {servers.length
-                  ? t('找到可以连接的服务', 'We found an existing service')
+                  ? t('找到可以连接的服务', 'Available services')
                   : t('想在哪里运行 Oh My Sage？', 'Where should Oh My Sage run?')}
               </h1>
               <p className="lead">
-                {servers.length
-                  ? t(
-                      '选择熟悉的地址配对，也可以在其他位置安装。',
-                      'Choose a trusted host or start a new installation.',
-                    )
-                  : t(
-                      '先选一个地方连接米家中枢。以后可以在设置里切换。',
-                      'Choose where to connect to your Xiaomi hub. You can change this later.',
-                    )}
+                {busy
+                  ? t('正在连接服务，请稍候…', 'Connecting to the service…')
+                  : servers.length
+                    ? t(
+                        '核对地址后选择服务，也可以在其他位置安装。',
+                        'Check the address before connecting or start a new installation.',
+                      )
+                    : t(
+                        '先选一个地方连接米家中枢。以后可以在设置里切换。',
+                        'Choose where to connect to your Xiaomi hub. You can change this later.',
+                      )}
               </p>
-              {servers.map((u) => (
-                <button key={u} className="detected" onClick={() => pair(u)} disabled={busy}>
+              {error && (
+                <div role="alert" className="warning">
+                  {error}
+                </div>
+              )}
+              {servers.map(({ endpoint: u, source, canConnect }) => (
+                <button
+                  key={source + u}
+                  className="detected"
+                  onClick={() => {
+                    if (source && canConnect) {
+                      work(async () => connected(await native.connectConfigured(u, source), false))
+                    } else pair(u)
+                  }}
+                  disabled={busy}
+                >
                   <Wifi />
                   <span>
-                    {u.includes('127.0.0.1:')
-                      ? t('这台电脑', 'This computer')
-                      : t('局域网服务', 'Local network')}
+                    {source
+                      ? t('来自 ' + source + ' 的配置', 'From ' + source)
+                      : u.includes('127.0.0.1:')
+                        ? t('这台电脑', 'This computer')
+                        : t('局域网服务', 'Local network')}
                     <small>{u}</small>
                   </span>
                   <span className="spacer" />
-                  {t('去连接', 'Connect')}
+                  <span className="connect-action">
+                    {canConnect ? t('直接连接', 'Connect directly') : t('去连接', 'Connect')}
+                  </span>
                   <ChevronRight />
                 </button>
               ))}
+              {!!servers.length && locationActions}
               <div className="choices">
                 <button
                   className="choice"
@@ -499,7 +579,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                     )}
                   </p>
                   <b>
-                    {busy ? t('正在启动…', 'Starting…') : t('在本机运行', 'Run locally')}
+                    {t('在本机运行', 'Run locally')}
                     <ArrowRight />
                   </b>
                 </button>
@@ -520,26 +600,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                   </b>
                 </button>
               </div>
-              <div className="under">
-                {localStorage.getItem(savedKey) && (
-                  <Button
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() => work(async () => connected(await savedService(), true, true))}
-                  >
-                    <Server />
-                    {t('连接已保存的服务', 'Reconnect saved service')}
-                  </Button>
-                )}
-                <Button disabled={busy} variant="ghost" onClick={() => pair('')}>
-                  <KeyRound />
-                  {t('已经安装过，手动连接', 'Pair an existing installation')}
-                </Button>
-                <Button variant="ghost" disabled={busy} onClick={() => void detect()}>
-                  <RefreshCw />
-                  {t('重新查找', 'Search again')}
-                </Button>
-              </div>
+              {!servers.length && locationActions}
               <p className="hint">
                 {t(
                   '存入米家中枢的原生自动化，在电脑关机后仍会运行。',
@@ -554,80 +615,23 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
               hosts={hosts}
               busy={busy}
               connect={connected}
+              error={error}
+              clearError={() => fail('')}
               work={work}
               back={() => shift('location')}
             />
           )}
           {step === 'pair' && (
-            <form
-              className="wizard-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                work(async () => {
-                  const url = endpoint.includes('://') ? endpoint.trim() : 'http://' + endpoint.trim()
-                  const s = legacy
-                    ? await native.connect(url, code.trim())
-                    : await native.pair(url, code.trim())
-                  await connected(s, persist)
-                })
-              }}
-            >
-              <h1>{t('连接已有的 Oh My Sage', 'Pair with Oh My Sage')}</h1>
-              <p className="lead">
-                {legacy
-                  ? t('用于旧版本或自行部署的服务。', 'For older or self-managed services.')
-                  : t(
-                      '在已连接的电脑上打开「服务与 Agent」，选择「配对新电脑」。',
-                      'Choose Pair another computer under Services & agents on a paired desktop.',
-                    )}
-              </p>
-              <fieldset className="stack" disabled={busy}>
-                <label>
-                  {t('电脑或 NAS 的地址', 'Computer or NAS address')}
-                  <Input
-                    required
-                    placeholder="192.168.1.10:3790"
-                    value={endpoint}
-                    onChange={(e) => {
-                      address(e.target.value)
-                      key('')
-                    }}
-                  />
-                </label>
-                <label>
-                  {legacy ? t('访问令牌', 'Access token') : t('一次性配对码', 'One-time code')}
-                  <Input
-                    type="password"
-                    required={!legacy}
-                    autoComplete="off"
-                    value={code}
-                    onChange={(e) => key(e.target.value)}
-                  />
-                </label>
-                <label className="toggle">
-                  {t('用系统凭据库记住连接', 'Save in the system credential store')}
-                  <Switch checked={persist} onCheckedChange={remember} />
-                </label>
-                <button
-                  type="button"
-                  className="text-link"
-                  onClick={() => {
-                    key('')
-                    legacyMode(!legacy)
-                  }}
-                >
-                  {legacy
-                    ? t('改用配对码', 'Use a pairing code')
-                    : t('连接旧版本或使用访问令牌', 'Legacy server or access token')}
-                </button>
-                <div className="wizard-buttons">
-                  <Button type="button" variant="ghost" onClick={() => shift('location')}>
-                    {t('返回', 'Back')}
-                  </Button>
-                  <Button>{t('连接', 'Connect')}</Button>
-                </div>
-              </fieldset>
-            </form>
+            <ServiceAccess
+              t={t}
+              initialAddress={endpoint}
+              error={error}
+              busy={busy}
+              work={work}
+              clearError={() => fail('')}
+              connected={connected}
+              back={() => shift('location')}
+            />
           )}
           {step === 'signin' && (
             <>
@@ -846,7 +850,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
               </div>
             </>
           )}
-          {error && (
+          {error && !['pair', 'nas', 'location'].includes(step) && (
             <div role="alert" className="warning">
               {error}
             </div>

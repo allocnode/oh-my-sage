@@ -1,27 +1,32 @@
-name: Desktop NAS preview
+name: Desktop NAS images
 
 on:
+  workflow_call:
+    outputs:
+      version:
+        value: ${{ jobs.build.outputs.version }}
   push:
     branches: [preview/0.8.0-desktop]
 
 permissions:
   contents: read
 
-# Only one preview can update this tag at a time.
+# Serialize image builds for the same ref. Branch builds only create artifacts.
 concurrency:
-  group: ${{ contains(github.event.head_commit.message, '[nas-build]') && 'nas-preview-5' || github.run_id }}
+  group: nas-images-${{ github.ref }}-${{ github.workflow }}
   cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/allocnode/oh-my-sage
-  VERSION: 0.8.0-preview.5
 
 jobs:
   build:
     if: >-
       github.repository == 'allocnode/oh-my-sage' &&
-      github.ref == 'refs/heads/preview/0.8.0-desktop' &&
-      contains(github.event.head_commit.message, '[nas-build]')
+      (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' ||
+       (github.ref == 'refs/heads/preview/0.8.0-desktop' && contains(github.event.head_commit.message, '[nas-build]')))
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -38,6 +43,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Match the image to the application version
+        id: version
+        run: |
+          version=$(jq -er '.version' package.json)
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Validate installer and pairing checks
         run: |
           python3 -I tests/desktop/nas-workflow.py
@@ -67,50 +80,3 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
-
-  publish:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: nas-linux-*
-          merge-multiple: true
-          path: images
-      - name: Assemble exactly the two tested images without rebuilding
-        working-directory: images
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v podman >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends podman
-          fi
-          index="localhost/oh-my-sage-index:$VERSION"
-          sudo podman manifest create "$index"
-          for arch in amd64 arm64; do
-            archive="oh-my-sage_${VERSION}_linux-${arch}.tar.gz"
-            sha256sum --check "$archive.sha256"
-            sudo podman load --input "$archive"
-            local_image="localhost/oh-my-sage-test:${arch}"
-            sudo podman tag "$IMAGE:$VERSION" "$local_image"
-            test "$(sudo podman image inspect --format '{{.Os}}/{{.Architecture}}' "$local_image")" = "linux/$arch"
-            sudo podman manifest add "$index" "containers-storage:$local_image"
-          done
-          sudo podman manifest inspect "$index" |
-            jq -e '[.manifests[].platform | (.os + "/" + .architecture)] | sort == ["linux/amd64","linux/arm64"]'
-      - name: Push only the NAS preview tag
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          auth="$RUNNER_TEMP/nas-preview-auth.json"
-          printf '%s' "$GHCR_TOKEN" | sudo podman login --authfile "$auth" \
-            --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          sudo podman manifest push --authfile "$auth" --all \
-            "localhost/oh-my-sage-index:$VERSION" "docker://$IMAGE:$VERSION"

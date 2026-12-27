@@ -68,6 +68,8 @@ beforeEach(() => {
   api.setupLocal.mockResolvedValue(local)
   api.startup.mockImplementation(async (enabled) => enabled ?? false)
   api.restore.mockResolvedValue(shared)
+  api.connect.mockResolvedValue(shared)
+  api.connectConfigured.mockResolvedValue(shared)
   api.pair.mockResolvedValue(shared)
   api.status.mockResolvedValue(offline)
   api.login.mockResolvedValue({ status: 'cancelled' })
@@ -250,47 +252,176 @@ test('failed restoration returns to discovery without exposing the error or sile
   expect(localStorage.getItem(setupKey)).toBe('nas')
 })
 
-test('the detected service requires a pairing code, clears it on address change and respects session-only use', async () => {
-  api.discover.mockResolvedValue({ services: [endpoint], hosts: [] })
-  open()
-  await heading('We found an existing service')
-  expect(api.pair).not.toHaveBeenCalled()
-  click(/Local network/)
-  expect(screen.getByLabelText('Computer or NAS address')).toHaveProperty('value', endpoint)
-  input('One-time code', 'wrong-target')
-  input('Computer or NAS address', host + ':13790')
-  expect(screen.getByLabelText('One-time code')).toHaveProperty('value', '')
-  input('One-time code', plan.pairCode)
-  fireEvent.click(screen.getByRole('switch', { name: 'Save in the system credential store' }))
-  click('Connect')
-  await assistant()
-  expect(api.pair).toHaveBeenCalledWith('http://' + host + ':13790', plan.pairCode)
-  expect(api.remember).not.toHaveBeenCalled()
-  expect(localStorage.getItem(setupKey)).toBe('later')
-  expect(JSON.stringify(localStorage)).not.toContain(plan.pairCode)
-})
-
-test('legacy access is opt-in and a locked credential store never falls back to saving secrets in browser storage', async () => {
-  api.connect.mockResolvedValue(shared)
-  api.remember.mockRejectedValue(Error('credential_store'))
+const addressLabel = 'Computer or NAS address'
+const access = 'Access password'
+const secret = 'fixture-password'
+const address = () => screen.getByLabelText(addressLabel)
+function useCode() {
+  fireEvent.click(screen.getByText('Advanced options'))
+  click('Use a one-time code')
+}
+async function manual() {
   open()
   await heading('Where should Oh My Sage run?')
-  click('Pair an existing installation')
-  input('Computer or NAS address', endpoint)
-  input('One-time code', plan.pairCode)
-  expect(screen.queryByLabelText('Access token')).toBeNull()
-  click('Legacy server or access token')
-  expect(screen.getByLabelText('Access token')).toHaveProperty('value', '')
-  input('Access token', 'fixture-token')
+  click('Connect manually')
+}
+
+test('the only discovered service prefills the complete address and defaults to a masked password', async () => {
+  api.discover.mockResolvedValue({ services: [endpoint], hosts: [] })
+  open()
+  await heading('Available services')
+  expect(api.connect).not.toHaveBeenCalled()
+  click(/Local network/)
+  expect(address()).toHaveProperty('value', endpoint)
+  expect(screen.queryByLabelText('One-time code')).toBeNull()
+  input(access, secret)
+  expect(screen.getByLabelText(access)).toHaveProperty('type', 'password')
+  click('Show access password')
+  expect(screen.getByLabelText(access)).toHaveProperty('type', 'text')
+  click('Hide access password')
+  expect(screen.getByLabelText(access)).toHaveProperty('type', 'password')
+  fireEvent.click(screen.getByRole('switch', { name: 'Remember password' }))
   click('Connect')
   await assistant()
-  expect(api.connect).toHaveBeenCalledWith(endpoint, 'fixture-token')
+  expect(api.connect).toHaveBeenCalledWith(endpoint, secret)
+  expect(api.pair).not.toHaveBeenCalled()
+  expect(api.remember).not.toHaveBeenCalled()
+  expect(localStorage.getItem(setupKey)).toBe('later')
+  expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain(secret)
+})
+
+test.each([access, 'One-time code'])(
+  '%s survives every address edit and a failed connection without auto-submitting',
+  async (label) => {
+    await manual()
+    if (label !== access) useCode()
+    const action = label === access ? api.connect : api.pair
+    action.mockRejectedValueOnce(Error('unavailable'))
+    input(label, secret)
+    for (const text of ['1', host, host.slice(0, -1) + '7', 'https://example.invalid:8443/mcp', host]) {
+      input(addressLabel, text)
+      expect(screen.getByLabelText(label)).toHaveProperty('value', secret)
+    }
+    expect(action).not.toHaveBeenCalled()
+    click('Connect')
+    expect((await screen.findByRole('alert')).textContent).toContain('network')
+    expect(action).toHaveBeenCalledWith('http://' + host + ':3790', secret)
+    input(addressLabel, host + ':13790')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText(label)).toHaveProperty('value', secret)
+    expect(action).toHaveBeenCalledOnce()
+    click('Connect')
+    await assistant()
+    expect(action).toHaveBeenLastCalledWith('http://' + host + ':13790', secret)
+    expect(api.remember).toHaveBeenCalledOnce()
+  },
+)
+
+test('access errors are specific and cleared on edits and mode switches, with separate hidden drafts', async () => {
+  api.connect.mockRejectedValueOnce(Error('invalid_password')).mockRejectedValueOnce(Error('password_locked'))
+  api.pair.mockRejectedValueOnce(Error('pair_rejected')).mockRejectedValueOnce('setup_unsupported')
+  await manual()
+  input(addressLabel, endpoint)
+  input(access, 'wrong-password')
+  click('Connect')
+  expect((await screen.findByRole('alert')).textContent).toContain('Incorrect access password')
+  input(access, secret)
+  expect(screen.queryByRole('alert')).toBeNull()
+  click('Connect')
+  expect((await screen.findByRole('alert')).textContent).toContain('Too many attempts')
+  click('Show access password')
+  useCode()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText('One-time code')).toHaveProperty('value', '')
+  input('One-time code', plan.pairCode)
+  click('Connect')
+  expect((await screen.findByRole('alert')).textContent).toContain('rejected the pairing code')
+  expect(api.pair).toHaveBeenCalledWith(endpoint, plan.pairCode)
+  click('Connect')
+  expect((await screen.findByRole('alert')).textContent).toContain('does not support pairing')
+  click('Use access password')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText(access)).toHaveProperty('value', secret)
+  expect(screen.getByLabelText(access)).toHaveProperty('type', 'password')
+  expect(api.connect).toHaveBeenCalledTimes(2)
+  expect(api.remember).not.toHaveBeenCalled()
+})
+
+test('legacy bearer uses the password field, preserves HTTPS and never falls back to browser storage', async () => {
+  api.remember.mockRejectedValue(Error('credential_store'))
+  await manual()
+  const url = 'https://example.invalid:8443/mcp'
+  input(addressLabel, url)
+  input(access, 'fixture-token')
+  click('Connect')
+  await assistant()
+  expect(api.connect).toHaveBeenCalledWith(url, 'fixture-token')
   expect(api.pair).not.toHaveBeenCalled()
   expect(api.remember).toHaveBeenCalledOnce()
   expect(localStorage.getItem(setupKey)).toBe('later')
-  expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toMatch(
-    /fixture-token|test-invitation/,
+  expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain('fixture-token')
+})
+
+test('a local loopback endpoint permits a blank password', async () => {
+  await manual()
+  input(addressLabel, '127.0.0.1')
+  click('Connect')
+  await assistant()
+  expect(api.connect).toHaveBeenCalledWith('http://127.0.0.1:3790', '')
+})
+
+const alternate = 'https://example.invalid/mcp'
+const configured = { endpoint, source: 'Codex', canConnect: true }
+test('discovery prefers a configured service, offers direct connection only by explicit selection, and hides duplicate LAN matches', async () => {
+  api.discover.mockResolvedValue({ services: [alternate, endpoint], hosts: [], configured: [configured] })
+  open()
+  await heading('Available services')
+  expect(screen.getAllByText(endpoint)).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: /From Codex|Local network/ })[0].textContent).toContain(
+    endpoint,
   )
+  expect(api.connectConfigured).not.toHaveBeenCalled()
+  click(/From Codex.*Connect directly/)
+  await assistant()
+  expect(api.connectConfigured).toHaveBeenCalledWith(endpoint, 'Codex')
+  expect(api.remember).not.toHaveBeenCalled()
+  expect(api.connect).not.toHaveBeenCalled()
+  expect(api.pair).not.toHaveBeenCalled()
+})
+
+test('stale configuration permits manual recovery without copying a secret into the form or sending it to another server', async () => {
+  api.connectConfigured.mockRejectedValue(Error('configured_unavailable'))
+  api.discover.mockResolvedValue({ services: [alternate], hosts: [], configured: [configured] })
+  open()
+  await heading('Available services')
+  click(/From Codex/)
+  expect((await screen.findByRole('alert')).textContent).toContain('configuration changed')
+  click('Use another service')
+  expect(address()).toHaveProperty('value', endpoint)
+  expect(screen.getByLabelText(access)).toHaveProperty('value', '')
+  input(addressLabel, alternate)
+  input(access, secret)
+  click('Connect')
+  await assistant()
+  expect(api.connectConfigured).toHaveBeenCalledOnce()
+  expect(api.connect).toHaveBeenCalledWith(alternate, secret)
+})
+
+test('multiple services stay selectable and a configuration without credentials requires manual input', async () => {
+  api.discover.mockResolvedValue({
+    services: [endpoint, alternate],
+    hosts: [],
+    configured: [configured, { endpoint: alternate, source: 'OpenCode', canConnect: false }],
+  })
+  open()
+  await heading('Available services')
+  click('Use another service')
+  expect(address()).toHaveProperty('value', '')
+  click('Back')
+  click(/From OpenCode/)
+  expect(address()).toHaveProperty('value', alternate)
+  expect(api.connectConfigured).not.toHaveBeenCalled()
+  expect(api.connect).not.toHaveBeenCalled()
 })
 
 async function nasSetup() {
@@ -330,9 +461,29 @@ test('manual Compose export can be cancelled and waits for a separate confirmati
   expect(api.probe).not.toHaveBeenCalled()
   expect(api.install).not.toHaveBeenCalled()
   expect(api.pair).not.toHaveBeenCalled()
-  click('Pair NAS')
+  click('Continue to password setup')
+  await heading('Set an access password')
+  expect(api.pair).not.toHaveBeenCalled()
+  expect(api.remember).not.toHaveBeenCalled()
+  for (const invalid of ['1234567', ' ' + secret, secret + ' ', 'a'.repeat(129)]) {
+    input(access, invalid)
+    input('Confirm access password', invalid)
+    click('Set password and continue')
+    expect((await screen.findByRole('alert')).textContent).toContain('8 to 128')
+  }
+  input(access, secret)
+  click('Set password and continue')
+  expect((await screen.findByRole('alert')).textContent).toContain('do not match')
+  expect(api.pair).not.toHaveBeenCalled()
+  expect(api.compose).toHaveBeenLastCalledWith(yaml)
+  input('Confirm access password', secret)
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: 'Remember password' }))
+  click('Set password and continue')
   await assistant()
-  expect(api.pair).toHaveBeenCalledWith(endpoint, plan.pairCode)
+  expect(api.pair).toHaveBeenCalledWith(endpoint, plan.pairCode, secret)
+  expect(api.remember).not.toHaveBeenCalled()
+  expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain(secret)
 })
 
 test('key installation verifies the customized SSH port and supplies a key path instead of a password', async () => {
@@ -369,7 +520,7 @@ test('a pending saved login resumes with a status check, without prompting for a
   expect(api.reopen).not.toHaveBeenCalled()
 })
 
-test('NAS installation checks identity before login, requests approval after probing and retries pairing without reinstalling', async () => {
+test('NAS checks identity before login and can use the password after a lost reply without reinstalling or pairing again', async () => {
   api.pair.mockRejectedValueOnce(Error('unavailable'))
   await nasSetup()
   input('NAS user with Docker access', 'installer')
@@ -391,21 +542,26 @@ test('NAS installation checks identity before login, requests approval after pro
   }
   expect(api.probe).toHaveBeenCalledWith(target)
   expect(api.install).not.toHaveBeenCalled()
-  click('Install and pair')
-  await screen.findByRole('alert')
+  click('Install service')
+  await heading('Set an access password')
   expect(api.install).toHaveBeenCalledWith(target)
   expect(api.remember).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('NAS password')).toBeNull()
-  click('Pair NAS')
+  expect(api.pair).not.toHaveBeenCalled()
+  input(access, secret)
+  input('Confirm access password', secret)
+  click('Set password and continue')
+  expect((await screen.findByRole('alert')).textContent).toContain('network')
+  expect(api.remember).not.toHaveBeenCalled()
+  expect(api.login).not.toHaveBeenCalled()
+  click(/reconnect with this password/)
   await assistant()
-  expect(api.pair.mock.calls).toEqual([
-    [endpoint, plan.pairCode],
-    [endpoint, plan.pairCode],
-  ])
+  expect(api.pair.mock.calls).toEqual([[endpoint, plan.pairCode, secret]])
+  expect(api.connect.mock.calls).toEqual([[endpoint, secret]])
   expect(api.install).toHaveBeenCalledOnce()
   expect(api.remember).toHaveBeenCalledOnce()
   expect(localStorage.getItem(setupKey)).toBe('nas')
-  expect(JSON.stringify(localStorage)).not.toMatch(/test-only|test-invitation/)
+  expect(JSON.stringify(localStorage)).not.toMatch(/test-only|test-invitation|fixture-password/)
 })
 
 test('host verification failure stops before deploy and going back discards the previous credentials', async () => {

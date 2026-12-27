@@ -44,8 +44,10 @@ def docker(*args, data="", env=None, required=True):
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def request(container, op, *, code=None, token=None):
+def request(container, op, *, code=None, token=None, password=None):
     body = {"op": op}
+    if password is not None:
+        body["password"] = password
     if code:
         body["code"] = code
     # Feed both the request and the optional header to curl over stdin. No
@@ -63,11 +65,11 @@ def request(container, op, *, code=None, token=None):
     return int(status or 0), json.loads(content) if status == "200" else {}
 
 
-def ready(container, version):
+def ready(container, version, password_set=False):
     for _ in range(30):
         status, body = request(container, "hello")
         if status == 200:
-            check(body == {"application": "oh-my-sage", "version": version}, "wrong application")
+            check(body == {"application": "oh-my-sage", "version": version, "passwordSet": password_set}, "wrong application")
             return
         time.sleep(1)
     raise RuntimeError("desktop setup endpoint unavailable")
@@ -98,19 +100,25 @@ def smoke(image, arch):
         ready(container, version)
         check(request(container, "status")[0] == 401, "unauthorized setup accepted")
         check(request(container, "pair", code=str(uuid4()))[0] == 401, "invalid code accepted")
-        status, body = request(container, "pair", code=code)
+        password = str(uuid4())
+        status, body = request(container, "pair_password", code=code, password=password)
         token = body.get("token")
         check(status == 200 and token and token != code, "initial pairing failed")
+        check(request(container, "set_password", password=password)[0] == 401, "anonymous setup accepted")
+        check(request(container, "set_password", token=token, password=password)[0] == 200, "setup failed")
         for step in ("fresh", "restart"):
             if step == "restart":
                 docker("restart", "--time", "5", container)
-                ready(container, version)
+                ready(container, version, password_set=True)
             check(request(container, "pair", code=code)[0] == 401, "pairing code was reusable")
+            check(request(container, "password", password=str(uuid4()))[0] == 401, "wrong password accepted")
+            status, auth = request(container, "password", password=password)
+            check(status == 200 and auth.get("token") == token, "password login failed")
             status, body = request(container, "status", token=token)
             check(status == 200 and body.get("status") == "idle", "expected an unbound service")
     finally:
         docker("rm", "--force", "--volumes", container)
-    print(f"linux/{arch}: hello, isolated pairing, replay rejection and restart passed")
+    print(f"linux/{arch}: hello, isolated pairing, password login, replay rejection and restart passed")
 
 
 if __name__ == "__main__":

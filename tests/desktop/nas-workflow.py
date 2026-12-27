@@ -18,33 +18,42 @@ VERSION = json.loads((ROOT / "package.json").read_text("utf-8"))["version"]
 IMAGE = NAS.IMAGE + ":" + VERSION
 
 
-class PreviewTests(unittest.TestCase):
-    def test_preview_only_workflow_and_consistent_versions(self):
+class NasTests(unittest.TestCase):
+    def test_only_a_release_can_publish_a_matching_version(self):
         workflow = (ROOT / ".github/workflows/desktop-nas.yml").read_text("utf-8")
+        release = (ROOT / ".github/workflows/release.yml").read_text("utf-8")
         for guard in ("github.repository == 'allocnode/oh-my-sage'",
                       "refs/heads/preview/0.8.0-desktop", "contains(github.event.head_commit.message, '[nas-build]')",
-                      "needs: build", "actions/upload-artifact@", "actions/download-artifact@",
-                      "ubuntu-24.04-arm", "docker build --target native", "sha256sum --check",
-                      f"VERSION: {VERSION}", f"IMAGE: {NAS.IMAGE}"):
+                      "actions/upload-artifact@", "ubuntu-24.04-arm", "docker build --target native",
+                      'test "$GITHUB_REF_NAME" = "v$version"', f"IMAGE: {NAS.IMAGE}"):
             self.assertIn(guard, workflow)
-        self.assertNotRegex(workflow, r":latest|refs/heads/main|gh release|npm publish|workflow_dispatch|contents: write")
-        self.assertEqual(workflow.count("packages: write"), 1)
-        self.assertNotIn("packages: write", workflow.split("\n  publish:", 1)[0])
+        self.assertNotRegex(workflow, r":latest|refs/heads/main|gh release|npm publish|packages: write|contents: write")
+        self.assertEqual(release.count("packages: write"), 1)
+        publish = release.split("\n  publish-nas:", 1)[1].split("\n  publish:", 1)[0]
+        for guard in ("needs: [package, desktop, nas]", "github.ref_type == 'tag'",
+                      "!contains(github.ref_name, '-')", "inputs.publish", "packages: write",
+                      "actions/download-artifact@", "sha256sum --check", "needs.nas.outputs.version",
+                      f"IMAGE: {NAS.IMAGE}"):
+            self.assertIn(guard, publish)
+        self.assertNotIn(":latest", publish)
         with self.assertRaisesRegex(RuntimeError, "unexpected image"):
             NAS.template(NAS.IMAGE + ":latest", "", "")
 
     def simulate(self, reopen=False):
         token = str(uuid4())
         code = None
+        password = None
         paired = False
         stopped = False
         restarted = False
         container = "f" * 64
 
         def fake(*args, data="", env=None, required=True):
-            nonlocal code, paired, stopped, restarted
+            nonlocal code, paired, stopped, restarted, password
             argv = " ".join(args)
             self.assertNotIn(token, argv)
+            if password:
+                self.assertNotIn(password, argv)
             if code:
                 self.assertNotIn(code, argv)
             if args[0] == "image":
@@ -77,11 +86,22 @@ class PreviewTests(unittest.TestCase):
             request = json.loads(json.loads(data.split("data = ", 1)[1]))
             op = request["op"]
             if op == "hello":
-                return json.dumps({"application": "oh-my-sage", "version": VERSION}) + "\n200"
+                return json.dumps({"application": "oh-my-sage", "version": VERSION, "passwordSet": bool(password)}) + "\n200"
+            if op == "set_password":
+                if "Bearer " + token not in data:
+                    return "401"
+                password = request["password"]
+                return '{"status":"ok"}\n200'
+            if op == "password":
+                if request["password"] == password:
+                    return json.dumps({"token": token}) + "\n200"
+                return "401"
             if op == "status":
                 return '{"status":"idle"}\n200' if "Bearer " + token in data else "401"
-            self.assertEqual(op, "pair")
+            self.assertIn(op, ("pair", "pair_password"))
             if request["code"] == code and (not paired or (restarted and reopen)):
+                if op == "pair_password":
+                    password = request["password"]
                 paired = True
                 return json.dumps({"token": token}) + "\n200"
             return "401"
@@ -94,6 +114,8 @@ class PreviewTests(unittest.TestCase):
             self.assertTrue(paired and restarted and stopped)
             self.assertNotIn(code, output.getvalue())
             self.assertNotIn(token, output.getvalue())
+            if password:
+                self.assertNotIn(password, output.getvalue())
 
     def test_credentials_are_not_passed_in_argv_or_stdout(self):
         self.simulate()

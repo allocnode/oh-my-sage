@@ -34,7 +34,35 @@ try {
     window.isTauri = true
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, args) => {
-        if (command === 'discover_services') return { hosts: [], services: [] }
+        if (command === 'discover_services') {
+          const endpoint = 'http://192.168.1.12:13790/mcp'
+          return {
+            hosts: ['192.168.1.12'],
+            services: [endpoint],
+            configured: [{ endpoint, source: 'Codex', canConnect: true }],
+          }
+        }
+        if (command === 'connect_with_password') {
+          if (args.token !== 'fixture-password') throw Error('unexpected input')
+          window.testEndpoint = args.endpoint
+          throw Error('invalid_password')
+        }
+        if (command === 'pair_service') {
+          if (args.password === 'fixture-nas-password' && args.code === 'fixture-code') {
+            window.testPairEndpoint = args.endpoint
+            throw Error('unavailable')
+          }
+          if (args.code !== 'fixture-code' || args.password !== undefined) throw Error('unexpected input')
+          throw Error('pair_rejected')
+        }
+        if (command === 'nas_manual')
+          return {
+            project: 'fixture',
+            pairCode: 'fixture-code',
+            endpoint: 'http://192.168.1.12:13790/mcp',
+            yaml: 'services: {}',
+          }
+        if (command === 'export_compose') return true
         if (command === 'restore_service') return { mode: 'shared', connected: false, responsive: false }
         if (command === 'account_step') {
           if (args.op === 'begin')
@@ -105,6 +133,43 @@ try {
   await page.getByText('在本机运行', { exact: true }).waitFor()
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.wizard')).opacity === '1')
   await page.screenshot({ path: resolve(output, 'welcome.png') })
+  await page.getByText('来自 Codex 的配置').waitFor()
+  await button('使用其他服务').click()
+  const address = page.getByLabel('电脑或 NAS 的地址')
+  const password = page.getByLabel('访问密码', { exact: true })
+  assert.equal(await address.inputValue(), 'http://192.168.1.12:13790/mcp')
+  await password.fill('fixture-password')
+  await address.fill('192.168.1.12')
+  await button('连接').click()
+  await page.getByRole('alert').filter({ hasText: '访问密码不正确' }).waitFor()
+  assert.equal(await page.evaluate(() => window.testEndpoint), 'http://192.168.1.12:3790')
+  await address.press('End')
+  await address.pressSequentially(':13790')
+  assert.equal(await password.inputValue(), 'fixture-password')
+  assert.equal(await page.getByRole('alert').count(), 0)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.wizard')).opacity === '1')
+  await page.screenshot({ path: resolve(output, 'password.png') })
+  await page.getByText('高级选项').click()
+  await button('使用一次性配对码').click()
+  await page.getByLabel('一次性配对码', { exact: true }).fill('fixture-code')
+  await button('连接').click()
+  await page.getByRole('alert').filter({ hasText: '服务未接受配对码' }).waitFor()
+  await button('返回').click()
+  await page.getByText('安装到 NAS', { exact: true }).click()
+  await page.getByRole('combobox', { name: '安装方式' }).click()
+  await page.getByRole('option', { name: '导入 Compose 文件' }).click()
+  await button('保存部署文件').click()
+  await button('服务已启动，设置访问密码').click()
+  await page.getByLabel('确认访问密码', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 850, height: 580 })
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.wizard')).opacity === '1')
+  await page.screenshot({ path: resolve(output, 'new-nas.png') })
+  await password.fill('fixture-nas-password')
+  await page.getByLabel('确认访问密码', { exact: true }).fill('fixture-nas-password')
+  await button('设置密码并继续').click()
+  await button('如果已设置成功，用此密码重新连接').waitFor()
+  assert.equal(await page.evaluate(() => window.testPairEndpoint), 'http://192.168.1.12:13790/mcp')
+  await page.setViewportSize({ width: 1220, height: 800 })
   await button('先体验一下').click()
   await button('试试走廊灯预演').waitFor()
   await snap('light')

@@ -1,14 +1,14 @@
-# Oh My Sage 桌面试用版 · 0.8.0 Preview 5
+# Oh My Sage 桌面应用 · 0.8.0
 
-[English](#desktop-preview) · [NAS 离线导入](#offline-image) · [本地开发](#本地开发)
+[English](#desktop-app) · [连接已有服务](#连接已有服务) · [安装到 NAS](#安装到-nas) · [NAS 离线导入](#offline-image) · [本地开发](#本地开发)
 
-本次只在 `preview/0.8.0-desktop` 分支试用，不发正式版。在 [Desktop packages](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) 找到该分支带安装包的成功构建，下载对应的 `desktop-<平台>` 和 `desktop-checksums`，解压后[核对 SHA256](#签名与校验)。文件保留 7 天。Windows 包未签名，macOS 包只有临时签名且未经公证，系统可能提示无法验证开发者。
+从 [GitHub Release v0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0) 下载 Windows、macOS 或 Linux 安装包和 [SHA256SUMS](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/SHA256SUMS)，打开安装包前先[核对校验值](#签名与校验)。系统可能提示无法验证开发者。
 
 ## 第一次打开
 
 安装包自带服务，无需另装 Node.js 或网页。想先看效果，可以离线试试走廊灯预演。
 
-1. **选运行位置。** 应用会先找已有服务。第一次用选「在本机运行」。有系统托盘时，关窗口后本机服务可以继续运行，托盘菜单可彻底退出。可选「登录电脑后自动启动」。想关机后多台电脑仍能共用登录，选「安装到 NAS」。已经写进中枢的原生规则一直由中枢执行。
+1. **选运行位置。** 第一次用选「在本机运行」，不用设置访问密码。有系统托盘时，关窗口后本机服务可以继续运行，托盘菜单可彻底退出。可选「登录电脑后自动启动」。想关机后多台电脑仍能共用登录，选「安装到 NAS」。已经写进中枢的原生规则一直由中枢执行。
 2. **登录米家。** 需中国大陆账号和已开启极客版的主中枢。用米家 App 扫码确认，或只在小米官网输入短信验证码。核对家庭和主中枢后点连接。登录状态保留在运行服务的电脑或 NAS 上。
 3. **选助手。** 可直接用已经登录的 Codex、OpenCode 或 Claude Code 命令行，用量计入原账号，无需另填密钥。也可以配置支持流式响应和工具调用的 OpenAI 兼容接口，或跳过助手。选一条自动化，点「在对话中讨论」，修改后在本机预演、另存 JSON。助手只能查询家庭数据，不能下发草稿、启停规则或控制设备。
 
@@ -16,9 +16,24 @@
 
 登录页的[米家 App 图标](https://app.mi.com/details?id=com.xiaomi.smarthome)来自小米应用商店，仅用于识别扫码应用，权利归原权利人所有。
 
+## 连接已有服务
+
+如果上次选了「记住密码」，应用会先尝试恢复连接。系统凭据库只保存这台服务的地址和连接凭据。用新密码登录时，保存的是服务返回的令牌。换地址不会带上保存的凭据。
+
+- **在列表里选。** 应用会先列出本机 Codex、OpenCode 配置中的服务，再列出局域网发现的服务。核对来源和地址，看到「直接连接」就能用原配置登录。应用不会把令牌显示在界面里，也不会自动保存这次连接。需要保存时，打开「服务与 Agent」里的「用系统凭据库记住连接」。
+- **手动连接。** 选「使用其他服务」或「已经安装过，手动连接」。只有一个候选地址时，应用会帮你填好。只填 IP 时，默认端口是 `3790`。NAS 用其他端口时，填 `IP:端口` 或完整服务地址。修改地址会保留你刚输入的密码，点「连接」前请核对。旧版服务的访问令牌直接填在「访问密码」栏。
+- **用一次性配对码。** 如果服务支持配对，在已连接的电脑上打开「服务与 Agent」→「配对新电脑」。新电脑点「高级选项」→「使用一次性配对码」，5 分钟内输入，只能用一次。
+
+<details>
+<summary>哪些配置能直接连接？</summary>
+
+应用读取用户目录中的 Codex `config.toml` 和 OpenCode `opencode.jsonc` 或 `opencode.json`，只识别已启用的米家或 Oh My Sage HTTP 服务。地址须指向本机或内网 IP，路径须为 `/mcp`，配置中须有明确的静态 `Authorization: Bearer` 请求头。点击后，应用会重新核对来源和地址。它不会运行命令，也不会展开文件或环境变量引用。`/mcp/lite` 只用于提示地址，不能用它的凭据连接 `/mcp`。
+
+</details>
+
 ## 设备与控制
 
-连上 Preview 5 的 Rust 服务后，在「设备」里选房间、查本地连接、打开健康检查。给设备取别名、加收藏或设置离线例外，只改这台服务的偏好。比如一个冬天会收起来的插座，可以选「偶尔拔下」。中枢报的离线数仍然可查。型号或中枢变了，例外就失效。连接较早版本的服务时，仅显示它支持的功能。
+连上 0.8.0 的 Rust 服务后，在「设备」里选房间、查本地连接、打开健康检查。给设备取别名、加收藏或设置离线例外，只改这台服务的偏好。比如一个冬天会收起来的插座，可以选「偶尔拔下」。中枢报的离线数仍然可查。型号或中枢变了，例外就失效。连接较早版本的服务时，仅显示它支持的功能。
 
 要查灯为什么没关，可以先看房间传感器的上报时间，再打开规则追踪。快照对比只统计实际采集到的数据。历史空白表示缺少观测，不能据此判断设备关机。桌面托管和新安装的 NAS 服务默认最多保留 7 天、20 万条本地观测。用 `OH_MY_SAGE_HISTORY_DAYS=0` 停止持久记录。独立命令行服务默认只保留会话数据。
 
@@ -30,23 +45,39 @@
 
 需要 Linux x64 或 ARM64、Docker 和 Compose。请核对 NAS 的内网 IPv4 地址。**桌面与 NAS 之间使用明文 HTTP，只在可信家庭网络中使用，别把端口开放到公网。**
 
-- **SSH 安装。** 电脑需有 OpenSSH。先核对主机指纹，再用可直接运行 Docker、能写入主目录的 NAS 账号。可用密码、密钥或 SSH Agent。安装器不保存 SSH 密码，会选择空闲端口、新建独立项目和数据卷，启动后自动配对。
-- **导入 Compose 文件。** 选择空闲端口，保存 `compose.yml`，在 NAS 容器管理器里新建项目并导入。等容器健康后，回到桌面点「已启动，连接 NAS」。文件含一次性配对码，请妥善保管。拉不到镜像时先[离线导入](#offline-image)。
-- **再连一台电脑。** 在已连接的电脑打开「服务与 Agent」→「配对新电脑」。新电脑选择发现的服务或手动输入地址，5 分钟内使用一次性配对码。旧服务仍可用原来的地址和令牌。
+- **通过 SSH 安装。** 电脑需有 OpenSSH。先核对主机指纹，再用可直接运行 Docker、能写入主目录的 NAS 账号。可用密码、密钥或 SSH Agent。安装器不保存 SSH 密码。它会选择空闲端口，新建独立项目和数据卷，启动容器后进入密码设置。
+- **导入 Compose 文件。** 选择空闲端口，保存 `compose.yml`，在 NAS 容器管理器里新建项目并导入。文件含一次性配对码，请妥善保管。拉不到镜像时先[离线导入](#offline-image)。等容器健康后，回到桌面点「服务已启动，设置访问密码」。
 
-## Desktop preview
+第一次安装时，为 Oh My Sage 设置一个 8 到 128 个字符的访问密码，首尾不能有空格。再输入一遍，点「设置密码并继续」。应用会自动配对，无需抄写配对码。记下界面显示的地址和端口，以后[连接其他电脑](#连接已有服务)时用得上。若设置时连接中断，先试着用刚设置的密码重新连接。
 
-Preview 5 is available on the `preview/0.8.0-desktop` branch only. There is no GitHub Release. Find a successful [Desktop packages](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) run with installers for that branch. Download `desktop-<platform>` and `desktop-checksums` within seven days. Extract both and compare the installer’s SHA256 with `SHA256SUMS`. Windows packages are unsigned. macOS packages have an ad hoc signature without notarization.
+## Desktop app
 
-1. **Choose where to run.** The app looks for existing services first. **Run locally** uses the bundled service. On systems with a tray, you can close the window and quit later from the tray. Launch at sign-in is optional. **Install on NAS** keeps the service available when your computer is off. Existing hub automations run on the hub.
+Download the installer for Windows, macOS or Linux and [SHA256SUMS](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/SHA256SUMS) from [GitHub Release v0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0). Compare your installer’s SHA256 with the matching entry. Use `Get-FileHash -Algorithm SHA256 <path>` on Windows, `shasum -a 256 <path>` on macOS or `sha256sum <path>` on Linux. Your computer may warn that it can’t verify the developer.
+
+1. **Choose where to run.** **Run locally** uses the bundled service. You don’t need an access password. On systems with a tray, you can close the window and quit later from the tray. Launch at sign-in is optional. **Install on NAS** keeps the service available when your computer is off. Existing hub automations run on the hub.
 2. **Sign in.** Use a mainland China Xiaomi account and a supported main hub with Geek mode enabled. Scan with Xiaomi Home or enter the SMS code only on Xiaomi’s website. Check the home and hub before connecting. The session stays on the computer or NAS running the service.
 3. **Choose an assistant.** A signed-in Codex, OpenCode or Claude Code CLI uses its existing account and quota. No additional key is needed. You can also use an OpenAI-compatible endpoint with streaming and tool calls, or skip this step. Select an automation and choose **Discuss**. Simulate changes and save a local JSON draft. The assistant cannot deploy drafts, toggle rules or control devices.
 
 **Privacy.** Home queries are off by default. Share just the attached draft, or allow queries about devices, rules, variables and logs. Assistants and model providers may receive and retain chats and shared data. **Remember chats on this device** saves chats and tool results in plain text. Turning it off clears saved history.
 
+### Connect to an existing service
+
+If you chose **Remember password**, the app tries to reconnect first. Your computer’s credential store holds the service address and its credential. For password sign-in, that credential is a token issued by the service. The app won’t send it to a different address.
+
+- **Choose a service.** The app lists local Codex and OpenCode settings before services it finds on your network. Check the source and address, then select **Connect directly** if available. This keeps the token out of view and doesn’t save a copy by default. To save the connection, turn on **Remember connection** under **Services & agents**.
+- **Connect manually.** Choose **Use another service** or **Connect manually**. The app fills in the address if it finds just one match. An IP address alone uses port `3790`. For a different port, use `IP:port` or the full service URL. Editing the address keeps the password you just typed, so check the destination before clicking **Connect**. For older servers, enter the original access token in the password field.
+- **Use a one-time code.** If the service supports pairing, select **Services & agents → Pair another computer** on a connected computer. On the new computer, choose **Advanced options → Use a one-time code**. The code works once within five minutes.
+
+<details>
+<summary>Which settings allow a direct connection?</summary>
+
+The app checks your Codex `config.toml` and OpenCode `opencode.jsonc` or `opencode.json` for enabled Mijia or Oh My Sage HTTP services. A direct connection requires a loopback or private IP address or `localhost`, the exact path `/mcp` and an unambiguous static `Authorization: Bearer` header. The app checks the source and address again when you click. It never runs commands or expands file or environment references. An `/mcp/lite` entry can suggest an address, but its credential can’t be reused for `/mcp`.
+
+</details>
+
 ### Device access
 
-Connect to a Preview 5 Rust service to browse rooms, open health checks, compare snapshots and trace a rule. An older service only shows the tools it advertises. Favorites, groups, aliases and offline exceptions belong to the selected hub. An exception must match the device ID and model. It does not change the raw offline count.
+Connect to the 0.8.0 Rust service to browse rooms, open health checks, compare snapshots and trace a rule. An older service only shows the tools it advertises. Favorites, groups, aliases and offline exceptions belong to the selected hub. An exception must match the device ID and model. It does not change the raw offline count.
 
 A gap in history means there is no observation for that interval. Managed desktop and new NAS installations retain up to seven days and 200,000 observations. Set `OH_MY_SAGE_HISTORY_DAYS=0` to disable persistence. Standalone servers default to session history.
 
@@ -66,18 +97,24 @@ A gap in history means there is no observation for that interval. Managed deskto
 
 Use a Linux x64 or ARM64 NAS with Docker and Compose. Verify its private IPv4 address. **Desktop traffic to the NAS uses unencrypted HTTP. Only use a trusted home network. Never expose the port to the internet.**
 
-- **SSH.** Install OpenSSH on the computer. Verify the NAS fingerprint and use an account with a writable home directory and direct Docker access. Use a password, key or SSH agent. The installer does not save SSH passwords. It picks a free port, creates a separate project and volumes, and pairs automatically.
-- **Import Compose file.** Pick a free port and save `compose.yml`. Import it as a new project in the NAS container manager. Once healthy, choose **Pair NAS** in the app. Keep the file private. It contains a one-time code. If the image is unavailable, [import it offline](#offline-image) first.
-- **Pair another computer.** On the connected computer, open **Services & agents → Pair another computer**. On the new computer, select the discovered service or enter its address and use the one-time code within five minutes. Older servers still accept the original endpoint and token.
+- **Install over SSH.** Install OpenSSH on the computer. Verify the NAS fingerprint and use an account with a writable home directory and direct Docker access. Use a password, key or SSH agent. The installer does not save SSH passwords. It picks a free port, creates a separate project and volumes, starts the container and opens password setup.
+- **Import a Compose file.** Pick a free port and save `compose.yml`. Import it as a new project in the NAS container manager. Keep the file private. It contains a one-time code. If the image is unavailable, [import it offline](#offline-image) first. Once the container is healthy, choose **Continue to password setup** in the app.
+
+Choose an Oh My Sage access password of 8 to 128 characters with no leading or trailing spaces. Enter it twice and select **Set password and continue**. The app pairs automatically. Keep the address and port shown on screen for [other computers](#connect-to-an-existing-service). If the connection drops during setup, try reconnecting with the password you just chose.
 
 ## Offline image
 
-如果无权读取或无法拉取 `ghcr.io/allocnode/oh-my-sage:0.8.0-preview.5`，从 [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml) 的同版本构建下载 `nas-linux-amd64` 或 `nas-linux-arm64`。解压到 NAS，在该目录校验并载入镜像，再按上文安装。ARM64 请把下面的 `amd64` 换成 `arm64`。
+如果 NAS 拉不到 `ghcr.io/allocnode/oh-my-sage:0.8.0`，请按架构下载下表中同一行的两个文件，放在 NAS 的同一目录。进入该目录，校验并载入镜像后再安装。ARM64 请把命令里的 `amd64` 换成 `arm64`。
 
-If the preview image is private or unreachable, download the matching `nas-linux-amd64` or `nas-linux-arm64` artifact from [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml). Extract the ZIP on the NAS and run these commands there before installing. Replace `amd64` with `arm64` on ARM64.
+If the NAS can’t pull the image, download both files for its architecture into the same directory on the NAS. Run the commands below in that directory before installing. On ARM64, replace `amd64` with `arm64`.
+
+| 架构 / Architecture | 镜像 / Image | 校验文件 / Checksum |
+| --- | --- | --- |
+| Linux AMD64 (x64) | [oh-my-sage_0.8.0_linux-amd64.tar.gz](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/oh-my-sage_0.8.0_linux-amd64.tar.gz) | [AMD64 SHA256](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/oh-my-sage_0.8.0_linux-amd64.tar.gz.sha256) |
+| Linux ARM64 | [oh-my-sage_0.8.0_linux-arm64.tar.gz](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/oh-my-sage_0.8.0_linux-arm64.tar.gz) | [ARM64 SHA256](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/oh-my-sage_0.8.0_linux-arm64.tar.gz.sha256) |
 
 ```sh
-image=oh-my-sage_0.8.0-preview.5_linux-amd64.tar.gz
+image=oh-my-sage_0.8.0_linux-amd64.tar.gz
 sha256sum -c "$image.sha256" && docker load -i "$image"
 ```
 
@@ -117,10 +154,12 @@ npm --prefix apps/desktop run tauri -- build --bundles nsis,msi -- --locked
 | `linux-arm64` | Linux ARM64 | DEB、RPM、AppImage |
 
 - 推送到 `preview/0.8.0-desktop` 时默认只检查版本、打包脚本和前端。最后一条提交信息含 `[desktop-win]` 时只打 Windows x64 包，含 `[desktop-build]` 时打全部 12 个包。
-- 上游试用分支最后一条提交信息含 `[nas-build]` 时，[desktop-nas.yml](../.github/workflows/desktop-nas.yml) 会分别构建、测试并归档两个架构的 NAS 镜像，再推送到 GHCR 的试用版标签，不更新 `latest`。
-- 工作流进入默认分支后，可在 **Desktop packages → Run workflow** 选择表中任一平台或 `all`。该入口不发布 npm 包或 GitHub Release。
-- [release.yml](../.github/workflows/release.yml) 调用全部六个平台。推送与源码版本一致的正式标签（如 `v0.8.0`）会触发发布。手动运行 **Release** 默认只演练，补发需选择已有正式标签并启用 `publish`。分支和带预发布后缀的标签不能发布。
-- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。预览版 `0.8.0-preview.5` 采用 `0.8.0.5`。正式发布会复核 12 个安装包的文件名和散列值，复用原 npm 可信发布流程，再把安装包和 `SHA256SUMS` 放进同一个 GitHub Release。
+- 在同一分支，最后一条提交信息含 `[nas-build]` 时，[desktop-nas.yml](../.github/workflows/desktop-nas.yml) 分别构建 AMD64 和 ARM64 镜像，离线测试首装、配对和重启，再归档镜像和各自的 `.sha256` 文件。分支构建不推送 GHCR。
+- 手动运行 **Desktop packages** 可选表中任一平台或 `all`，只构建和校验安装包。
+- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。0.8.0 的 MSI 版本为 `0.8.0.6`。
+- 推送与源码版本一致的正式标签（如 `v0.8.0`）触发 [release.yml](../.github/workflows/release.yml)。工作流调用桌面、NAS 和原生 CLI 构建。NAS 工作流核对归档和架构，直接用测试过的两个镜像组装多架构镜像，推送到 GHCR 的版本标签，不更新 `latest`。
+- 发布任务等 npm 包、桌面和 NAS 构建通过后，复核 12 个安装包及两份 NAS 镜像的校验值。它通过 npm 可信发布上传已测试的包，若同版本已存在则跳过 npm 上传。GitHub Release 包含 12 个安装包、`SHA256SUMS`、两份 NAS 离线镜像和各自的 `.sha256` 文件。
+- 手动运行 **Release** 默认只演练。补发需选择已有正式标签并启用 `publish`。分支和带预发布后缀的标签不能发布。
 
 ## 签名与校验
 

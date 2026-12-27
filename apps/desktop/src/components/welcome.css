@@ -197,6 +197,56 @@
 .wizard .toggle {
   gap: 15px;
 }
+.secret-entry {
+  position: relative;
+  margin-top: 6px;
+}
+.secret-entry input {
+  padding-right: 42px;
+}
+.secret-entry input::-ms-reveal {
+  display: none;
+}
+.secret-entry button {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+}
+.service-endpoint {
+  overflow-wrap: anywhere;
+}
+.wizard .toggle small {
+  display: block;
+  color: var(--muted);
+}
+.access-options summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--green);
+  font-size: 13px;
+}
+.access-options p {
+  margin: 6px 0;
+}
+.wizard.wide .warning {
+  margin: 0 0 12px;
+}
+.wizard .stack .warning {
+  margin: 0;
+}
+.under + .choices {
+  margin-top: 18px;
+}
+.detected + .under {
+  margin-top: 0;
+}
+.wizard .detected > span:not(.spacer) {
+  min-width: 0;
+}
+.detected .connect-action {
+  white-space: nowrap;
+}
 .wizard .warning {
   margin: 14px 0 0;
 }
