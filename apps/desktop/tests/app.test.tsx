@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../src/App'
 import type { ChatEvent, ChatOptions } from '../src/lib/chat'
@@ -25,11 +25,13 @@ function open(remember = false) {
   render(<App />)
 }
 
-function configure() {
+const homeDataSwitch = () => screen.getByRole('switch', { name: 'Allow home data queries' })
+function configure(allowReads = false) {
   expect(screen.getByRole('dialog', { name: 'Chat model' })).toBeTruthy()
   input('Base URL', 'https://example.invalid/v1/')
   input('Model ID', 'test-model')
   input('API key', key)
+  if (allowReads) fireEvent.click(homeDataSwitch())
   click('Apply')
 }
 
@@ -37,7 +39,8 @@ async function* reply({ messages, message, onMessages }: ChatOptions): AsyncGene
   const seq = messages.length
   const content = 'Mock answer'
   yield { type: 'thinking', content }
-  onMessages?.([...messages,
+  onMessages?.([
+    ...messages,
     { seq, role: 'user', timestamp: '', content: message },
     { seq: seq + 1, role: 'assistant', timestamp: '', content },
   ])
@@ -49,14 +52,21 @@ beforeEach(() => {
   // Force jsdom's in-memory stores even on Node versions with a Web Storage global.
   vi.stubGlobal('localStorage', jsdom.window.localStorage)
   vi.stubGlobal('sessionStorage', jsdom.window.sessionStorage)
-  vi.stubGlobal('ResizeObserver', class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
   vi.stubGlobal('matchMedia', (media: string) => ({
-    media, matches: false, addEventListener() {}, removeEventListener() {},
-    addListener() {}, removeListener() {},
+    media,
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
   }))
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(Error('unexpected network')))
   status.mockResolvedValue(offline)
@@ -71,26 +81,44 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const delayField = () => screen.getByRole('spinbutton', { name: 'New delay in seconds' })
+function changeDelay(value: string) {
+  const field = delayField()
+  fireEvent.change(field, { target: { value } })
+  fireEvent.blur(field)
+}
+
 test('an offline example compares a new delay, keeps the original and attaches the edited draft', async () => {
   const before: Report = {
-    actions: [], timeline: [], warnings: [], complete: true,
-    windowSufficient: true, disabled: false, timelineTruncated: false,
+    actions: [],
+    timeline: [],
+    warnings: [],
+    complete: true,
+    windowSufficient: true,
+    disabled: false,
+    timelineTruncated: false,
   }
-  const after: Report = { ...before, actions: [
-    { at: 420000, time: '00:06:00.000', node: 'off', did: 'lamp', siid: 2, piid: 1, value: false },
-  ] }
-  compare.mockResolvedValue({ before, after, changed: true, complete: true, equivalent: false, execute: false })
+  const after: Report = {
+    ...before,
+    actions: [{ at: 420000, time: '00:06:00.000', node: 'off', did: 'lamp', siid: 2, piid: 1, value: false }],
+  }
+  compare.mockResolvedValue({
+    before,
+    after,
+    changed: true,
+    complete: true,
+    equivalent: false,
+    execute: false,
+  })
   open()
   click('Simulate a hallway light')
-  const field = screen.getByRole('spinbutton', { name: 'New delay in seconds' })
-  fireEvent.change(field, { target: { value: '240' } })
-  fireEvent.blur(field)
+  changeDelay('240')
   click('Run')
   expect(await screen.findByText('Turn off hallway light')).toBeTruthy()
   expect(screen.getByText('00:06:00')).toBeTruthy()
   const draft = compare.mock.lastCall![0]
-  expect(draft.before.nodes.find(n => n.id === 'wait')?.props?.timeout).toBe(120000)
-  expect(draft.after.nodes.find(n => n.id === 'wait')?.props?.timeout).toBe(240000)
+  expect(draft.before.nodes.find((n) => n.id === 'wait')?.props?.timeout).toBe(120000)
+  expect(draft.after.nodes.find((n) => n.id === 'wait')?.props?.timeout).toBe(240000)
   click('Discuss')
   expect(screen.getByRole('button', { name: 'Hallway light' })).toBeTruthy()
   expect(stream).not.toHaveBeenCalled()
@@ -99,6 +127,36 @@ test('an offline example compares a new delay, keeps the original and attaches t
   click('Send')
   await screen.findByRole('button', { name: 'Manage chat' })
   expect(stream.mock.calls[0][0]).toMatchObject({ draft, allowReads: false })
+})
+
+test('a late simulation failure cannot override newer feedback or discard an edited example', async () => {
+  let failFirst!: (error: Error) => void
+  compare
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failFirst = reject
+      }),
+    )
+    .mockRejectedValue(Error('simulation_failed'))
+  open()
+  click('Simulation')
+  await waitFor(() => expect(compare).toHaveBeenCalledOnce())
+  changeDelay('90')
+  const warning = 'Check the graph and scenario inputs.'
+  await screen.findByText(warning)
+  await act(async () => failFirst(Error('invalid_graph')))
+  expect(screen.getByRole('alert').textContent).toBe(warning)
+
+  click('New chat')
+  click('Simulate a hallway light')
+  expect(screen.getByRole('dialog', { name: 'Replace current draft?' })).toBeTruthy()
+  click('Cancel')
+  click('Simulation')
+  expect(delayField()).toHaveProperty('value', '90')
+  click('New chat')
+  click('Simulate a hallway light')
+  click('Replace')
+  expect(delayField()).toHaveProperty('value', '300')
 })
 
 test('a missing model opens settings without sending or discarding the message', async () => {
@@ -113,7 +171,9 @@ test('a missing model opens settings without sending or discarding the message',
   await screen.findByRole('button', { name: question })
   expect(stream).toHaveBeenCalledTimes(1)
   expect(stream.mock.calls[0][0]).toMatchObject({
-    message: question, messages: [], allowReads: false,
+    message: question,
+    messages: [],
+    allowReads: false,
     config: { model: 'test-model', apiKey: key, baseURL: 'https://example.invalid/v1' },
   })
   expect(localStorage.getItem(historyKey)).toContain('Mock answer')
@@ -126,6 +186,55 @@ test('a missing model opens settings without sending or discarding the message',
   click('Delete chat')
   expect(screen.getByText('No conversations yet')).toBeTruthy()
   expect(localStorage.getItem(historyKey)).not.toContain(question)
+})
+
+test('imported home rules stay out of chat until the user explicitly allows queries', async () => {
+  compare.mockRejectedValue(Error('simulation_failed'))
+  open()
+  click('Set up model')
+  configure()
+  click('Simulation')
+  const imported = { nodes: [{ id: 'private-lamp', type: 'deviceOutput' }] }
+  const json = JSON.stringify(imported)
+  const file = Object.assign(new File([json], 'private.json'), { text: async () => json })
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type=file]')!, {
+    target: { files: [file] },
+  })
+  await screen.findByRole('heading', { name: 'private.json' })
+  click('Discuss')
+  click('Send')
+  const allow = homeDataSwitch()
+  expect(allow.getAttribute('aria-checked')).toBe('false')
+  expect(stream).not.toHaveBeenCalled()
+  fireEvent.click(allow)
+  click('Apply')
+  expect(stream).not.toHaveBeenCalled()
+  click('Send')
+  await screen.findByRole('button', { name: 'Manage chat' })
+  expect(stream.mock.calls[0][0]).toMatchObject({
+    allowReads: true,
+    draft: { example: false, before: imported },
+  })
+})
+
+test('a provider change clears the old key and revokes home access before the next request', async () => {
+  open()
+  click('Set up model')
+  configure(true)
+  click('test-model')
+  expect(screen.getByLabelText('API key')).toHaveProperty('value', key)
+  expect(homeDataSwitch().getAttribute('aria-checked')).toBe('true')
+  input('Base URL', 'https://another.invalid/v1')
+  expect(screen.getByLabelText('API key')).toHaveProperty('value', '')
+  expect(homeDataSwitch().getAttribute('aria-checked')).toBe('false')
+  click('Apply')
+  input('Message', 'Hello')
+  click('Send')
+  await screen.findByRole('button', { name: 'Manage chat' })
+  expect(stream.mock.calls[0][0]).toMatchObject({
+    config: { baseURL: 'https://another.invalid/v1', apiKey: '' },
+    allowReads: false,
+  })
 })
 
 test('an incomplete stream restores the prompt and retry succeeds without saving history by default', async () => {
@@ -150,4 +259,68 @@ test('an incomplete stream restores the prompt and retry succeeds without saving
   expect(stream.mock.calls[1][0].messages).toEqual([])
   expect(screen.getByText('Mock answer')).toBeTruthy()
   expect(localStorage.getItem(historyKey)).toBeNull()
+})
+
+test('a local draft stays editable without granting access to the hub', async () => {
+  open()
+  click('Set up model')
+  configure()
+  stream.mockImplementationOnce(async function* (options: ChatOptions) {
+    const graph = { nodes: [{ id: 'entry', type: 'onLoad' }] }
+    options.onDraft?.({
+      example: false,
+      created: true,
+      title: 'New automation',
+      before: graph,
+      after: graph,
+      scenario: { events: [], untilMs: 60000 },
+    })
+    yield* reply(options)
+  })
+  input('Message', 'Create an example')
+  click('Send')
+  await screen.findByRole('button', { name: 'Create an example' })
+  input('Message', 'Change the delay')
+  click('Send')
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(2))
+  expect(stream.mock.calls[1][0]).toMatchObject({
+    allowDraft: true,
+    allowReads: false,
+    draft: { title: 'New automation' },
+  })
+})
+
+test('navigate back and stop an in-flight first reply without losing the question', async () => {
+  open()
+  click('Set up model')
+  configure()
+  stream.mockImplementationOnce(async function* ({ signal }) {
+    yield { type: 'thinking', content: 'First tokens' }
+    if (!signal?.aborted)
+      await new Promise((resolve) => signal?.addEventListener('abort', resolve, { once: true }))
+  })
+  input('Message', 'Draft in progress')
+  click('Send')
+  await screen.findByText('First tokens')
+  click('Devices')
+  click('Return to chat')
+  fireEvent.click(screen.getByTitle('Stop'))
+  await screen.findByDisplayValue('Draft in progress')
+  expect(screen.queryByText('First tokens')).toBeNull()
+})
+
+test('switching model services cannot silently forward an existing transcript', async () => {
+  open()
+  click('Set up model')
+  configure()
+  input('Message', 'Earlier question')
+  click('Send')
+  await screen.findByRole('button', { name: 'Earlier question' })
+  click('test-model')
+  input('Base URL', 'https://second.invalid/v1')
+  click('Apply')
+  input('Message', 'Different provider')
+  click('Send')
+  await screen.findByRole('button', { name: 'Different provider' })
+  expect(stream.mock.calls[1][0].messages).toEqual([])
 })

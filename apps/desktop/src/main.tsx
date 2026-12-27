@@ -4,5 +4,7 @@ import { App } from './App'
 import './style.css'
 
 createRoot(document.getElementById('root')!).render(
-  <MotionConfig reducedMotion="user"><App /></MotionConfig>
+  <MotionConfig reducedMotion="user">
+    <App />
+  </MotionConfig>,
 )

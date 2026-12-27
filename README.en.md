@@ -24,6 +24,14 @@ Ask your assistant to check the sensor and the existing rule first. It can figur
 
 What you can automate depends on what Geek Mode exposes for each device. For the curtain rule, your assistant needs a way to set the opening percentage and check the position ten minutes later to see whether the curtains are closed.
 
+## 0.8.0 desktop preview
+
+Open Oh My Sage and select **Simulate a hallway light**. Someone walks by twice, three minutes apart. Compare a two-minute delay with a five-minute delay on the timeline. You can try this without a hub login or a model key.
+
+For your own rules, open **Services & agents** and connect to a signed-in Oh My Sage service. Select an automation, choose **Discuss**, then configure an OpenAI-compatible chat model. You can share just the attached draft or allow the model to look up devices, automations and logs. Changes stay on your computer. This desktop preview cannot write to your hub.
+
+[Desktop builds](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) · [Offline CLI example](docs/rehearsal.md)
+
 ## 0.7.0 · What else can my devices do?
 
 > Can my speaker tell me if the pump in the pet fountain jams?

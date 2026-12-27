@@ -28,7 +28,6 @@ export class Agent extends AgentEngine {
             tools: createCoreTools(gateway, locale),
             sessionStore: getSessionStore(),
             contextTokens: getContextTokenBudget(),
-            diagnostic: label => console.error(label),
         });
     }
 }

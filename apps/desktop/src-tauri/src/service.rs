@@ -112,7 +112,7 @@ impl Session {
                 .await
                 .map_err(|_| UNAVAILABLE)?
         {
-            return Err(UNAVAILABLE);
+            return Err("evidence_unsupported");
         }
         self.client.call(name, args).await.map_err(|_| UNAVAILABLE)
     }
@@ -135,6 +135,11 @@ impl Session {
         }
         if let Some(state) = value["autoLogin"].as_str().filter(|s| s.len() <= 40) {
             result["autoLogin"] = json!(state);
+            if state == "pending"
+                && let Some(seconds) = value["retryAfterSeconds"].as_u64()
+            {
+                result["retryAfterSeconds"] = json!(seconds);
+            }
         }
         Ok(result)
     }
@@ -300,7 +305,7 @@ pub async fn get_device(services: State<'_, Services>, did: String) -> Reply<Val
         || page["truncated"] == true
         || !page["devices"][0]["evidence"]["items"].is_array()
     {
-        return Err(UNAVAILABLE);
+        return Err(INVALID);
     }
     Ok(page)
 }

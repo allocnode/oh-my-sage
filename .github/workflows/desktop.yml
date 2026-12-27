@@ -92,6 +92,10 @@ jobs:
       BUNDLES: ${{ matrix.bundles }}
       RUSTUP_TOOLCHAIN: 1.99.1
       CARGO_INCREMENTAL: 0
+      # The CLI and Tauri use the same compiler, target and release profile.
+      # Reuse compatible Cargo outputs within this clean job.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
+      CARGO_PROFILE_RELEASE_LTO: "false"
       # Direct Desktop dispatches are unsigned, even when targeting a tag.
       SIGNING_TAG: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && !inputs.platform }}
     steps:
@@ -174,6 +178,13 @@ jobs:
           npm run tauri -- build --ci --target "$TARGET" --bundles "$BUNDLES" "${config[@]}" -- --locked
       - name: Run native desktop tests with the packaged frontend
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --release --target ${{ matrix.target }} --features custom-protocol
+      - name: Exercise the bundled UI against the offline CLI in Edge
+        if: matrix.id == 'windows-x64'
+        working-directory: apps/desktop
+        env:
+          TEST_BROWSER: msedge
+          SAGE_TEST_CLI: ${{ github.workspace }}/apps/desktop/src-tauri/binaries/mijia-geek-mcp-${{ matrix.target }}.exe
+        run: node tests/preview.mjs
       - run: node scripts/desktop-packages.mjs collect ${{ matrix.id }}
       - uses: actions/upload-artifact@v4
         with:

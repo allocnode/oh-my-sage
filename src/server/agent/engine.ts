@@ -47,7 +47,6 @@ interface AgentRuntime {
     maxRetries?: number;
     streamSummary?: boolean;
     formatError?: (error: unknown) => string;
-    diagnostic?: (label: string, error: unknown) => void;
 }
 
 /**
@@ -399,8 +398,8 @@ export class AgentEngine {
                 content,
                 timestamp: new Date().toISOString(),
             });
-        } catch (error) {
-            this.runtime.diagnostic?.('保存用户消息失败:', error);
+        } catch {
+            // The current request still has the user's message in memory.
         }
     }
 
@@ -420,8 +419,8 @@ export class AgentEngine {
                 timestamp: new Date().toISOString(),
                 toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
             });
-        } catch (error) {
-            this.runtime.diagnostic?.('保存助手消息失败:', error);
+        } catch {
+            // Persistence is best-effort. Never replay a tool to recover it.
         }
     }
 
@@ -465,8 +464,8 @@ export class AgentEngine {
                 await this.saveAssistantMessage(fullText, toolCalls);
                 // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
                 await this.reloadMessages();
-            } catch (error) {
-                this.runtime.diagnostic?.('保存本轮对话失败:', error);
+            } catch {
+                // Keep the streamed answer if the backing store disappeared.
             }
         };
 
@@ -487,9 +486,8 @@ export class AgentEngine {
             if (estimatedTokens > this.contextTokens && this.sessionId) {
                 try {
                     await this.compressHistory(abortSignal);
-                } catch (compressError) {
-                    // 压缩失败不应阻断对话，记录日志继续
-                    this.runtime.diagnostic?.('对话历史压缩失败，继续执行:', compressError);
+                } catch {
+                    // Continue with the original context if summarization fails.
                 }
             }
             abortSignal?.throwIfAborted();
@@ -607,7 +605,6 @@ export class AgentEngine {
         } catch (error) {
             await saveTurn();
             if (abortSignal?.aborted) return;
-            this.runtime.diagnostic?.("Agent run got error", error);
             yield {type: 'error', error: this.formatError(error)};
         } finally {
             // 调用方提前停止迭代（客户端断开）时也会执行到这里
