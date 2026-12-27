@@ -1,0 +1,41 @@
+# 逐项核对设备和卡片
+
+[English](#english)
+
+先让助手用 `mijia_get_device` 查询设备。比如已经有「门打开切到常看位」的规则，想查清它选的是哪个编号，可以传以下参数。示例中的编号只适用于对应型号和规格版本。
+
+```json
+{"dids":["exampleCamera"],"siids":[10],"evidence":true,"response_format":"json"}
+```
+
+1. 在 `evidence.items` 找对应的服务和属性。以支持 camera-fav-area 的摄像头为例，属性 10/1 可能是整张位置表，10/2 才是选定位置。事件 10.e2 是另一项能力。不要把顺序当成位置编号。
+2. `editor` 和 `cards` 按参考编辑器计算。先看不可选原因，不能把未知当成不支持。用 `stored` 的规则和节点 ID 查原图，核对目标值和设备。核对 `evidenceScan.complete`，有跳过的规则就不能断言没有引用。
+3. 用 `mijia_get_log` 传 `graph`、`nodes` 和 `summary:true`。核对 `activity` 的输入、输出、取值和成功或失败标记。日志可能轮转，历史的同名节点可能已经换过用途。
+4. 要新建规则，先预览，再通过现有建图或修改工具写入。原生属性设置用 deviceOutput 的 piid，动作用 aiid，条件用 deviceGet，触发用 deviceInput。保存后回读，检查米家编辑器能重新打开、编辑和保存，再单独核对触发日志和设备反馈。规格缺失不代表可以绕过校验。
+5. 原生卡片无法表达的功能可以用[已授权的变量桥接](native-mips.md)。图中用备注写清楚变量的用途和常驻依赖。米家不会因此增加新的卡片类型。
+
+## 全屋扫描
+
+使用[已配置的 HTTP 客户端](../deploy/README.md)和 Rust 命令。服务地址和授权仍用 OH_MY_SAGE_URL 和 OH_MY_SAGE_TOKEN。
+
+```sh
+oh-my-sage-mcp --native rules scan
+oh-my-sage-mcp --native rules scan exampleCamera --details
+oh-my-sage-mcp --native rules scan exampleCamera --local --details
+```
+
+默认核对规格和已存规则。加 `--local` 才主动读取，要求 Rust 服务有独立 MIPS 身份，对应 MCP 参数为 `evidence:true, local:true`。不会试写、调用动作或修改规则。每次原生查询最多请求 256 个属性，超出时用 MCP 按服务拆分。扫码登录不会签发 MIPS 证书。
+
+旧服务若已经独占中枢身份，可用 `rules scan --shared` 从受限的只读工具重建清单。加 `--local` 要求旧服务还提供 mijia_get_properties 并明确返回 native_mips 来源。旧服务缺少极客版权限标志时可选性为 unknown。此模式会按型号获取公开规格，不会自动改用云端属性值。
+
+`checkedAt` 是扫描完成时间。读取结果可能是收到、无值、类型不符、离线或超时。订阅到的最近事件时间不保证没有漏报。完整性为 false 时查看未读项目和跳过的规则。若要保留记录，把 `OH_MY_SAGE_EVIDENCE_DIR` 设为仅自己可读的现有目录绝对路径，每次扫描新增一个带时间戳的 JSON 文件。内容可含设备名、设备编号和规则引用，不含属性实值。按需要清理旧记录。
+
+## English
+
+Call `mijia_get_device` with the JSON above. Supply the exact device ID and service numbers for this model revision. Check `evidence.items` for each property, event or action. The editor projection predicts eligible cards. Follow `stored` to the actual graph and node. Check `evidenceScan.skipped` before concluding there are no references.
+
+For a camera, distinguish the favorites table from the property selecting an existing slot. A property and an event can have the same number. Prefer a native trigger, query or output. Preview changes, read them back and verify reopening and saving in the original editor. Check `mijia_get_log` with `summary:true` for node activity. An accepted command does not confirm the physical result. Label any [external variable bindings](native-mips.md#english) in a note.
+
+Run the commands above against a configured HTTP service. Use `--details` for individual addresses. Only `--local` requests fresh property reads. The Rust service needs its own enrolled MIPS identity. The limit is 256 reads per native request. Select fewer services with `siids` if needed. No scan writes to a device or rule.
+
+When another server already holds the identity, `--shared` uses its read tools and public model definitions. Local verification additionally requires that server's mijia_get_properties with explicit native_mips provenance. Missing editor flags remain unknown. Check skipped graphs and failed reads when complete is false. Set `OH_MY_SAGE_EVIDENCE_DIR` to an absolute, private, existing directory to retain timestamped JSON results. They can include device names, IDs and rule references. No raw readings are stored. Remove old files when no longer needed.
