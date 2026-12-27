@@ -260,9 +260,10 @@ function buildTools(gateway: GatewayClient | NativeGateway) {
             description: '获取设备详情及 MIOT Spec 能力',
             parameters: z.object({
                 dids: z.array(z.string()).describe('设备ID数组'),
+                evidence: z.boolean().optional().describe('扫描已有卡片并逐项返回规格和可选性，不验证执行结果'),
             }),
-            execute: async ({dids}) => {
-                return getDevice(gateway, dids);
+            execute: async ({dids, evidence}) => {
+                return getDevice(gateway, dids, evidence);
             },
         }),
 
@@ -388,7 +389,7 @@ function buildTools(gateway: GatewayClient | NativeGateway) {
         }),
 
         get_log: defineTool({
-            description: '读取网关执行日志并在服务端过滤。只记录规则执行（连线触发和节点取值），不记录设备自身上报。排查规则为什么没执行时，先用 summary:true 看各节点执行次数，找出执行链断在哪一步。时间为 UTC+8。',
+            description: '读取网关执行日志并在服务端过滤。只记录规则执行（连线触发和节点取值），不记录设备自身上报。排查规则为什么没执行时，先用 summary:true 区分连线、取值和回执，找出执行链断在哪一步。时间为 UTC+8。',
             parameters: z.object({
                 graph: z.string().optional().describe('规则ID'),
                 nodes: z.array(z.string()).optional().describe('只看这些节点'),

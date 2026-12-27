@@ -1,0 +1,152 @@
+{
+  "device": {"did": "d", "urn": "urn:test:camera", "online": true, "specV2Access": true, "pushAvailable": true},
+  "spec": {
+    "services": [
+      {
+        "iid": 7,
+        "description": "Metadata",
+        "type": "urn:miot-spec-v2:service:device-information:00007801:demo:1",
+        "properties": [{"iid": 1, "description": "Serial", "format": "string", "access": ["read"]}]
+      },
+      {
+        "iid": 10,
+        "description": "Camera",
+        "properties": [
+          {"iid": 1, "description": "Table", "format": "string", "access": ["read"]},
+          {"iid": 2, "description": "Active", "format": "uint8", "access": ["notify", "read", "write"], "value-range": [0, 64, 1]},
+          {"iid": 3, "description": "New", "format": "future", "access": ["read"]},
+          {"iid": 4, "description": "Hidden", "format": "bool", "access": []}
+        ],
+        "events": [{"iid": 2, "description": "Into", "arguments": [2]}, {"iid": 3, "description": "Exit", "arguments": []}],
+        "actions": [{"iid": 2, "description": "Go", "in": [2]}, {"iid": 3, "description": "Missing", "in": [9]}, {"iid": 4, "description": "Unsupported", "in": [3]}]
+      }
+    ]
+  },
+  "graphs": [
+    {
+      "id": "g",
+      "nodes": [
+        {
+          "id": "p",
+          "type": "deviceOutput",
+          "cfg": {"urn": "urn:test:camera"},
+          "props": {"did": "d", "siid": 10, "piid": 2, "value": 1},
+          "inputs": {},
+          "outputs": {}
+        },
+        {"id": "e", "type": "deviceInput", "cfg": {"urn": "urn:test:camera"}, "props": {"did": "d", "siid": 10, "eiid": 2}, "inputs": {}, "outputs": {}},
+        {"id": "a", "type": "deviceOutput", "cfg": {"urn": "urn:test:camera"}, "props": {"did": "d", "siid": 10, "aiid": 2}, "inputs": {}, "outputs": {}},
+        {"id": "old", "type": "deviceOutput", "cfg": {"urn": "urn:test:old"}, "props": {"did": "d", "siid": 10, "piid": 2}, "inputs": {}, "outputs": {}},
+        {"id": "other", "type": "deviceGet", "cfg": {"urn": "urn:test:camera"}, "props": {"did": "d2", "siid": 10, "piid": 2}, "inputs": {}, "outputs": {}},
+        {"id": "ignore", "type": "nop", "cfg": {"urn": "urn:test:camera"}, "props": {"did": "d", "siid": 10, "piid": 1}, "inputs": {}, "outputs": {}}
+      ]
+    },
+    {"id": "missing", "nodes": null}
+  ],
+  "expected": {
+    "summary": {"declared": 10, "eligible": 5, "unknown": 0, "unavailable": 5, "stored": 3},
+    "items": [
+      {
+        "siid": 7,
+        "piid": 1,
+        "desc": "Metadata-Serial",
+        "editor": "unavailable",
+        "reasons": ["device_information"],
+        "cards": [],
+        "stored": [],
+        "spec": {"iid": 1, "description": "Serial", "format": "string", "access": ["read"]}
+      },
+      {
+        "siid": 10,
+        "piid": 1,
+        "desc": "Camera-Table",
+        "editor": "available",
+        "reasons": [],
+        "cards": ["deviceGet", "deviceGetSetVar"],
+        "stored": [],
+        "spec": {"iid": 1, "description": "Table", "format": "string", "access": ["read"]}
+      },
+      {
+        "siid": 10,
+        "piid": 2,
+        "desc": "Camera-Active",
+        "editor": "available",
+        "reasons": [],
+        "cards": ["deviceInput", "deviceInputSetVar", "deviceGet", "deviceGetSetVar", "deviceOutput"],
+        "stored": [{"graphId": "g", "nodeId": "p", "type": "deviceOutput"}],
+        "spec": {"iid": 2, "description": "Active", "format": "uint8", "access": ["notify", "read", "write"], "value-range": [0, 64, 1]}
+      },
+      {
+        "siid": 10,
+        "piid": 3,
+        "desc": "Camera-New",
+        "editor": "unavailable",
+        "reasons": ["unsupported_format"],
+        "cards": [],
+        "stored": [],
+        "spec": {"iid": 3, "description": "New", "format": "future", "access": ["read"]}
+      },
+      {
+        "siid": 10,
+        "piid": 4,
+        "desc": "Camera-Hidden",
+        "editor": "unavailable",
+        "reasons": ["no_access"],
+        "cards": [],
+        "stored": [],
+        "spec": {"iid": 4, "description": "Hidden", "format": "bool", "access": []}
+      },
+      {
+        "siid": 10,
+        "eiid": 2,
+        "desc": "Camera-Into",
+        "editor": "available",
+        "reasons": [],
+        "cards": ["deviceInput", "deviceInputSetVar"],
+        "stored": [{"graphId": "g", "nodeId": "e", "type": "deviceInput"}],
+        "spec": {"iid": 2, "description": "Into", "arguments": [2]}
+      },
+      {
+        "siid": 10,
+        "eiid": 3,
+        "desc": "Camera-Exit",
+        "editor": "available",
+        "reasons": [],
+        "cards": ["deviceInput"],
+        "stored": [],
+        "spec": {"iid": 3, "description": "Exit", "arguments": []}
+      },
+      {
+        "siid": 10,
+        "aiid": 2,
+        "desc": "Camera-Go",
+        "editor": "available",
+        "reasons": [],
+        "cards": ["deviceOutput"],
+        "stored": [{"graphId": "g", "nodeId": "a", "type": "deviceOutput"}],
+        "spec": {"iid": 2, "description": "Go", "in": [2]}
+      },
+      {
+        "siid": 10,
+        "aiid": 3,
+        "desc": "Camera-Missing",
+        "editor": "unavailable",
+        "reasons": ["missing_argument"],
+        "cards": [],
+        "stored": [],
+        "spec": {"iid": 3, "description": "Missing", "in": [9]}
+      },
+      {
+        "siid": 10,
+        "aiid": 4,
+        "desc": "Camera-Unsupported",
+        "editor": "unavailable",
+        "reasons": ["unsupported_format"],
+        "cards": [],
+        "stored": [],
+        "spec": {"iid": 4, "description": "Unsupported", "in": [3]}
+      }
+    ]
+  },
+  "evidenceScan": {"complete": false, "scanned": 2, "skipped": ["missing"]}
+}

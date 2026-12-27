@@ -62,6 +62,31 @@ export interface GeekCapabilities {
     reasons: GeekReason[];
 }
 
+/** 声明、编辑器可选性和已保存引用分别记录，不能据此推断设备响应。 */
+export interface DeviceEvidenceItem {
+    siid: number;
+    piid?: number;
+    eiid?: number;
+    aiid?: number;
+    desc: string;
+    spec: object;
+    editor: GeekAvailability;
+    reasons: string[];
+    cards: string[];
+    stored: Array<{ graphId: string; nodeId: string; type: string }>;
+}
+
+export interface DeviceEvidence {
+    summary: { declared: number; eligible: number; unknown: number; unavailable: number; stored: number };
+    items: DeviceEvidenceItem[];
+}
+
+export interface EvidenceScan {
+    complete: boolean;
+    scanned: number;
+    skipped: string[];
+}
+
 /** 设备详情信息 */
 export interface DeviceInfo {
     did: string;
@@ -72,6 +97,7 @@ export interface DeviceInfo {
     modelName: string;
     online?: boolean;
     geek?: GeekCapabilities;
+    evidence?: DeviceEvidence;
     roomName: string;
     urn: string;
     properties?: MiotPropertyCapability[];

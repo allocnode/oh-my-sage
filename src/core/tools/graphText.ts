@@ -835,8 +835,21 @@ export interface LogQuery {
     minutes?: number;
     /** 最多返回多少行，默认 200（取最新的） */
     limit?: number;
-    /** true 时只返回各节点执行次数 */
+    /** true 时只返回原计数和节点活动分类 */
     summary?: boolean;
+}
+
+interface NodeActivity {
+    incoming: number;
+    outgoing: number;
+    values: number;
+    success: number;
+    failure: number;
+}
+
+interface LogSummary {
+    counts: Record<string, number>;
+    activity: Record<string, NodeActivity>;
 }
 
 export interface LogEntry {
@@ -853,12 +866,18 @@ function localTime(ms: number, offsetMinutes: number): string {
 }
 
 /** 解析网关日志文本。格式：3|毫秒时间戳|l|规则|源.端口|目标.端口|… 或 3|时间戳|i|规则|节点|值 */
-export function parseGatewayLog(raw: string, query: LogQuery, now: number, offsetMinutes = 480): { entries: LogEntry[]; counts: Record<string, number> } {
+export function parseGatewayLog(raw: string, query: LogQuery, now: number, offsetMinutes = 480): LogSummary & { entries: LogEntry[] } {
     const since = now - (query.minutes ?? 60) * 60000;
     const nodes = query.nodes && query.nodes.length > 0 ? new Set(query.nodes) : undefined;
     const entries: LogEntry[] = [];
     const counts: Record<string, number> = {};
-    for (const line of raw.split('\n')) {
+    const activity: LogSummary['activity'] = {};
+    const record = (graph: string, id: string, kind: keyof NodeActivity) => {
+        if (!id || (nodes && !nodes.has(id))) return;
+        const current = activity[graph + '/' + id] ??= { incoming: 0, outgoing: 0, values: 0, success: 0, failure: 0 };
+        current[kind]++;
+    };
+    for (const line of raw.split(/\r?\n/)) {
         const parts = line.split('|');
         if (parts.length < 5) continue;
         const time = Number(parts[1]);
@@ -869,24 +888,35 @@ export function parseGatewayLog(raw: string, query: LogQuery, now: number, offse
             const source = endpointId(parts[4]);
             const target = endpointId(parts[5] || '');
             if (nodes && !nodes.has(source) && !nodes.has(target)) continue;
-            entries.push({ time: localTime(time, offsetMinutes), graph, kind: 'link', node: parts[4], detail: parts[5] || '' });
+            if (query.summary) {
+                record(graph, source, 'outgoing');
+                record(graph, target, 'incoming');
+            } else {
+                entries.push({ time: localTime(time, offsetMinutes), graph, kind: 'link', node: parts[4], detail: parts[5] || '' });
+            }
         } else if (parts[2] === 'i') {
             const node = parts[4];
             if (nodes && !nodes.has(node)) continue;
             const detail = parts.slice(5).join('|');
-            entries.push({ time: localTime(time, offsetMinutes), graph, kind: 'node', node, detail });
+            if (query.summary) {
+                // 只识别整行标记。带分隔符的值和包含错误字样的普通文本均作为取值。
+                const failure = ['error', 'failed', 'fail', 'failure'].includes(detail);
+                record(graph, node, detail === 'success' ? 'success' : failure ? 'failure' : 'values');
+            } else {
+                entries.push({ time: localTime(time, offsetMinutes), graph, kind: 'node', node, detail });
+            }
             if (detail !== 'success') counts[`${graph}/${node}`] = (counts[`${graph}/${node}`] || 0) + 1;
         }
     }
     const limit = query.limit ?? 200;
-    return { entries: entries.slice(Math.max(0, entries.length - limit)), counts };
+    return { entries: entries.slice(Math.max(0, entries.length - limit)), counts, activity };
 }
 
-export async function getGraphLog(gateway: GatewayClient, query: LogQuery): Promise<ToolResponse<{ lines?: string; counts?: Record<string, number>; total: number }>> {
+export async function getGraphLog(gateway: GatewayClient, query: LogQuery): Promise<ToolResponse<Partial<LogSummary> & { lines?: string; total: number }>> {
     try {
         const raw = await gateway.callApi<string>('getLog', { num: 0 }, 15000);
-        const { entries, counts } = parseGatewayLog(typeof raw === 'string' ? raw : '', query, Date.now());
-        if (query.summary) return { success: true, data: { counts, total: Object.values(counts).reduce((sum, value) => sum + value, 0) } };
+        const { entries, counts, activity } = parseGatewayLog(typeof raw === 'string' ? raw : '', query, Date.now());
+        if (query.summary) return { success: true, data: { counts, activity, total: Object.values(counts).reduce((sum, value) => sum + value, 0) } };
         const lines = entries.map((entry) => entry.kind === 'link'
             ? `${entry.time} ${query.graph ? '' : `${entry.graph} `}${entry.node} -> ${entry.detail}`
             : `${entry.time} ${query.graph ? '' : `${entry.graph} `}${entry.node} = ${entry.detail}`).join('\n');

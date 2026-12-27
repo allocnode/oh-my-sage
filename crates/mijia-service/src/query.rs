@@ -20,6 +20,40 @@ use crate::{
     ports::{HubReader, ReadMethod},
 };
 
+mod evidence;
+pub use evidence::device_evidence;
+
+/// Shared by the request reader and the serialized feedback check.
+pub async fn request_timestamp(
+    hub: &dyn HubReader,
+    graph: &GraphId,
+    variable: &mijia_rules::VariableId,
+) -> Result<u64> {
+    let scope = graph.scope();
+    let data = hub
+        .read(
+            ReadMethod::GetVarValue,
+            json!({"scope":scope,"id":variable}),
+            READ_TIMEOUT,
+        )
+        .await?;
+    if data.get("scope").is_some_and(|s| s != scope.as_str())
+        || data.get("id").is_some_and(|i| i != variable.as_str())
+    {
+        return Err(Error::Protocol("bridge variable"));
+    }
+    data["value"]
+        .as_u64()
+        .or_else(|| {
+            let s = data["value"].as_str()?;
+            if s.len() > 16 || !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            s.parse().ok()
+        })
+        .ok_or(Error::Protocol("bridge timestamp"))
+}
+
 pub async fn graph(reader: &dyn HubReader, id: &GraphId) -> Result<Graph> {
     let (detail, list) = tokio::try_join!(
         reader.read(ReadMethod::GetGraph, json!({"id":id}), READ_TIMEOUT),
@@ -315,6 +349,15 @@ pub fn describe_devices(
     result
 }
 
+fn device_role(node: &Value) -> Option<&'static str> {
+    match node["type"].as_str()? {
+        "deviceInput" | "deviceInputSetVar" => Some("trigger"),
+        "deviceGet" | "deviceGetSetVar" => Some("read"),
+        "deviceOutput" => Some("write"),
+        _ => None,
+    }
+}
+
 pub async fn usage(inventory: &Inventory, ids: &[String], query: &str) -> Result<Value> {
     let query = query.trim().to_lowercase();
     let mut selected = ids
@@ -377,11 +420,8 @@ pub async fn usage(inventory: &Inventory, ids: &[String], query: &str) -> Result
             let Some(did) = node["props"]["did"].as_str() else {
                 continue;
             };
-            let role = match node["type"].as_str() {
-                Some("deviceInput" | "deviceInputSetVar") => "trigger",
-                Some("deviceGet" | "deviceGetSetVar") => "read",
-                Some("deviceOutput") => "write",
-                _ => continue,
+            let Some(role) = device_role(node) else {
+                continue;
             };
             if !devices.contains_key(did) {
                 let entry = orphans
@@ -695,6 +735,10 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
     let summary = query["summary"] == true;
     let mut lines = VecDeque::new();
     let mut counts = Map::new();
+    let mut activity = Map::new();
+    fn endpoint(name: &str) -> &str {
+        name.rsplit_once('.').map_or(name, |(node, _)| node)
+    }
     let mut total = 0u64;
     for line in raw.lines() {
         let mut fields = line.splitn(6, '|');
@@ -718,20 +762,16 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
         };
         let tail = fields.next().unwrap_or_default();
         let target = tail.split('|').next().unwrap_or_default();
-        let contains = |name: &str| {
-            ids.iter()
-                .any(|id| id == name.rsplit_once('.').map_or(name, |(node, _)| node))
-        };
+        let selected = |id: &str| ids.is_empty() || ids.iter().any(|item| item == id);
         if !matches!(kind, "i" | "l") {
             continue;
         }
-        if !ids.is_empty()
-            && !(if kind == "l" {
-                contains(source) || contains(target)
-            } else {
-                ids.iter().any(|id| id == source)
-            })
-        {
+        let hit = if kind == "l" {
+            selected(endpoint(source)) || selected(endpoint(target))
+        } else {
+            selected(source)
+        };
+        if !hit {
             continue;
         }
         if kind == "i" && tail != "success" {
@@ -740,6 +780,26 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
             total += 1;
         }
         if summary {
+            let mut record = |node: &str, key: &str| {
+                if !node.is_empty() && selected(node) {
+                    let row = activity.entry(format!("{rule}/{node}")).or_insert_with(
+                        || json!({"incoming":0,"outgoing":0,"values":0,"success":0,"failure":0}),
+                    );
+                    row[key] = json!(row[key].as_u64().unwrap() + 1);
+                }
+            };
+            if kind == "l" {
+                record(endpoint(source), "outgoing");
+                record(endpoint(target), "incoming");
+            } else {
+                // Only exact markers count. A value may itself contain a pipe.
+                let key = match tail {
+                    "success" => "success",
+                    "error" | "failed" | "fail" | "failure" => "failure",
+                    _ => "values",
+                };
+                record(source, key);
+            }
             continue;
         }
         let date = Offset::constant(8).to_datetime(timestamp);
@@ -763,7 +823,7 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
         ));
     }
     if summary {
-        Ok(json!({"total":total,"counts":counts}))
+        Ok(json!({"total":total,"counts":counts,"activity":activity}))
     } else {
         Ok(json!({"total":lines.len(),"lines":lines.make_contiguous().join("\n")}))
     }

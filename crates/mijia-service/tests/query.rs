@@ -97,7 +97,32 @@ fn log_counts_include_the_entire_window_and_use_utc_plus_eight() {
     );
     assert_eq!(
         logs(&log, &json!({"summary":true,"limit":1,"graph":"g1"}), now).unwrap(),
-        json!({"total":2,"counts":{"g1/b":1,"g1/c":1}})
+        json!({"total":2,"counts":{"g1/b":1,"g1/c":1},"activity":{
+            "g1/a":{"incoming":0,"outgoing":1,"values":0,"success":0,"failure":0},
+            "g1/b":{"incoming":1,"outgoing":0,"values":1,"success":0,"failure":0},
+            "g1/c":{"incoming":0,"outgoing":0,"values":1,"success":1,"failure":0}
+        }})
+    );
+}
+
+#[test]
+fn exact_log_markers_do_not_count_other_text_or_neighbouring_nodes() {
+    let sample: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/geek-log.json")).unwrap();
+    let lines: Vec<_> = sample["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        logs(
+            &lines.join("\r\n"),
+            &sample["query"],
+            sample["now"].as_u64().unwrap()
+        )
+        .unwrap(),
+        sample["expected"]
     );
 }
 

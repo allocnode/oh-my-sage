@@ -174,6 +174,55 @@ fn editor_visibility_matches_the_shared_corpus() {
 }
 
 #[tokio::test]
+async fn evidence_scans_once_and_keeps_editor_results_specific_to_each_device() {
+    use mijia_service::query::device_evidence;
+
+    let fake = Arc::new(Fake::default());
+    let cache = inventory(&fake, 1);
+    let ids = ["a".into(), "b".into(), "c".into(), "absent".into()];
+    cache.catalog(&ids[..2]).await.unwrap();
+    assert_eq!(fake.reads.load(Ordering::Relaxed), 0);
+    let batch = device_evidence(&cache, &ids, &[2], false).await.unwrap();
+    assert_eq!(
+        batch["evidenceScan"],
+        json!({"complete":false, "scanned":2, "skipped":["bad"]})
+    );
+    assert_eq!(fake.reads.load(Ordering::Relaxed), 1);
+    let devices = &batch["devices"];
+    assert_eq!(devices[0]["evidence"]["summary"]["unavailable"], 2);
+    assert_eq!(
+        devices[0]["evidence"]["items"][0]["reasons"],
+        json!(["offline", "access_unknown", "push_unknown"])
+    );
+    let items = &devices[1]["evidence"]["items"];
+    assert_eq!(items[0]["editor"], "available");
+    assert_eq!(
+        items[0]["cards"],
+        json!(["deviceGet", "deviceGetSetVar", "deviceOutput"])
+    );
+    assert_eq!(items[0]["reasons"], json!(["no_push"]));
+    assert_eq!(items[1]["editor"], "unavailable");
+    assert_eq!(items[1]["cards"], json!([]));
+    assert!(devices[2]["specError"].is_string());
+    assert_eq!(devices[2]["evidence"]["items"], json!([]));
+    assert_eq!(devices[3], json!({"did":"absent","found":false}));
+    let filtered = device_evidence(&cache, &ids[..2], &[999], true)
+        .await
+        .unwrap();
+    assert_eq!(filtered["devices"][0]["evidence"]["summary"]["declared"], 0);
+    assert_eq!(fake.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        fake.looked_up
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|u| *u == MODEL)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn per_device_evidence_stays_separate_on_shared_models_and_missing_specs() {
     use mijia_rules::validation::capabilities_with_models;
     use mijia_service::query::describe_devices;

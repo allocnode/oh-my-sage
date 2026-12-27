@@ -7,7 +7,10 @@ mod variables;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub use capability::{Definitions, capabilities, capabilities_with_models, supported_format};
+pub use capability::{
+    Definitions, Index as CapabilityIndex, capabilities, capabilities_with_models,
+    supported_format, valid as valid_property_value, validate_property, validate_property_write,
+};
 pub use geek::{EditorModel, editor_reason, hub_flag};
 pub use structure::{edited_fields, structure, structure_for_edit};
 pub use variables::{Reference, Variables, mentions_variable, references, variable_issues};

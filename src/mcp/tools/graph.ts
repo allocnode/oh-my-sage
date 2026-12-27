@@ -461,13 +461,18 @@ export function registerGraphTools(
     "mijia_get_log",
     {
       title: toolText("mijia_get_log", "title", "查看规则执行日志"),
-      outputSchema: z.object({ total: z.number(), lines: z.string().optional(), counts: z.record(z.number()).optional() }),
+      outputSchema: z.object({
+        total: z.number(), lines: z.string().optional(), counts: z.record(z.number()).optional(),
+        activity: z.record(z.object({
+          incoming: z.number(), outgoing: z.number(), values: z.number(), success: z.number(), failure: z.number(),
+        })).optional(),
+      }),
       description: toolText("mijia_get_log", "description", `读取网关执行日志并在服务端过滤，只返回需要的几行。网关日志只记录规则执行（连线触发和节点取值），不记录设备自身的上报。
 
   - graph: 规则ID；nodes: 只看这些节点
   - minutes: 最近多少分钟，默认 60
   - limit: 最多返回多少行（取最新），默认 200
-  - summary=true: 只返回各节点执行次数，用来快速找出执行链在哪一步断开
+  - summary=true: counts 保留原计数，activity 按节点分开统计连线流入、流出、取值、成功及失败标记。回执不能证明设备已到位
 时间为 UTC+8。行格式：「时间 源节点.端口 -> 目标节点.端口」或「时间 节点 = 值」`),
       inputSchema: z.object({
         graph: z.string().optional(),

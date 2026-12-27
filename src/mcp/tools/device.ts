@@ -36,6 +36,10 @@ const GeekSelection = z.object({
 });
 const DeviceDetail = DeviceListItem.extend({
   geek: GeekSelection.optional(),
+  evidence: z.object({
+    summary: z.object({ declared: z.number(), eligible: z.number(), unknown: z.number(), unavailable: z.number(), stored: z.number() }),
+    items: z.array(z.record(z.unknown())),
+  }).optional(),
   found: z.boolean(), model: z.string().optional(), urn: z.string().optional(), specError: z.string().optional(),
   properties: z.array(z.object({ siid: z.number(), piid: z.number(), desc: z.string(), dtype: z.string() }).passthrough()).optional(),
   events: z.array(z.object({ siid: z.number(), eiid: z.number(), desc: z.string() }).passthrough()).optional(),
@@ -94,9 +98,13 @@ Error Handling:
     "mijia_get_device",
     {
       title: toolText("mijia_get_device", "title", "获取设备详情"),
-      outputSchema: z.object({ count: z.number(), notFound: z.array(z.string()), devices: z.array(DeviceDetail) }),
+      outputSchema: z.object({
+        count: z.number(), notFound: z.array(z.string()), devices: z.array(DeviceDetail),
+        evidenceScan: z.object({ complete: z.boolean(), scanned: z.number(), skipped: z.array(z.string()) }).optional(),
+      }),
       description: toolText("mijia_get_device", "description", `获取指定设备的详细信息，包括 MIOT Spec 能力定义。
 先看 geek.trigger/query/set/action/capture（触发、查询、设置、动作、触发赋值）的可选性和 reasons。unknown 表示证据不足。属性和事件来自型号规格，编辑器可选不代表执行成功。无参数事件不能为变量赋值。
+evidence=true 逐项列出规格、卡片与引用，未验证实际执行。
 
 默认 detail="summary"：每个属性只出现一次 {siid,piid,desc,dtype,access(r=读 w=写 n=订阅),unit?,range?,values?[{v,d}]}，枚举最多 30 项（超出见 valuesTruncated），另含 events{siid,eiid,desc,args:[piid]} 与 actions{siid,aiid,desc,in:[piid]}。
 detail="full" 返回原始完整对象（含 triggers/actions/readable，体积大）。siids 可只看指定服务。
@@ -118,6 +126,8 @@ Error Handling:
         dids: z.array(z.string()).min(1).describe(mcpText("设备ID数组")),
         detail: z.enum(["summary", "full"]).optional().default("summary").describe(mcpText("summary=精简能力（默认），full=完整原始对象")),
         siids: z.array(z.number().int()).optional().describe(mcpText("只返回这些服务 siid 的能力")),
+        evidence: z.boolean().optional().describe(mcpText("扫描已有卡片并逐项返回规格和可选性，不验证执行结果")),
+        local: z.boolean().optional().describe(mcpText("同时读取本地中枢属性，需 evidence=true 和已配对的 Rust 服务")),
         response_format: ResponseFormatSchema.optional().default("markdown").describe(mcpText("输出格式")),
       }),
       annotations: {
@@ -127,27 +137,30 @@ Error Handling:
         openWorldHint: true,
       },
     },
-    async ({ dids, detail = "summary", siids, response_format = "markdown" }) => {
+    async ({ dids, detail = "summary", siids, evidence, local, response_format = "markdown" }) => {
       try {
         gatewayManager.ensureConnected();
-        const result = await getDevice(gatewayManager.gateway!, dids);
+        if (local) return errorResult(new Error(mcpText("local=true 需要已配对的 Rust 服务和 evidence=true。TypeScript 服务不支持本地属性直读。")), "get_device");
+        const result = await getDevice(gatewayManager.gateway!, dids, evidence);
         if (!result.success) return errorResult(new Error(result.error), "get_device");
 
         const raw = result.data ?? [];
         const notFound = raw.filter((device) => device.found === false).map((device) => device.did);
 
-        if (detail === "full") {
-          const devices = raw.map((device) => filterDeviceBySiids(device, siids));
-          const output = { count: devices.length, notFound, devices };
+        const scan = result.evidenceScan;
+        const prefix = !scan ? "" : (scan.complete
+          ? mcpText("共扫描 {0} 条规则。已保存的引用不代表执行成功。", scan.scanned)
+          : mcpText("规则扫描未完成，共检查 {0} 条，跳过 {1} 条。引用可能缺失。", scan.scanned, scan.skipped.length)) + "\n";
+        const present = <T,>(devices: T[], markdown: (items: T[]) => string) => {
+          const output = { count: devices.length, notFound, devices, ...(scan && { evidenceScan: scan }) };
           if (response_format === "json") return jsonResult(output, { hint: DEVICE_HINT });
-          return textResult(formatDeviceDetailsMarkdown(devices), output, false, { hint: DEVICE_HINT });
-        }
-
-        const devices = raw.map((device) => summarizeDevice(device, siids));
-        const output = { count: devices.length, notFound, devices };
-        if (response_format === "json") return jsonResult(output, { hint: DEVICE_HINT });
-        const text = `${formatDeviceSummaryMarkdown(devices)}${notFound.length > 0 ? `\nnotFound: ${notFound.join(", ")}` : ""}`;
-        return textResult(text, output, false, { hint: DEVICE_HINT });
+          return textResult(prefix + markdown(devices), output, false, { hint: DEVICE_HINT });
+        };
+        if (detail === "full") return present(raw.map((device) => filterDeviceBySiids(device, siids)), formatDeviceDetailsMarkdown);
+        return present(raw.map((device) => summarizeDevice(device, siids)), (devices) => {
+          const missing = notFound.length > 0 ? "\nnotFound: " + notFound.join(", ") : "";
+          return formatDeviceSummaryMarkdown(devices) + missing;
+        });
       } catch (error) {
         return errorResult(error, "get_device");
       }

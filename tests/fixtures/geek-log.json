@@ -1,0 +1,22 @@
+{
+  "now": 1767268800000,
+  "query": {"summary": true, "limit": 1, "graph": "g", "nodes": ["porter.old"]},
+  "lines": [
+    "3|1767268800000|l|g|sensor.output|porter.old.trigger|null",
+    "3|1767268800000|i|g|porter.old|false",
+    "3|1767268800000|i|g|porter.old|success",
+    "3|1767268800000|i|g|porter.old|success|other",
+    "3|1767268800000|i|g|porter.old|error",
+    "3|1767268800000|i|g|porter.old|failed",
+    "3|1767268800000|i|g|porter.old|error|other",
+    "3|1767268800000|l|g|porter.old.output|lamp.input|null",
+    "3|1767268800000|i|g|porter|success",
+    "3|1767268800000|i|other|porter.old|success",
+    "3|1767261800000|i|g|porter.old|success"
+  ],
+  "expected": {
+    "total": 5,
+    "counts": {"g/porter.old": 5},
+    "activity": {"g/porter.old": {"incoming": 1, "outgoing": 1, "values": 3, "success": 1, "failure": 2}}
+  }
+}

@@ -18,7 +18,7 @@
     },
     "mijia_get_device": {
       "title": "Inspect device capabilities",
-      "description": "Check geek.trigger/query/set/action/capture and reasons for current editor eligibility. Unknown means incomplete evidence. Model support does not prove execution. Only events with arguments can populate variables. Look up the device URN, MIOT properties (siid, piid, data type, read/write/notify access, units, range and values), events and actions. A summary shows up to 30 values per enumeration. Check valuesTruncated or request full details. Limit services using siids. Copy the exact returned URN to cfg.urn. Never infer a version from the model."
+      "description": "Check geek.trigger/query/set/action/capture and reasons for current editor eligibility. Unknown means incomplete evidence. Model support does not prove execution. Only events with arguments can populate variables. Set evidence=true for each declaration, eligible cards and saved references. This does not verify execution. Set local=true with evidence=true on a paired Rust service to request local property reads. Look up the device URN, MIOT properties (siid, piid, data type, read/write/notify access, units, range and values), events and actions. A summary shows up to 30 values per enumeration. Check valuesTruncated or request full details. Limit services using siids. Copy the exact returned URN to cfg.urn. Never infer a version from the model."
     },
     "mijia_find_device_usage": {
       "title": "Find device references",
@@ -50,7 +50,7 @@
     },
     "mijia_get_log": {
       "title": "Read execution logs",
-      "description": "Fetch recent hub rule execution logs, filtered by rule, node or time range. Logs show triggered links and node values, not device telemetry. Times use UTC+8. Defaults to the latest 200 entries in 60 minutes. Set summary=true for counts per node."
+      "description": "Fetch recent hub rule execution logs, filtered by rule, node or time range. Logs show triggered links and node values, not device telemetry. Times use UTC+8. Defaults to the latest 200 entries in 60 minutes. Set summary=true for the existing counts and per-node activity. It distinguishes incoming and outgoing links, values, and exact success or failure markers. Receipts do not confirm physical changes."
     },
     "mijia_create_graph": {
       "title": "Create a rule",
@@ -138,6 +138,8 @@
     "输出格式": "Output format",
     "设备ID数组": "Device IDs",
     "summary=精简能力（默认），full=完整原始对象": "summary (default) lists capabilities. full returns the complete device record.",
+    "扫描已有卡片并逐项返回规格和可选性，不验证执行结果": "Scan saved cards and show each declared capability and its editor eligibility without testing execution.",
+    "同时读取本地中枢属性，需 evidence=true 和已配对的 Rust 服务": "Also read local hub properties. Requires evidence=true and a paired Rust service.",
     "只返回这些服务 siid 的能力": "Only include capabilities for these service IDs (siid).",
     "名称/型号/房间/设备ID模糊匹配": "Search names, models, rooms or device IDs.",
     "已保存规则的 ID（与 graph 二选一）": "Saved rule ID. Provide either id or graph.",

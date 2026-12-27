@@ -17,6 +17,10 @@ function currentLocale(): Locale {
 }
 
 const messages = {
+  "local=true 需要已配对的 Rust 服务和 evidence=true。TypeScript 服务不支持本地属性直读。": "local=true requires a paired Rust service and evidence=true. The TypeScript service cannot read local hub properties directly.",
+  "共扫描 {0} 条规则。已保存的引用不代表执行成功。": "Scanned {0} rules. Saved references do not prove execution.",
+  "规则扫描未完成，共检查 {0} 条，跳过 {1} 条。引用可能缺失。": "Rule scan incomplete. Checked {0} rules and skipped {1}. Some references may be missing.",
+  "规格共 {0} 项，可选 {1} 项，未知 {2} 项，不可选 {3} 项，已引用 {4} 项。": "{0} declared, {1} eligible, {2} unknown, {3} unavailable, {4} referenced.",
   "。": ". ",
   "，": ", ",
   "；": ". ",

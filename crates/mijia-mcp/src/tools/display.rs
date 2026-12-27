@@ -44,6 +44,54 @@ fn value(v: &Value) -> String {
         .unwrap_or_else(|| v.to_string())
 }
 
+fn evidence_lines(evidence: &Value, lines: &mut Vec<String>) {
+    let s = &evidence["summary"];
+    lines.push(localized_format!(
+        "  - 规格共 {} 项，可选 {} 项，未知 {} 项，不可选 {} 项，已引用 {} 项。",
+        "  - {} declared, {} eligible, {} unknown, {} unavailable, {} referenced.",
+        s["declared"],
+        s["eligible"],
+        s["unknown"],
+        s["unavailable"],
+        s["stored"]
+    ));
+    for item in evidence["items"].as_array().into_iter().flatten() {
+        let id = if let Some(e) = item.get("eiid") {
+            format!("e{e}")
+        } else if let Some(a) = item.get("aiid") {
+            format!("a{a}")
+        } else {
+            value(&item["piid"])
+        };
+        let mut fields = vec![
+            format!("  - {}.{id} {}", item["siid"], value(&item["desc"])),
+            value(&item["editor"]),
+        ];
+        for key in ["cards", "reasons", "stored"] {
+            if let Some(list) = item[key].as_array().filter(|v| !v.is_empty()) {
+                fields.push(
+                    list.iter()
+                        .map(|v| {
+                            if key == "stored" {
+                                format!("{}/{}", value(&v["graphId"]), value(&v["nodeId"]))
+                            } else {
+                                value(v)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+            }
+        }
+        for key in ["read", "lastEventAt", "lastReportAt"] {
+            if let Some(v) = item["local"].get(key) {
+                fields.push(format!("local.{key}={}", value(v)));
+            }
+        }
+        lines.push(fields.join(" | "));
+    }
+}
+
 pub(super) fn markdown(name: &str, output: &Value) -> Option<String> {
     let (key, title) = match name {
         "mijia_get_graphs" => (
@@ -75,6 +123,22 @@ pub(super) fn markdown(name: &str, output: &Value) -> Option<String> {
         _ => return None,
     };
     let mut lines = vec![format!("## {title}")];
+    if let Some(scan) = output.get("evidenceScan") {
+        lines.push(if scan["complete"] == true {
+            localized_format!(
+                "共扫描 {} 条规则。已保存的引用不代表执行成功。",
+                "Scanned {} rules. Saved references do not prove successful execution.",
+                scan["scanned"]
+            )
+        } else {
+            localized_format!(
+                "规则扫描未完成，检查了 {} 条，跳过 {}。引用可能缺失。",
+                "Incomplete scan. Checked {} rules and skipped {}. References may be missing.",
+                scan["scanned"],
+                scan["skipped"]
+            )
+        });
+    }
     for row in output[key].as_array()? {
         let label = row["name"]
             .as_str()
@@ -157,6 +221,9 @@ pub(super) fn markdown(name: &str, output: &Value) -> Option<String> {
                         );
                     }
                 }
+                if let Some(evidence) = row.get("evidence") {
+                    evidence_lines(evidence, &mut lines);
+                }
                 for field in [
                     "urn",
                     "properties",
@@ -192,6 +259,30 @@ mod tests {
     use super::markdown;
     use serde_json::json;
 
+    #[test]
+    fn evidence_shows_exact_address_and_skips_without_echoing_read_values() {
+        let mut fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/geek-evidence.json"
+        ))
+        .unwrap();
+        fixture["expected"]["items"][2]["local"] =
+            json!({"read":"received","value":"private-fixture"});
+        let output = json!({"evidenceScan":fixture["evidenceScan"], "devices":[
+            {"did":"d","found":true,"evidence":fixture["expected"]}
+        ]});
+        let text = markdown("mijia_get_device", &output).unwrap();
+        for expected in [
+            "missing",
+            "10.2 Camera-Active",
+            "g/p",
+            "10.e2 Camera-Into",
+            "10.a2 Camera-Go",
+            "local.read=received",
+        ] {
+            assert!(text.contains(expected));
+        }
+        assert!(!text.contains("private-fixture"));
+    }
     #[test]
     fn device_markdown_explains_editor_availability_separately() {
         let output = json!({"devices":[{"did":"a","found":true,"geek":{
