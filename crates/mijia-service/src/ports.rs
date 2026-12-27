@@ -61,6 +61,9 @@ pub trait Hub: HubReader {
 pub struct HubIdentity(pub [u8; 32]);
 
 pub trait Models: Send + Sync {
+    fn cached(&self, _urn: String) -> Operation<'_, Arc<Value>> {
+        Box::pin(async { Err(Error::Unavailable("model not cached")) })
+    }
     fn definition(&self, urn: String) -> Operation<'_, Arc<Value>>;
 }
 
@@ -146,6 +149,8 @@ impl Clock for WallClock {
 pub enum Document {
     Drafts,
     Pending,
+    Preferences,
+    LocalRoster,
 }
 
 pub type Update = Box<dyn FnOnce(&mut Value) -> Result<Value> + Send>;
@@ -154,6 +159,11 @@ pub type Update = Box<dyn FnOnce(&mut Value) -> Result<Value> + Send>;
 pub trait Owner: Send + Sync {}
 
 pub trait State: Send + Sync {
+    /// Optional gateway-scoped store, separate from drafts and pending writes.
+    fn archive(&self) -> Option<Arc<dyn crate::samples::Archive>> {
+        None
+    }
+
     /// Exclusive across processes sharing the store, including read-back and
     /// receipt transitions. Document locks alone only protect individual edits.
     fn claim_writer(&self) -> Operation<'_, Box<dyn Owner>>;

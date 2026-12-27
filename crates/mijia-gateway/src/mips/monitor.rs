@@ -193,15 +193,32 @@ impl Central {
         Ok(response)
     }
 
+    /// Capture the generation for multi-step operations. A reconnect between
+    /// the preview and dispatch must invalidate the entire operation.
+    pub(crate) fn generation(&self, did: &str, model: &str) -> Option<String> {
+        self.dispatch_client()
+            .ok()?
+            .online()
+            .filter(|s| s.bound_model(did, model))
+            .map(|s| s.signal_epoch())
+    }
+
+    pub async fn control(&self, command: super::Command) -> Result<Value> {
+        self.dispatch_client()?.control(command).await
+    }
+
     /// No implicit retries. Only dispatch to an already active client.
     pub async fn set(&self, address: Address, value: Value, epoch: &str) -> Result<Value> {
-        let client = self
-            .state
-            .borrow()
+        self.dispatch_client()?.set(address, value, epoch).await
+    }
+
+    fn dispatch_client(&self) -> Result<Arc<Mips>> {
+        let state = self.state.borrow();
+        state
             .client
             .clone()
-            .ok_or(Error::NotSent("no verified local MIPS connection"))?;
-        client.set(address, value, epoch).await
+            .filter(|_| state.expires > now())
+            .ok_or(Error::NotSent("no verified local MIPS connection"))
     }
 
     async fn active(&self) -> Result<Arc<Mips>> {
@@ -438,6 +455,27 @@ mod tests {
     fn binding() -> Value {
         json!({"interface":"10.0.0.1","host":"10.0.0.2","port":8883,
             "group_id":"0101010101010101","hub_did":"12345","server_cert_sha256":"11".repeat(32)})
+    }
+
+    impl Central {
+        /// Inject only the already authenticated loopback client. A test must
+        /// never trigger mDNS discovery or read an identity from disk.
+        pub(in crate::mips) fn isolated(client: Mips) -> Self {
+            let hub = Self::new(
+                binding().to_string().as_bytes(),
+                std::env::temp_dir(),
+                "12345",
+            )
+            .unwrap();
+            hub.started.set(()).unwrap();
+            hub.state.send_replace(Status {
+                state: "ready",
+                expires: u64::MAX,
+                epoch: None,
+                client: Some(Arc::new(client)),
+            });
+            hub
+        }
     }
 
     #[tokio::test]

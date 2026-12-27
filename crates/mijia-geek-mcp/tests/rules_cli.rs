@@ -247,6 +247,70 @@ fn help_version_and_session_controls_do_not_contact_the_server() {
 }
 
 #[test]
+fn local_rehearsal_reads_json_without_opening_a_gateway_connection() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let input = json!({"graph":{"nodes":[
+        {"id":"start","type":"onLoad","outputs":{"output":["lamp.trigger"]}},
+        {"id":"lamp","type":"deviceOutput","props":{"did":"test","siid":2,"piid":1,"value":true}}
+    ]}});
+    fs::write(root.join("a.json"), format!("\u{feff}{input}")).unwrap();
+    let mut after = input.clone();
+    after["graph"]["nodes"][1]["props"]["value"] = json!(false);
+    fs::write(root.join("b.json"), after.to_string()).unwrap();
+    fs::write(root.join("scenario.json"), "{}").unwrap();
+    let run: Value = serde_json::from_str(&fixture.run(
+        &["rules", "simulate", "a.json", "scenario.json", "--json"],
+        None,
+        true,
+    ))
+    .unwrap();
+    assert_eq!(run["execute"], false);
+    assert_eq!(run["actions"][0]["value"], true);
+    let compare: Value = serde_json::from_str(&fixture.run(
+        &["rules", "compare", "a.json", "b.json", "scenario.json"],
+        None,
+        true,
+    ))
+    .unwrap();
+    assert_eq!(compare["before"], run);
+    assert_eq!(compare["changed"], true);
+    assert_eq!(compare["added"][0]["value"], false);
+    assert_eq!(compare["removed"][0]["value"], true);
+    fixture.run(
+        &["rules", "simulate", "a.json", "scenario.json", "--execute"],
+        None,
+        false,
+    );
+    fixture.run(
+        &["rules", "compare", "a.json", "scenario.json"],
+        None,
+        false,
+    );
+    fixture.run(
+        &["rules", "simulate", "missing", "scenario.json"],
+        None,
+        false,
+    );
+    fs::write(
+        root.join("scenario.json"),
+        r#"{"events":[{"at":0,"node":"missing"}]}"#,
+    )
+    .unwrap();
+    let message = fixture.run(
+        &["rules", "simulate", "a.json", "scenario.json"],
+        None,
+        false,
+    );
+    assert!(message.contains("unknown source card ID"), "{message}");
+    assert!(!root.join("state").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("a.json")).unwrap(),
+        format!("\u{feff}{input}")
+    );
+}
+
+#[test]
 fn scan_requires_opt_in_for_local_reads_and_never_guesses_legacy_support() {
     let fixture = Fixture::new();
     let evidence: Value =

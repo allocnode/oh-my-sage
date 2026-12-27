@@ -35,8 +35,16 @@ def check(exchange, version, build, mode, english=False):
     assert info["serverInfo"]["name"] == "oh-my-sage" and info["serverInfo"]["version"] == build
     rpc("notifications/initialized", {}, True)
     tools = rpc("tools/list", {})["tools"]
-    reference = {item["name"]: item for item in source("catalog.json")["tools"]}
-    assert len(tools) == len(reference) == len({item["name"] for item in tools}) == 32
+    shared = source("catalog.json")["tools"]
+    native = source("native-catalog.json")["tools"]
+    reference = {item["name"]: item for item in shared + native}
+    assert len(shared) == 32 and len(native) == 15 and len(reference) == 47
+    assert [item["name"] for item in tools] == list(reference)
+    # Exercise all native input validators offline, including the preview-only
+    # defaults. Unknown fields must never reach a live transport.
+    for entry in native:
+        rejected = rpc("tools/call", dict(name=entry["name"], arguments={"unexpectedField": True}))
+        assert rejected.get("isError") is True, entry["name"]
     if english:
         # The English wire contract may only change natural-language labels.
         def strip_descriptions(value):
@@ -81,7 +89,7 @@ def check(exchange, version, build, mode, english=False):
         assert call("graph_draft_append", draftId=draft, nodes=[node])["appended"] == expected
     assert call("graph_draft_status", draftId=draft)["nodeCount"] == 1
     assert call("graph_draft_discard", draftId=draft)["discarded"]
-    print(f"{mode} {version}: 32 tools, disconnected calls, validation and isolated drafts accepted")
+    print(f"{mode} {version}: {len(tools)} tools, disconnected calls, validation and isolated drafts accepted")
 
 
 def lines(stream):

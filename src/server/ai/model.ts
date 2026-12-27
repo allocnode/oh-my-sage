@@ -22,7 +22,7 @@ export interface ModelConfig {
 /**
  * 创建模型实例
  */
-export function createModel(config: ModelConfig) {
+export function createModel(config: ModelConfig, transport?: NonNullable<Parameters<typeof createOpenAI>[0]>['fetch']) {
     if (!config.baseURL) throw new Error('缺少 API Base URL 配置');
     if (!config.apiKey) throw new Error('缺少 API Key 配置');
     if (!config.model) throw new Error('缺少模型名称配置');
@@ -30,6 +30,7 @@ export function createModel(config: ModelConfig) {
     return createOpenAI({
         apiKey: config.apiKey,
         baseURL: config.baseURL,
+        fetch: transport,
     })(config.model);
 }
 

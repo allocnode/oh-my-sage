@@ -1,0 +1,2262 @@
+{
+  "tools": [
+    {
+      "name": "mijia_get_rooms",
+      "title": "查看房间与在线统计",
+      "description": "按当前中枢设备清单汇总房间，在线、离线和未报告状态分别计数。未分配房间的设备归入未分组。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "description": "强制重读中枢设备清单，不读取实时属性值"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deviceCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rooms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "online": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "offline": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unreported": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "count",
+                "online",
+                "offline",
+                "unreported"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "deviceCount",
+          "rooms"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_device_preferences",
+      "title": "管理本地设备别名、分组和收藏",
+      "description": "仅修改私有服务端配置，按已核实中枢隔离，不修改米家设备或规则。list 列出设置。set_device 指定 did 和至少一个字段，别名数组整体替换，[] 清除、category 空串重置、favorite=false 取消收藏。set_group 以名称建立或替换分组，在 dids 与 filter 中二选一。delete_group 按 name 删除。edit_group 需既有静态组名、did、add、hub_key 和 expected_dids，校验整组未变后增删单个成员。 list 返回 hubKey。offlineReason 可标记偶尔拔下、仅中枢不可达或纯事件设备，normal 恢复正常检查。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "set_device",
+              "set_group",
+              "delete_group",
+              "edit_group"
+            ],
+            "default": "list"
+          },
+          "did": {
+            "type": "string",
+            "description": "真实设备 ID",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 32
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "favorite": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "组名，保留 收藏 和 favorites",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "dids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "minItems": 1,
+            "maxItems": 512
+          },
+          "filter": {
+            "type": "object",
+            "properties": {
+              "room": {
+                "type": "string",
+                "description": "精确房间名，未绑定房间用「未分组」",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "query": {
+                "type": "string",
+                "description": "按名称、别名、房间、型号或 DID 模糊筛选",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "category": {
+                "type": "string",
+                "description": "大类或设备类别，如照明、传感器、light",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "online": {
+                "type": "boolean",
+                "description": "只选在线或离线，未报告状态不计入"
+              },
+              "capability": {
+                "type": "string",
+                "description": "属性、动作或事件短名/中文名，可用 write:亮度、read:温度、notify:开关、event:单击、action:播报",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false,
+            "minProperties": 1
+          },
+          "add": {
+            "type": "boolean"
+          },
+          "hub_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "expected_dids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "minItems": 1,
+            "maxItems": 512
+          },
+          "offlineReason": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "removable",
+              "local_unreachable",
+              "event_only"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "hubKey": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "devices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "category": {
+                  "type": "string"
+                },
+                "favorite": {
+                  "type": "boolean"
+                },
+                "offlineReason": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "removable",
+                    "local_unreachable",
+                    "event_only"
+                  ]
+                },
+                "offlineModel": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "groups": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "dids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "filter": {
+                  "type": "object",
+                  "properties": {
+                    "room": {
+                      "type": "string",
+                      "description": "精确房间名，未绑定房间用「未分组」",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "query": {
+                      "type": "string",
+                      "description": "按名称、别名、房间、型号或 DID 模糊筛选",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "category": {
+                      "type": "string",
+                      "description": "大类或设备类别，如照明、传感器、light",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "online": {
+                      "type": "boolean",
+                      "description": "只选在线或离线，未报告状态不计入"
+                    },
+                    "capability": {
+                      "type": "string",
+                      "description": "属性、动作或事件短名/中文名，可用 write:亮度、read:温度、notify:开关、event:单击、action:播报",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "devices",
+          "groups"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_health_check",
+      "title": "设备健康及自动化影响分析",
+      "description": "只读检查设备清单、连接状态、规格、失效引用、变量、结构和受影响规则。默认跳过 BAK 和备份后缀。complete 标记数据是否读全，结果请查看 summary、devices、graphs 和 warnings。minutes 可选，仅提供可见日志中无活动的线索，不代表故障。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "description": "刷新设备清单，绕过读数缓存"
+          },
+          "enabledOnly": {
+            "type": "boolean",
+            "default": false
+          },
+          "includeBackups": {
+            "type": "boolean",
+            "default": false
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
+          "withReadings": {
+            "type": "boolean",
+            "description": "附加只读状态查询和健康诊断，默认关闭"
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "中文名、服务名/属性或 siid/piid",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "description": "指定要读的属性，优先于默认的关键状态筛选"
+          },
+          "allowHa": {
+            "type": "boolean",
+            "const": false,
+            "default": false
+          },
+          "maxAgeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "允许复用的读数年龄，默认 30，0 表示不用缓存"
+          },
+          "staleSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "有源时间时的过期阈值，默认 300 秒"
+          },
+          "batteryBelow": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "低电量百分比阈值，默认 20"
+          },
+          "staleMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "长期未更新阈值，默认 60 分钟"
+          },
+          "unchangedMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "观测值长期不变阈值，默认 1440 分钟"
+          },
+          "allProperties": {
+            "type": "boolean",
+            "description": "默认大范围查询每台设备优先选取至多 5 个关键状态，排除静态信息。明确传 true 可展开所有可读属性，建议分房间调用。"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "object",
+            "properties": {
+              "deviceCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "graphCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "affectedDevices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "affectedGraphs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "offlineDevices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unreportedDevices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missingDevices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "specUnavailable": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unreadableGraphs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "variableScopeFailures": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quietGraphs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "minutes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true,
+            "required": [
+              "deviceCount",
+              "graphCount"
+            ]
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "graphs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true,
+              "required": [
+                "did",
+                "status"
+              ]
+            }
+          },
+          "graphs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "enable": {
+                  "type": "boolean"
+                },
+                "issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true,
+                    "required": [
+                      "type"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": true,
+              "required": [
+                "id",
+                "issues"
+              ]
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "readings": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "did",
+                "name",
+                "model",
+                "kind"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "summary",
+          "devices",
+          "graphs",
+          "warnings",
+          "complete"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_calibrate_camera",
+      "title": "云台校准",
+      "description": "仅允许服务端绑定的 chuangmi.camera.061a01，默认禁用。每次重新读取网关设备清单，核对完整 DID、型号和在线状态。省略 execute 或传 false 只检查本地凭据格式和绑定，不登录相机。明确执行校准时传 true，需可信中枢及小米临时授权，会使云台转动。ready 表示预检就绪，sent 只表示已下发，需查看实时画面确认到位。若返回 unknown，请核对画面，切勿自动重试。rejected 表示拒绝，cooldown 表示五分钟冷却中。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[1-9][0-9]*$",
+            "description": "服务端绑定的完整摄像机 DID，使用无前导零的十进制字符串，不接受名称或别名"
+          },
+          "execute": {
+            "type": "boolean",
+            "default": false,
+            "description": "仅 true 会下发一次云台校准指令"
+          }
+        },
+        "required": [
+          "did"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "sent",
+              "rejected",
+              "unknown",
+              "cooldown"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_camera_ptz",
+      "title": "读取云台位置或点动一步",
+      "description": "仅限服务端绑定的摄像机。position 读取设备报告的水平和俯仰刻度。nudge 指定 left、right、up 或 down，默认预览。execute=true 时只发一次短按并尝试读回坐标。sent 不保证物理到位。返回 unknown 时先核对实际画面，勿自动重发。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[1-9][0-9]*$",
+            "description": "服务端绑定的完整摄像机 DID，使用无前导零的十进制字符串，不接受名称或别名"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "position",
+              "nudge"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "up",
+              "down"
+            ]
+          },
+          "execute": {
+            "type": "boolean",
+            "default": false,
+            "description": "默认仅预览。实际移动或写入需显式传 true。"
+          }
+        },
+        "required": [
+          "did",
+          "op"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "op": {
+                "const": "position"
+              },
+              "direction": false,
+              "execute": {
+                "const": false
+              }
+            },
+            "required": [
+              "op"
+            ]
+          },
+          {
+            "properties": {
+              "op": {
+                "const": "nudge"
+              }
+            },
+            "required": [
+              "op",
+              "direction"
+            ]
+          }
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "sent",
+              "preview",
+              "verified",
+              "unknown"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "angle": {
+                "type": "integer"
+              },
+              "elevation": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "angle",
+              "elevation"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "up",
+              "down"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": true,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_camera_presets",
+      "title": "管理摄像机常看位",
+      "description": "仅限服务端绑定的摄像机。list 读取米家常看位编号、名称、设备坐标和表版本 baseHash。update 和 delete 需同时传 index 及 baseHash。更新可改名或同时改两个坐标，保留倍率。禁止删除 1 号位及 3 Pro 的 2 号位。goto 按 index 切换。add 根据 name、angle、elevation 追加常看位，最多 6 个，拒绝重名、重复坐标和覆盖。写入前请先预览，仅 execute=true 执行。verified 表示已回读设备属性，仍需看画面确认物理位置。unknown 时先重新读表，不自动重发。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[1-9][0-9]*$",
+            "description": "服务端绑定的完整摄像机 DID，使用无前导零的十进制字符串，不接受名称或别名"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "list",
+              "goto",
+              "add",
+              "update",
+              "delete"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8
+          },
+          "angle": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 101
+          },
+          "elevation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 101
+          },
+          "execute": {
+            "type": "boolean",
+            "default": false,
+            "description": "默认仅预览。实际移动或写入需显式传 true。"
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "did",
+          "op"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "op": {
+                "const": "list"
+              },
+              "index": false,
+              "name": false,
+              "angle": false,
+              "elevation": false,
+              "execute": {
+                "const": false
+              },
+              "baseHash": false
+            },
+            "required": [
+              "op"
+            ]
+          },
+          {
+            "properties": {
+              "op": {
+                "const": "goto"
+              },
+              "name": false,
+              "angle": false,
+              "elevation": false,
+              "baseHash": false
+            },
+            "required": [
+              "op",
+              "index"
+            ]
+          },
+          {
+            "properties": {
+              "op": {
+                "const": "add"
+              },
+              "index": false,
+              "baseHash": false
+            },
+            "required": [
+              "op",
+              "name",
+              "angle",
+              "elevation"
+            ]
+          },
+          {
+            "properties": {
+              "op": {
+                "const": "update"
+              }
+            },
+            "required": [
+              "op",
+              "index",
+              "baseHash"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "name"
+                ]
+              },
+              {
+                "required": [
+                  "angle",
+                  "elevation"
+                ]
+              }
+            ],
+            "dependencies": {
+              "angle": [
+                "elevation"
+              ],
+              "elevation": [
+                "angle"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "op": {
+                "const": "delete"
+              },
+              "name": false,
+              "angle": false,
+              "elevation": false
+            },
+            "required": [
+              "op",
+              "index",
+              "baseHash"
+            ]
+          }
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "sent",
+              "preview",
+              "verified",
+              "unknown"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "angle": {
+                  "type": "integer"
+                },
+                "elevation": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "angle",
+                "elevation"
+              ]
+            }
+          },
+          "activeIndex": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          },
+          "preset": {
+            "type": "object",
+            "properties": {
+              "angle": {
+                "type": "integer"
+              },
+              "elevation": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "angle",
+              "elevation"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": true,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mijia_get_properties",
+      "title": "读取设备属性",
+      "description": "只读。按房间、类别、分组、单设备或 devices 数组批量读取。优先本地中枢，不请求小米云属性接口。按项检查 error、source、stale、readAt 和可选 observedAt。未授权、离线或不支持均不推测数值。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "精确房间名，未绑定房间用「未分组」",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "description": "大类或设备类别，如照明、传感器、light",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "online": {
+            "type": "boolean",
+            "description": "只选在线或离线，未报告状态不计入"
+          },
+          "query": {
+            "type": "string",
+            "description": "按名称、别名、房间、型号或 DID 模糊筛选",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "capability": {
+            "type": "string",
+            "description": "属性、动作或事件短名/中文名，可用 write:亮度、read:温度、notify:开关、event:单击、action:播报",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group": {
+            "type": "string",
+            "description": "静态组、动态组或内置的 收藏/favorites",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "device": {
+            "type": "string",
+            "description": "设备 ID、唯一名称、别名或 房间/名称",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "中文名、服务名/属性或 siid/piid",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "description": "指定要读的属性，优先于默认的关键状态筛选"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "device": {
+                  "type": "string",
+                  "description": "设备 ID、唯一名称、别名或 房间/名称",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "properties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "中文名、服务名/属性或 siid/piid",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "minItems": 1,
+                  "maxItems": 128,
+                  "description": "指定这台设备的属性，省略时优先使用上层 properties"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "device"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 256,
+            "description": "与单个 device 二选一，按请求顺序返回结果"
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "刷新设备清单，绕过读数缓存"
+          },
+          "allowHa": {
+            "type": "boolean",
+            "const": false,
+            "default": false
+          },
+          "maxAgeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "允许复用的读数年龄，默认 30，0 表示不用缓存"
+          },
+          "staleSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "有源时间时的过期阈值，默认 300 秒"
+          },
+          "batteryBelow": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "低电量百分比阈值，默认 20"
+          },
+          "staleMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "长期未更新阈值，默认 60 分钟"
+          },
+          "unchangedMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "观测值长期不变阈值，默认 1440 分钟"
+          },
+          "allProperties": {
+            "type": "boolean",
+            "description": "默认大范围查询每台设备优先选取至多 5 个关键状态，排除静态信息。明确传 true 可展开所有可读属性，建议分房间调用。"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "properties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "did": {
+                        "type": "string"
+                      },
+                      "siid": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "piid": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "value": {},
+                      "source": {
+                        "type": "string"
+                      },
+                      "error": {
+                        "type": "string"
+                      },
+                      "readAt": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "observedAt": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ageMs": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "stale": {
+                        "type": "boolean"
+                      },
+                      "cached": {
+                        "type": "boolean"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "diagnostics": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "readAt": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "devices",
+          "summary",
+          "readAt",
+          "complete"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_snapshot",
+      "title": "保存全屋、房间、分组或规则状态快照",
+      "description": "结果保留在当前连接的有界内存中，返回 snapshotId 用于比较。传 id 时仅选规则引用的设备、属性和变量。onlyIssues 只过滤展示结果。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "精确房间名，未绑定房间用「未分组」",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "description": "大类或设备类别，如照明、传感器、light",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "online": {
+            "type": "boolean",
+            "description": "只选在线或离线，未报告状态不计入"
+          },
+          "query": {
+            "type": "string",
+            "description": "按名称、别名、房间、型号或 DID 模糊筛选",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "capability": {
+            "type": "string",
+            "description": "属性、动作或事件短名/中文名，可用 write:亮度、read:温度、notify:开关、event:单击、action:播报",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group": {
+            "type": "string",
+            "description": "静态组、动态组或内置的 收藏/favorites",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "device": {
+            "type": "string",
+            "description": "设备 ID、唯一名称、别名或 房间/名称",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "中文名、服务名/属性或 siid/piid",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "description": "指定要读的属性，优先于默认的关键状态筛选"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "device": {
+                  "type": "string",
+                  "description": "设备 ID、唯一名称、别名或 房间/名称",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "properties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "中文名、服务名/属性或 siid/piid",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "minItems": 1,
+                  "maxItems": 128,
+                  "description": "指定这台设备的属性，省略时优先使用上层 properties"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "device"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 256,
+            "description": "与单个 device 二选一，按请求顺序返回结果"
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "刷新设备清单，绕过读数缓存"
+          },
+          "allowHa": {
+            "type": "boolean",
+            "const": false,
+            "default": false
+          },
+          "maxAgeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "允许复用的读数年龄，默认 30，0 表示不用缓存"
+          },
+          "staleSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "有源时间时的过期阈值，默认 300 秒"
+          },
+          "batteryBelow": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "低电量百分比阈值，默认 20"
+          },
+          "staleMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "长期未更新阈值，默认 60 分钟"
+          },
+          "unchangedMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080,
+            "description": "观测值长期不变阈值，默认 1440 分钟"
+          },
+          "id": {
+            "type": "string",
+            "description": "关联规则 ID",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "onlyIssues": {
+            "type": "boolean",
+            "description": "仅列问题设备"
+          },
+          "variableScope": {
+            "type": "string",
+            "description": "无规则 ID 时可附加 global 或指定作用域的变量",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "allProperties": {
+            "type": "boolean",
+            "description": "默认大范围查询每台设备优先选取至多 5 个关键状态，排除静态信息。明确传 true 可展开所有可读属性，建议分房间调用。"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "properties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "did": {
+                        "type": "string"
+                      },
+                      "siid": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "piid": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "value": {},
+                      "source": {
+                        "type": "string"
+                      },
+                      "error": {
+                        "type": "string"
+                      },
+                      "readAt": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "observedAt": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ageMs": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "stale": {
+                        "type": "boolean"
+                      },
+                      "cached": {
+                        "type": "boolean"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "diagnostics": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "readAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "snapshotId": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          },
+          "graphHash": {
+            "type": "string"
+          },
+          "layoutHash": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "devices",
+          "summary",
+          "readAt",
+          "complete",
+          "snapshotId"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_get_data_sources",
+      "title": "查询本地中枢与设备数据来源",
+      "description": "仅查看中枢直读和事件推送资格。可用的路由不能保证读数成功。不会执行设备动作。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "精确房间名，未绑定房间用「未分组」",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "category": {
+            "type": "string",
+            "description": "大类或设备类别，如照明、传感器、light",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "online": {
+            "type": "boolean",
+            "description": "只选在线或离线，未报告状态不计入"
+          },
+          "query": {
+            "type": "string",
+            "description": "按名称、别名、房间、型号或 DID 模糊筛选",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "capability": {
+            "type": "string",
+            "description": "属性、动作或事件短名/中文名，可用 write:亮度、read:温度、notify:开关、event:单击、action:播报",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group": {
+            "type": "string",
+            "description": "静态组、动态组或内置的 收藏/favorites",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "refresh": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          },
+          "providerConfigured": {
+            "type": "boolean"
+          },
+          "providerAvailable": {
+            "type": "boolean"
+          },
+          "hubConnected": {
+            "type": "boolean"
+          },
+          "localReadDevices": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "localPushDevices": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cloudReads": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "count",
+          "devices",
+          "providerConfigured"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_trace",
+      "title": "分析规则执行轨迹与当前阻塞条件",
+      "description": "只读。history 提供日志中的执行证据，current 独立给出当前条件、未知项与状态对照。不能用当前值推断历史事实。默认最近 60 分钟，最多 100 条。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "关联规则 ID",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "刷新设备清单，绕过读数缓存"
+          },
+          "allowHa": {
+            "type": "boolean",
+            "const": false,
+            "default": false
+          },
+          "maxAgeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "允许复用的读数年龄，默认 30，0 表示不用缓存"
+          },
+          "staleSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "有源时间时的过期阈值，默认 300 秒"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "history": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "current": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "history",
+          "current",
+          "complete"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_get_history",
+      "title": "查询设备的本地观测历史",
+      "description": "查询当前会话已采集的本地状态和事件。未采集的时间段没有证据，默认回看 24 小时，最多返回 500 条。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string",
+            "description": "设备 ID、唯一名称、别名或 房间/名称",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "siid": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "piid": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 525600
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day",
+              "month"
+            ],
+            "description": "按北京时间汇总全部可用样本，返回 buckets。超出留存不补值。"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "did"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "did",
+          "readings",
+          "properties"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_compare_snapshot",
+      "title": "对比两个状态快照",
+      "description": "比较当前连接保存的两个 snapshotId。按真实设备、服务、属性和变量标识对应，缺失或过期单列，默认只显示变化。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "after": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "onlyChanges": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "before",
+          "after"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unavailable": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "before",
+          "after",
+          "changes"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_control_capabilities",
+      "title": "设备本地控制能力",
+      "description": "按本地路由、设备规格和授权列出候选属性和动作。allowed 不代表实机已验证。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "设备 ID、唯一名称、别名或 房间/名称",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "refresh": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "devices"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_control",
+      "title": "预览或执行本地控制",
+      "description": "传入 items，每项指定 device 和 property/value 或 action/in。scene 可选。默认只预览。仅在已确认目标和参数后显式传 execute=true，逐项检查回执。结果不明时先核对实际状态，勿自动重发。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "string",
+                      "description": "设备 ID、唯一名称、别名或 房间/名称",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "property": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "value": {
+                      "type": [
+                        "boolean",
+                        "number",
+                        "string"
+                      ],
+                      "maxLength": 512
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "device",
+                    "property",
+                    "value"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "string",
+                      "description": "设备 ID、唯一名称、别名或 房间/名称",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "action": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "in": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "boolean",
+                          "number",
+                          "string"
+                        ],
+                        "maxLength": 512
+                      },
+                      "maxItems": 8
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "device",
+                    "action"
+                  ]
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "execute": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "required": [
+          "items"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          },
+          "execute": {
+            "type": "boolean"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "items",
+          "execute",
+          "complete"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "mijia_climate",
+      "title": "本地多联机控制",
+      "description": "通过已配对的 VRF 二级网关直读空调内机。只传 device 查询。控制需要 device、property 和 value，或仅传 steps 组合已绑定内机，默认预览。仅在用户明确要求时 execute=true。禁止推断自动模式，不回退小米云。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "唯一内机名或精确简称。省略时列出所有绑定内机。"
+          },
+          "property": {
+            "type": "string",
+            "enum": [
+              "power",
+              "mode",
+              "temperature",
+              "fan"
+            ]
+          },
+          "value": {
+            "type": [
+              "boolean",
+              "number"
+            ],
+            "description": "开关布尔值。目标温度 16–32 整度。模式 0 制冷、1 制热、2 送风、3 除湿。风速 0 自动、1 低、2 中、3 高。"
+          },
+          "execute": {
+            "type": "boolean",
+            "default": false,
+            "description": "显式执行控制，失败后切勿盲目重试。"
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "device",
+                "property",
+                "value"
+              ],
+              "properties": {
+                "device": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "property": {
+                  "type": "string",
+                  "enum": [
+                    "power",
+                    "mode",
+                    "temperature",
+                    "fan"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "boolean",
+                    "number"
+                  ]
+                },
+                "before": {
+                  "type": [
+                    "boolean",
+                    "number"
+                  ]
+                },
+                "deviceKey": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "dependencies": {
+          "property": [
+            "device",
+            "value"
+          ],
+          "value": [
+            "property",
+            "device"
+          ]
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "string",
+            "enum": [
+              "vrf_lan"
+            ]
+          },
+          "localOnly": {
+            "type": "boolean"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "count": {
+            "type": "integer"
+          },
+          "execute": {
+            "type": "boolean"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "route",
+          "localOnly",
+          "devices",
+          "count",
+          "execute",
+          "complete"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    }
+  ]
+}

@@ -55,3 +55,10 @@ rules/
 /.native/
 /.private/
 !tests/fixtures/rules/
+
+# Desktop development artifacts
+/apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/binaries/
+/apps/desktop/src-tauri/gen/
+/apps/desktop/.vite/
+/scripts/__pycache__/

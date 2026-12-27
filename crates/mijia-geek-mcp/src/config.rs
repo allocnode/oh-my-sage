@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 pub struct Gateway {
+    pub camera: Option<crate::camera::Settings>,
     pub local: Option<crate::bootstrap::local::Configured>,
     pub automatic: Option<crate::account::Automatic>,
     pub address: Option<String>,
@@ -17,6 +18,7 @@ pub enum Command {
     Stdio(Gateway),
     Http(Options, Gateway),
     Files(crate::files::Command),
+    Rehearsal(crate::files::Rehearsal),
 }
 
 pub fn parse(
@@ -38,6 +40,12 @@ pub fn parse(
     if let [verb, args @ ..] = args
         && verb == "rules"
     {
+        if matches!(
+            args.first().map(String::as_str),
+            Some("simulate" | "compare")
+        ) {
+            return crate::files::Rehearsal::parse(args).map(Command::Rehearsal);
+        }
         return crate::files::Command::parse(args).map(Command::Files);
     }
     if let [flag, path, mode] = args
@@ -74,6 +82,35 @@ pub fn parse(
 }
 
 fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &'static str> {
+    let mut waiting = false;
+    let binding = if env("MIJIA_USE_SETUP").as_deref() == Some("1") {
+        let invalid = msg(
+            "安装向导需独立账号目录和自动登录，不能覆盖手工配置的中枢",
+            "Setup requires a private account path, live mode and auto-login without a manual hub pin",
+        );
+        if env("MIJIA_LIVE_GATEWAY").as_deref() != Some("1")
+            || env("MIJIA_AUTO_LOGIN").as_deref() != Some("1")
+            || ["GATEWAY_URL", "MIJIA_TRUSTED_HUB_DID"]
+                .iter()
+                .any(|k| env(k).is_some_and(|v| !v.trim().is_empty()))
+        {
+            return Err(invalid);
+        }
+        let path = env("MIJIA_ACCOUNT_FILE").ok_or(invalid)?;
+        let pin = crate::account::binding(std::path::Path::new(&path)).map_err(|_| invalid)?;
+        waiting = pin.is_none();
+        pin
+    } else {
+        None
+    };
+    // Do not enable a live connector until the user has chosen a specific
+    // cloud-verified hub. Restart just this instance after first pairing.
+    let env = |key: &str| match (key, &binding) {
+        ("MIJIA_LIVE_GATEWAY" | "MIJIA_AUTO_LOGIN", None) if waiting => Some("0".to_owned()),
+        ("GATEWAY_URL", Some((_, ip))) => Some(format!("http://{ip}")),
+        ("MIJIA_TRUSTED_HUB_DID", Some((did, _))) => Some(did.clone()),
+        _ => env(key),
+    };
     let address = env("GATEWAY_URL")
         .filter(|s| !s.trim().is_empty())
         .as_deref()
@@ -95,13 +132,22 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
         None
     };
     let gateway = Gateway {
-        local: crate::bootstrap::local::configure(&env, address.as_ref().and(trusted.as_deref()))?,
-        automatic: crate::account::configured(&env, address.as_deref(), connector.is_some())?,
+        local: if waiting {
+            None
+        } else {
+            crate::bootstrap::local::configure(env, address.as_ref().and(trusted.as_deref()))?
+        },
+        camera: if waiting {
+            None
+        } else {
+            crate::camera::configured(env, address.as_ref().and(trusted.as_deref()))?
+        },
+        automatic: crate::account::configured(env, address.as_deref(), connector.is_some())?,
         address,
         connector,
     };
     if http || env("MCP_TRANSPORT").is_some_and(|v| v.eq_ignore_ascii_case("http")) {
-        return Ok(Command::Http(Options::parse(env)?, gateway));
+        return Ok(Command::Http(Options::parse_with_setup(env)?, gateway));
     }
     Ok(Command::Stdio(gateway))
 }
@@ -128,6 +174,7 @@ fn service_settings(input: &str) -> Result<HashMap<&str, &str>, &'static str> {
                 | "MIJIA_MIPS_IDENTITY_DIR"
                 | "MIJIA_LOCAL_BRIDGE_FILE"
                 | "MIJIA_AUTO_LOGIN"
+                | "MIJIA_USE_SETUP"
                 | "MIJIA_ACCOUNT_FILE"
         ) || settings.insert(name, value).is_some()
         {
@@ -159,6 +206,7 @@ mod tests {
                 address: None,
                 connector: None,
                 automatic: None,
+                camera: None,
                 local: None
             }))
         ));
@@ -170,6 +218,7 @@ mod tests {
                     address: None,
                     connector: None,
                     automatic: None,
+                    camera: None,
                     local: None
                 }
             ))
@@ -182,6 +231,7 @@ mod tests {
                     address: None,
                     connector: None,
                     automatic: None,
+                    camera: None,
                     local: None
                 }
             ))
@@ -197,10 +247,10 @@ mod tests {
         assert!(parse(&[], |key| (key == "GATEWAY_URL").then(|| "invalid".into())).is_err());
         let bare = |key: &str| (key == "GATEWAY_URL").then(|| "127.0.0.1:4321/".into());
         assert!(
-            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None,local:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None,camera:None,local:None})) if s=="http://127.0.0.1:4321")
         );
         assert!(
-            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None,local:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None,camera:None,local:None})) if s=="http://127.0.0.1:4321")
         );
         for bad in [
             "http:///missing",
@@ -219,8 +269,15 @@ mod tests {
                 "MIJIA_LIVE_GATEWAY" => Some(value.to_string()),
                 "GATEWAY_URL" => Some("http://test.invalid".into()),
                 "MIJIA_TRUSTED_HUB_DID"
+                | "MIJIA_USE_SETUP"
+                | "OH_MY_SAGE_SETUP"
                 | "MIJIA_AUTO_LOGIN"
                 | "MIJIA_MIPS_IDENTITY_DIR"
+                | "MIJIA_VRF_FILE"
+                | "MIJIA_LOCAL_CONTROL"
+                | "MIJIA_CAMERA_DID"
+                | "MIJIA_CAMERA_FILE"
+                | "MIJIA_CAMERA_PEERS"
                 | "MIJIA_LOCAL_BRIDGE_FILE" => None,
                 other if other.starts_with("MCP_") => None,
                 _ => panic!("unexpected gateway setting"),

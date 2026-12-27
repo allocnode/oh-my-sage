@@ -14,7 +14,9 @@ use mijia_service::{
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
+mod rehearsal;
 mod scan;
+pub use rehearsal::Rehearsal;
 mod shared;
 #[cfg(test)]
 mod tests;
@@ -372,8 +374,8 @@ impl Command {
                 Ok(Self::Call(items[0].clone(), args))
             }
             _ => Err(msg(
-                "请使用 rules pull、status、push、call、check 或 scan",
-                "expected rules pull, status, push, call, check or scan",
+                "请使用 rules pull、status、push、call、check、simulate、compare 或 scan",
+                "expected rules pull, status, push, call, check, simulate, compare or scan",
             )),
         }
     }

@@ -1,18 +1,26 @@
 import {tool} from 'ai';
 import {jsonSchema} from '@ai-sdk/ui-utils';
-import {READ_ONLY_GATEWAY_METHODS} from '@/core/tools/misc';
-import type {NativeGateway} from '../gateway/native';
+import {READ_ONLY_GATEWAY_METHODS} from '../../core/tools/read-only';
 import contractData from '../../../tests/fixtures/mcp/catalog.json';
+import nativeCatalog from '../../../tests/fixtures/mcp/native-catalog.json';
 
 const {tools} = contractData;
 
-// 只开放网页版原有工具。认证、断开连接和未审核的新工具不交给模型。
-const allowed = new Set([
-    'get_devices', 'get_device', 'call_api', 'get_graphs', 'get_graph', 'patch_graph',
-    'put_graph_text', 'query_rules', 'get_log', 'check_layout', 'create_graph',
-    'update_graph', 'delete_graph', 'toggle_graph', 'get_variables', 'set_variable',
-    'create_variable', 'delete_variable', 'get_variable_value', 'get_variable_config',
+// Desktop additionally enforces this allowlist on the Rust side.
+const reads = new Set([
+    'get_devices', 'get_device', 'get_graphs', 'get_graph', 'query_rules', 'get_log',
+    'check_layout', 'get_variables', 'get_variable_value', 'get_variable_config',
     'validate_graph', 'validate_graph_capabilities',
+]);
+const web = new Set([
+    ...reads, 'call_api', 'patch_graph', 'put_graph_text', 'create_graph', 'update_graph',
+    'delete_graph', 'toggle_graph', 'set_variable', 'create_variable', 'delete_variable',
+]);
+// The desktop's opt-in home queries never include local preferences, camera
+// sessions, VRF or control methods. Keep the existing Web tool surface intact.
+const desktopReads = new Set([
+    ...reads, 'get_rooms', 'health_check', 'get_data_sources', 'get_properties',
+    'get_history', 'trace', 'snapshot', 'compare_snapshot', 'control_capabilities',
 ]);
 
 type Fields = Record<string, unknown>;
@@ -48,24 +56,36 @@ function webResult(name: string, data: Fields) {
     }
 }
 
-export function nativeAgentTools(gateway: NativeGateway) {
-    return Object.fromEntries(tools.flatMap(definition => {
+export function nativeAgentTools(
+    gateway: {call(name: string, args: Fields): Promise<Fields>},
+    mode: 'web' | 'read-only' = 'web',
+) {
+    const readOnly = mode === 'read-only';
+    const definitions = readOnly ? [...tools, ...nativeCatalog.tools] : tools;
+    return Object.fromEntries(definitions.flatMap(definition => {
         const name = definition.name.replace(/^mijia_/, '');
-        if (!allowed.has(name)) return [];
+        if (readOnly ? !desktopReads.has(name) || definition.annotations?.readOnlyHint !== true : !web.has(name)) return [];
         const webName = name === 'call_api' ? 'call_gateway_api' : name;
         // 与服务端共用参数定义，兼容网页旧校验格式和 get_device 的完整详情默认值。
         const schema = definition.inputSchema;
         const fields = schema.properties;
         const properties = {...fields} as Fields;
-        if (name === 'validate_graph' && fields.graph?.properties) {
+        if (readOnly) {
+            delete properties.local;
+            delete properties.allowHa;
+        }
+        if (name === 'validate_graph' && 'graph' in fields && fields.graph?.properties) {
             const {nodes, cfg} = fields.graph.properties;
             Object.assign(properties, {nodes, cfg});
         }
-        if (name === 'get_device') properties.detail = {...fields.detail, default: 'full'};
+        if (name === 'get_device' && 'detail' in fields) properties.detail = {...fields.detail, default: 'full'};
         return [[webName, tool({
             description: name === 'get_device' ? '获取设备详情及 MIOT Spec 能力，默认完整返回。' : definition.description,
             parameters: jsonSchema<Fields>({...schema, properties} as Parameters<typeof jsonSchema>[0]),
             execute: async (input) => {
+                if (readOnly && (!input || typeof input !== 'object' || 'local' in input || 'allowHa' in input || 'execute' in input)) {
+                    return {success: false, error: 'invalid_request'};
+                }
                 if (name === 'call_api' && !READ_ONLY_GATEWAY_METHODS.has(String(input.method))) {
                     return {success: false, error: '该方法不在已验证的只读 API 白名单中'};
                 }
@@ -73,6 +93,7 @@ export function nativeAgentTools(gateway: NativeGateway) {
                     const args = nativeArgs(name, input);
                     return webResult(name, await gateway.call(definition.name, args));
                 } catch (error) {
+                    if (readOnly) return {success: false, error: 'read_failed'};
                     return {success: false, error: error instanceof Error ? error.message : '共享服务调用失败'};
                 }
             },

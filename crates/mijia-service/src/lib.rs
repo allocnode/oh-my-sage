@@ -1,7 +1,16 @@
 //! Application operations with injected hub, state and time interfaces.
 
-pub use mijia_rules::{language, localized_format};
+pub use mijia_rules::{language, localized_format, simulation};
 pub mod commit;
+pub mod control;
+pub mod directory;
+pub mod health;
+pub mod preferences;
+pub mod samples;
+pub mod selection;
+pub mod telemetry;
+pub mod trace;
+
 pub mod drafts;
 mod errors;
 pub mod gateway_url;

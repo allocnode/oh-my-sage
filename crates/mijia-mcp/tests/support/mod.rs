@@ -14,11 +14,12 @@ use uuid::Uuid;
 pub struct Fake {
     connected: AtomicBool,
     writer: tokio::sync::Mutex<()>,
-    storage: Mutex<[Option<Value>; 2]>,
+    storage: Mutex<[Option<Value>; 4]>,
     peer: Arc<Peer>,
 }
 
 struct Data {
+    devices: Value,
     graphs: Vec<Value>,
     variables: Vec<Value>,
     writes: Vec<WriteMethod>,
@@ -30,6 +31,11 @@ struct Peer {
 }
 
 impl Fake {
+    #[allow(dead_code)]
+    pub fn replace_devices(&self, devices: Value) {
+        self.peer.data.lock().unwrap().devices = devices;
+    }
+
     #[allow(dead_code)]
     pub fn bridge_slot(&self, id: &str, value: u64) {
         let mut data = self.peer.data.lock().unwrap();
@@ -59,9 +65,7 @@ impl HubReader for Peer {
                     .find(|g| g["id"] == params["id"])
                     .map(|g| json!({"id":g["id"],"nodes":g["nodes"]}))
                     .ok_or(Error::Unavailable("rule")),
-                ReadMethod::GetDevList => Ok(
-                    json!({"devList":{"lamp":{"name":"Light","online":false,"urn":"urn:test:light"}}}),
-                ),
+                ReadMethod::GetDevList => Ok(data.devices.clone()),
                 ReadMethod::GetVarScopeList
                     if data.variables.iter().any(|v| v["scope"] == "Rdemo") =>
                 {
@@ -212,6 +216,7 @@ fn fixture(writable: bool, empty_graph: bool) -> (Arc<Operations>, Arc<Fake>) {
         graph["nodes"] = json!([]);
     }
     let data = Data {
+        devices: json!({"devList":{"lamp":{"name":"Light","online":false,"urn":"urn:test:light"}}}),
         graphs: vec![graph],
         variables: vec![json!({"scope":"global","id":"test","type":"number","value":5})],
         writes: vec![],

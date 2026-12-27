@@ -102,6 +102,40 @@ impl Client {
         Ok(Self { service })
     }
 
+    async fn advertised(&self) -> Result<Vec<rmcp::model::Tool>> {
+        let catalog = tokio::time::timeout(
+            Duration::from_secs(10),
+            self.service.peer().list_all_tools_with_max_pages(4),
+        )
+        .await
+        .map_err(|_| Error::Timeout("MCP tools/list"))?
+        .map_err(|_| Error::Unavailable("MCP tools/list"))?;
+        Ok(catalog.items)
+    }
+
+    /// Never expose arbitrary descriptions or tools supplied by a remote service.
+    pub async fn tool_names(&self) -> Result<Vec<String>> {
+        Ok(self
+            .advertised()
+            .await?
+            .into_iter()
+            .filter(|tool| crate::catalog::contract(&tool.name).is_ok())
+            .map(|tool| tool.name.into_owned())
+            .collect())
+    }
+
+    /// Check only the current principal's advertised read capability. No
+    /// device read, fallback identity, or raw peer schema is exposed to UI.
+    pub async fn supports_device_evidence(&self) -> Result<bool> {
+        let catalog = self.advertised().await?;
+        Ok(catalog.iter().any(|tool| {
+            tool.name == "mijia_get_device"
+                && tool.input_schema.get("properties").is_some_and(|fields| {
+                    fields["evidence"]["type"] == "boolean" && fields["dids"]["type"] == "array"
+                })
+        }))
+    }
+
     /// Narrow read-only adapter for a scan against an existing installation
     /// whose result schemas predate this client. No direct gateway session.
     pub fn shared_reader(&self) -> impl Tools + use<> {
@@ -185,7 +219,7 @@ async fn invoke(
     arguments: Value,
     schema: Option<&crate::catalog::Contract>,
 ) -> Result<Value> {
-    let mutating = schema.is_some_and(|s| s.write) && arguments["dryRun"] != true;
+    let mutating = schema.is_some_and(|s| s.mutating(&arguments));
     let Value::Object(args) = arguments else {
         return Err(Error::Invalid("tool arguments"));
     };
@@ -237,7 +271,10 @@ mod tests {
         let properties = "mijia_get_properties";
         let request = json!({"device":"d","allProperties":true,"allowHa":false,"maxAgeSeconds":0});
         assert!(shared_request(properties, &request).is_ok());
-        assert!(checked_contract(properties, &request).is_err());
+        assert!(checked_contract(properties, &request).is_ok());
+        let mut forbidden = request.clone();
+        forbidden["allowHa"] = json!(true);
+        assert!(checked_contract(properties, &forbidden).is_err());
         let mut exact =
             json!({"device":"d","properties":["13/14"],"allowHa":false,"maxAgeSeconds":0});
         assert!(shared_request(properties, &exact).is_ok());

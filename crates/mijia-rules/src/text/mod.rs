@@ -41,6 +41,12 @@ impl Context {
     }
 
     pub fn resolve(&self, token: &str) -> Parse<String> {
+        self.resolve_name(token, false)
+    }
+
+    /// Only enable aliases after replacing any hub-provided aliases with
+    /// this household's validated preferences.
+    pub fn resolve_name(&self, token: &str, trusted_aliases: bool) -> Parse<String> {
         let name = if token.starts_with('"') {
             serde_json::from_str::<String>(token).map_err(|_| "invalid device name")?
         } else {
@@ -49,10 +55,28 @@ impl Context {
         if self.devices.contains_key(&name) {
             return Ok(name);
         }
+        let wanted = name.trim();
         let mut matches = self.devices.iter().filter(|(_, item)| {
-            item["name"]
-                .as_str()
-                .is_some_and(|s| s.trim() == name.trim())
+            let matches_name = |s: &str| {
+                !s.is_empty()
+                    && (item["name"].as_str().is_some_and(|n| n.trim() == s)
+                        || trusted_aliases
+                            && item["aliases"].as_array().is_some_and(|aliases| {
+                                aliases
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .any(|a| a.trim() == s)
+                            }))
+            };
+            matches_name(wanted)
+                || trusted_aliases
+                    && wanted.split_once('/').is_some_and(|(room, candidate)| {
+                        !room.trim().is_empty()
+                            && item["roomName"]
+                                .as_str()
+                                .is_some_and(|r| r.trim() == room.trim())
+                            && matches_name(candidate.trim())
+                    })
         });
         match (matches.next(), matches.next()) {
             (Some((id, _)), None) => Ok(id.clone()),
@@ -571,3 +595,6 @@ pub fn device_tokens(text: &str) -> Vec<String> {
     }
     devices
 }
+
+mod capability;
+pub use capability::{capability_aliases, capability_matches};

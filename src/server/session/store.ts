@@ -6,6 +6,9 @@
 import fs from 'fs';
 import path from 'path';
 import {getAppHome} from '../home';
+import type {SessionMessage, ToolCall} from '../agent/engine';
+
+export type {SessionMessage, ToolCall} from '../agent/engine';
 
 /**
  * Session 元数据
@@ -18,31 +21,6 @@ export interface SessionMeta {
     updatedAt: string;
     messageCount: number;
     isActive: boolean;
-}
-
-/**
- * Session 消息
- */
-export interface SessionMessage {
-    seq: number;
-    role: 'user' | 'assistant' | 'compressed';
-    content: string;
-    timestamp: string;
-    thinking?: string;
-    toolCalls?: ToolCall[];
-    /** 仅 compressed：摘要覆盖 seq 小于此值的消息，seq >= 此值的非摘要消息仍原样进入上下文 */
-    keepFromSeq?: number;
-}
-
-/**
- * 工具调用记录
- */
-export interface ToolCall {
-    toolCallId?: string;  // Vercel AI SDK 的工具调用 ID
-    tool: string;
-    args: any;
-    result: any;
-    success: boolean;
 }
 
 /**

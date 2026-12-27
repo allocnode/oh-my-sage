@@ -266,20 +266,33 @@ impl Broker {
         .await;
     }
     async fn rpc(&mut self, topic: &str) -> (u32, Value) {
-        let Packet::Publish(p) = self.next().await else {
-            panic!("expected publish")
-        };
-        assert_eq!(p.topic.as_ref(), topic.as_bytes());
-        assert!(!p.dup && !p.retain);
-        assert_eq!(p.qos, QoS::ExactlyOnce);
-        self.send(Packet::PubRec(PubRec::new(p.pkid, None))).await;
-        let Packet::PubRel(release) = self.next().await else {
-            panic!("expected release")
-        };
-        assert_eq!(release.pkid, p.pkid);
-        self.send(Packet::PubComp(PubComp::new(p.pkid, None))).await;
-        let (id, v) = wire::decode(&p.payload).unwrap();
-        (id.unwrap(), v)
+        self.batch(topic, 1).await.pop().unwrap()
+    }
+
+    async fn batch(&mut self, topic: &str, count: usize) -> Vec<(u32, Value)> {
+        let mut pending = HashSet::new();
+        let mut result = Vec::new();
+        while result.len() < count || !pending.is_empty() {
+            match self.next().await {
+                Packet::Publish(p) => {
+                    assert_eq!(p.topic.as_ref(), topic.as_bytes());
+                    assert!(!p.dup && !p.retain);
+                    assert_eq!(p.qos, QoS::ExactlyOnce);
+                    assert!(pending.insert(p.pkid));
+                    assert!(result.len() < count);
+                    let (id, v) = wire::decode(&p.payload).unwrap();
+                    result.push((id.unwrap(), v));
+                    self.send(Packet::PubRec(PubRec::new(p.pkid, None))).await;
+                }
+                Packet::PubRel(release) => {
+                    assert!(pending.remove(&release.pkid));
+                    self.send(Packet::PubComp(PubComp::new(release.pkid, None)))
+                        .await;
+                }
+                _ => panic!("expected MQTT publish or release"),
+            }
+        }
+        result
     }
     async fn publish(&mut self, topic: &str, mid: u32, v: Value) {
         self.send(Packet::Publish(Publish::new(
@@ -302,6 +315,22 @@ impl Broker {
         listener: &TcpListener,
         acceptor: &TlsAcceptor,
         event_grant: SubscribeReasonCode,
+    ) -> Self {
+        Self::with_device(
+            listener,
+            acceptor,
+            event_grant,
+            "lamp",
+            "pmfbj.light.xsx340",
+        )
+        .await
+    }
+    async fn with_device(
+        listener: &TcpListener,
+        acceptor: &TlsAcceptor,
+        event_grant: SubscribeReasonCode,
+        did: &str,
+        model: &str,
     ) -> Self {
         let (tcp, _) = listener.accept().await.unwrap();
         tcp.set_nodelay(true).unwrap();
@@ -326,11 +355,14 @@ impl Broker {
         b.subscribe(wire::CHANGES).await;
         let (id, v) = b.rpc(wire::ROSTER).await;
         assert_eq!(v, json!({}));
-        b.publish("123/reply",id,json!({"devList":{"lamp":{"model":"pmfbj.light.xsx340","urn":"fixture","online":true,"specV2Access":true,"pushAvailable":true}}})).await;
-        b.subscribe("master/appMsg/notify/iot/lamp/property/#")
+        b.publish("123/reply",id,json!({"devList":{(did):{"model":model,"urn":"fixture","online":true,"specV2Access":true,"pushAvailable":true}}})).await;
+        b.subscribe(&format!("master/appMsg/notify/iot/{did}/property/#"))
             .await;
-        b.subscribe_ack("master/appMsg/notify/iot/lamp/event/#", event_grant)
-            .await;
+        b.subscribe_ack(
+            &format!("master/appMsg/notify/iot/{did}/event/#"),
+            event_grant,
+        )
+        .await;
         b
     }
 }
@@ -404,7 +436,14 @@ async fn mutual_tls_roster_push_control_readback_and_no_replay() {
         aiid: 1,
     };
     reader.grants.insert(action.clone());
-    assert!(!reader.allows(&action));
+    assert!(reader.allows(&action));
+    // An explicit action grant must never let the property bridge invoke it.
+    assert!(matches!(
+        reader.set(action, json!(1), "stale").await,
+        Err(Error::NotSent(
+            "MIPS property grant and scalar value required"
+        ))
+    ));
     // Replace the private production address with the isolated loopback endpoint.
     let mut local = MqttOptions::new("123", "127.0.0.1", listener.local_addr().unwrap().port());
     local.set_transport(reader.options.transport());
@@ -568,6 +607,91 @@ async fn mutual_tls_roster_push_control_readback_and_no_replay() {
     };
     timeout(Duration::from_secs(15), async {
         tokio::join!(caller, broker);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn local_presets_pin_model_and_grant_then_read_back_one_dispatch() {
+    use crate::camera::presets::access_bound;
+    const DID: &str = "42";
+    const MODEL: &str = "xiaomi.camera.pc02";
+    let (mut cfg, acceptor) = fixture();
+    cfg.controls = grants(vec![Address::Property {
+        did: DID.into(),
+        siid: 10,
+        piid: 2,
+    }])
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = Mips::new(cfg).unwrap();
+    let mut local = MqttOptions::new("123", "127.0.0.1", listener.local_addr().unwrap().port());
+    local.set_transport(client.options.transport());
+    client.options = local;
+    let caller = async move {
+        client.fetch(json!({"op":"routes"})).await.unwrap();
+        let hub = Central::isolated(client);
+        let args = json!({"op":"goto","index":2,"execute":true});
+        assert!(
+            access_bound(&hub, DID, MODEL, "goto", &args, false)
+                .await
+                .is_err()
+        );
+        assert!(
+            access_bound(&hub, DID, "xiaomi.camera.083ac1", "goto", &args, true)
+                .await
+                .is_err()
+        );
+        let add = json!({"name":"B","angle":11,"elevation":10,"execute":true});
+        assert!(
+            access_bound(&hub, DID, MODEL, "add", &add, true)
+                .await
+                .is_err()
+        );
+        let result = access_bound(&hub, DID, MODEL, "goto", &args, true)
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "verified");
+        assert_eq!(result["activeIndex"], 2);
+        assert_eq!(result["transport"], "native_mips");
+    };
+    let server = async {
+        let mut b = Broker::with_device(
+            &listener,
+            &acceptor,
+            SubscribeReasonCode::Success(QoS::ExactlyOnce),
+            DID,
+            MODEL,
+        )
+        .await;
+        for stage in 0..3 {
+            if stage == 2 {
+                let (id, write) = b.rpc(wire::RPC).await;
+                assert_eq!(write["rpc"]["method"], "set_properties");
+                assert_eq!(
+                    write["rpc"]["params"],
+                    json!([{"did":DID,"siid":10,"piid":2,"value":2}])
+                );
+                b.publish("123/reply",id,json!({"id":write["rpc"]["id"],"result":[{"did":DID,"siid":10,"piid":2,"code":0}]})).await;
+            }
+            for (id, query) in b.batch(wire::READ, 2).await {
+                assert_eq!(query["did"], DID);
+                assert_eq!(query["siid"], 10);
+                let value = match query["piid"].as_u64() {
+                    Some(1) => json!(r#"[{"idx":2,"location":4,"name":"QQ==","pos":"[10,20]"}]"#),
+                    Some(2) => json!(if stage == 2 { 2 } else { 0 }),
+                    _ => panic!("unexpected camera property"),
+                };
+                b.publish("123/reply", id, json!({"value":value})).await;
+            }
+        }
+        // Keep the socket open until the final reply has been consumed.
+        let mut data = [0u8; 1];
+        assert_eq!(b.socket.read(&mut data).await.unwrap_or(0), 0);
+    };
+    timeout(Duration::from_secs(10), async {
+        tokio::join!(caller, server);
     })
     .await
     .unwrap();

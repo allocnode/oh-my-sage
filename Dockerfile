@@ -57,8 +57,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmake \
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY src/i18n/mcp-catalog.json ./src/i18n/mcp-catalog.json
-COPY tests/fixtures/mcp/catalog.json ./tests/fixtures/mcp/catalog.json
+COPY src/i18n/mcp-catalog.json src/i18n/mcp-catalog-native.json ./src/i18n/
+COPY tests/fixtures/mcp/catalog.json tests/fixtures/mcp/native-catalog.json ./tests/fixtures/mcp/
 RUN cargo build --release --locked --bin mijia-geek-mcp
 
 # Linux 发布包只导出同一个 Bookworm 可执行文件，不带编译环境。
@@ -86,7 +86,7 @@ FROM deps AS web-build
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY next.config.js tsconfig.json .eslintrc.json ./
 COPY src ./src
-COPY tests/fixtures/mcp/catalog.json ./tests/fixtures/mcp/catalog.json
+COPY tests/fixtures/mcp/catalog.json tests/fixtures/mcp/native-catalog.json ./tests/fixtures/mcp/
 COPY .agents/skills/mijia-automation ./.agents/skills/mijia-automation
 # 单独构建 standalone，不影响开发机上的 next build 和 next start。
 RUN printf '\nmodule.exports.output = "standalone";\n' >> next.config.js && npm run build

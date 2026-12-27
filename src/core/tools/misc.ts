@@ -5,21 +5,9 @@
 import { mcpText } from "../../i18n/mcp.js";
 import { GatewayClient } from '../gateway/client';
 import type { ToolResponse } from '../types';
+import { READ_ONLY_GATEWAY_METHODS } from './read-only';
 
-export const READ_ONLY_GATEWAY_METHODS = new Set([
-    'getApiList',
-    'getBackupConfig',
-    'getBackupList',
-    'getBackupProgress',
-    'getDevList',
-    'getGraph',
-    'getGraphList',
-    'getLog',
-    'getVarConfig',
-    'getVarList',
-    'getVarScopeList',
-    'getVarValue',
-]);
+export { READ_ONLY_GATEWAY_METHODS } from './read-only';
 
 export async function callGatewayApi(
     gateway: GatewayClient,

@@ -38,6 +38,49 @@ pub fn parse(input: &str) -> Result<(String, Url)> {
     Ok((address, parsed))
 }
 
+/// Validate a Xiaomi account endpoint before using it for an HTTPS request.
+/// Never follow a redirect to an unverified host or show a private poll URL.
+pub fn xiaomi_account_url(raw: &str) -> Result<Url> {
+    const INVALID_ACCOUNT: Error = Error::Invalid("xiaomi_account_url");
+    if raw.len() > 4096 || raw.contains(['\\', '#']) || !raw.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(INVALID_ACCOUNT);
+    }
+    let url = Url::parse(raw).map_err(|_| INVALID_ACCOUNT)?;
+    let host = url.host_str().ok_or(INVALID_ACCOUNT)?;
+    if url.scheme() != "https"
+        || url.as_str() != raw
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !(host == "account.xiaomi.com" || host.ends_with(".account.xiaomi.com"))
+        || !host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return Err(INVALID_ACCOUNT);
+    }
+    Ok(url)
+}
+
+/// Only the short-lived consent link can be handed to a QR encoder or browser.
+pub fn xiaomi_display_url(raw: &str) -> Result<Url> {
+    let url = xiaomi_account_url(raw)?;
+    if raw.len() > 2048
+        || url.path() != "/longPolling/login"
+        || !url
+            .query_pairs()
+            .any(|(key, value)| key == "ticket" && !value.is_empty())
+    {
+        return Err(Error::Invalid("xiaomi_display_url"));
+    }
+    Ok(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

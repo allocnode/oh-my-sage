@@ -19,6 +19,7 @@
 !crates/**/src/
 !crates/**/src/**
 !tests/fixtures/mcp/catalog.json
+!tests/fixtures/mcp/native-catalog.json
 !.agents/skills/mijia-automation/**
 **/.env*
 **/*.pem

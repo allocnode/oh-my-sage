@@ -13,9 +13,10 @@ mod tests;
 mod tls;
 mod wire;
 
+pub use mijia_service::control::Address;
+use mijia_service::control::Command;
 use mijia_service::{Error, Result};
 use rumqttc::{TlsConfiguration, Transport, v5::MqttOptions};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::Session;
 
@@ -33,23 +34,10 @@ const INVALID: Error = Error::Invalid("native MIPS configuration");
 const OFFLINE: Error = Error::Unavailable("local MIPS gateway");
 const VIA: &str = "native_mips";
 
-/// Entries in the private, hub-bound allowlist. There is no wildcard and a
-/// property permission never authorizes an action with the same numeric ID.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Address {
-    Property { did: String, siid: u32, piid: u32 },
-    Action { did: String, siid: u32, aiid: u32 },
-}
-
-impl Address {
-    fn valid(&self) -> bool {
-        let (did, siid, iid) = match self {
-            Self::Property { did, siid, piid } => (did, siid, piid),
-            Self::Action { did, siid, aiid } => (did, siid, aiid),
-        };
-        *siid > 0 && *iid > 0 && wire::did_ok(did) && !did.starts_with("proxy.")
-    }
+/// Enforce the stricter MQTT device namespace on top of shared control validation.
+fn valid_mips(address: &Address) -> bool {
+    let (Address::Property { did, .. } | Address::Action { did, .. }) = address;
+    address.valid() && wire::did_ok(did) && !did.starts_with("proxy.")
 }
 
 fn grants(entries: Vec<Address>) -> Result<HashSet<Address>> {
@@ -58,7 +46,7 @@ fn grants(entries: Vec<Address>) -> Result<HashSet<Address>> {
     }
     let mut verified = HashSet::new();
     for entry in entries {
-        if !entry.valid() || !verified.insert(entry) {
+        if !valid_mips(&entry) || !verified.insert(entry) {
             return Err(INVALID);
         }
     }
@@ -204,17 +192,26 @@ impl Drop for Mips {
 
 impl Mips {
     pub fn allows(&self, addr: &Address) -> bool {
-        matches!(addr, Address::Property { .. })
-            && self.lease.valid()
-            && !self.stop.is_cancelled()
-            && self.grants.contains(addr)
+        self.lease.valid() && !self.stop.is_cancelled() && self.grants.contains(addr)
+    }
+
+    async fn control(&self, command: Command) -> Result<Value> {
+        let address = command.address().clone();
+        if !self.allows(&address) {
+            return Err(Error::NotSent("MIPS grant required"));
+        }
+        let link = self.online().ok_or(Error::NotSent("MIPS unavailable"))?;
+        link.dispatch(address, command.wire()).await
     }
 
     /// A grant is per exact device and property. The caller validates the
     /// intended value against the model and a user-approved plan first.
     /// A receipt does not establish that the physical device changed.
     pub async fn set(&self, address: Address, value: Value, epoch: &str) -> Result<Value> {
-        if !self.allows(&address) || !wire::scalar(&value) {
+        if !matches!(&address, Address::Property { .. })
+            || !self.allows(&address)
+            || !wire::scalar(&value)
+        {
             return Err(Error::NotSent(
                 "MIPS property grant and scalar value required",
             ));

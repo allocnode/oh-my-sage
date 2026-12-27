@@ -1,0 +1,155 @@
+.home-menu,
+.home-tabs,
+.home-row,
+.home-library-row,
+.home-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.home-menu,
+.home-tabs,
+.home-row {
+  flex-wrap: wrap;
+}
+.page > .home-menu:not(:empty) {
+  margin: 20px 0 0;
+}
+.page > .home-menu:not(:empty) + .controls {
+  margin: 14px 0;
+}
+.home-library-row > .row-link {
+  min-width: 0;
+  flex: 1;
+}
+.home-library-row > .row-link .subtle {
+  flex-shrink: 0;
+}
+.home-tabs {
+  padding: 3px;
+  background: var(--rail);
+  border-radius: 10px;
+  font-size: 13px;
+  gap: 3px;
+  max-width: 100%;
+  justify-self: start;
+}
+.home-tabs button {
+  padding: 6px 11px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.home-tabs button:hover {
+  color: var(--ink);
+}
+.home-tabs button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-weight: 550;
+}
+.home-content,
+.home-confirm,
+.home-unit[open] {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  align-content: start;
+}
+.home-content > *,
+.home-confirm > * {
+  min-width: 0;
+}
+.home-content > button,
+.home-confirm > button {
+  justify-self: start;
+}
+.home-content label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.home-row,
+.home-unit summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+.home-unit {
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.home-unit summary {
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.home-unit summary span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.home-unit summary::after {
+  content: '+';
+  color: var(--muted);
+}
+.home-unit[open] summary::after {
+  content: '−';
+}
+.home-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  max-width: 100%;
+}
+.home-field > label {
+  flex: 1;
+  align-items: center;
+  grid-template-columns: minmax(95px, 1fr) minmax(135px, 1fr);
+  gap: 10px;
+}
+.home-field select {
+  min-width: 0;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--paper);
+  padding: 2px 8px;
+}
+.home-table {
+  max-height: 46vh;
+}
+.home-table th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  white-space: nowrap;
+}
+.home-table td {
+  overflow-wrap: anywhere;
+  min-width: 92px;
+}
+.home-link {
+  color: var(--green);
+  text-align: left;
+  font-weight: 550;
+}
+.home-confirm {
+  background: var(--rail);
+  border-radius: 12px;
+  padding: 18px;
+}
+.home-confirm h3 {
+  font-weight: 600;
+}
+.home-confirm .home-menu {
+  justify-content: end;
+}
+@media (max-width: 640px) {
+  .home-field > label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

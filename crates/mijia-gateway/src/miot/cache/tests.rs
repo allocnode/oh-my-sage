@@ -37,11 +37,20 @@ async fn offline_first_after_reopening_root() {
         .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
         .build()
         .unwrap();
+    assert_eq!(*second.cached(MODEL.into()).await.unwrap(), model);
     assert_eq!(*second.definition(MODEL.into()).await.unwrap(), model);
     let path = root.join(FOLDER).join(filename(MODEL));
     let other = format!("{MODEL}:revision");
     fs::rename(&path, root.join(FOLDER).join(filename(&other))).unwrap();
     assert!(load(&root, &other).is_none());
+    assert!(matches!(
+        second.cached(MODEL.into()).await,
+        Err(mijia_service::Error::Unavailable("model not cached"))
+    ));
+    assert!(matches!(
+        second.cached("not a model".into()).await,
+        Err(mijia_service::Error::Invalid(_))
+    ));
     assert!(load(&root, MODEL).is_none());
 }
 

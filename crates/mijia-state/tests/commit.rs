@@ -1274,6 +1274,7 @@ impl State for FailingState {
                             .values()
                             .any(|draft| draft["status"] == "committed"),
                         Document::Pending => doc.as_object().unwrap().is_empty(),
+                        Document::Preferences | Document::LocalRoster => false,
                     }
                 {
                     return Err(Error::Storage("receipt persistence"));

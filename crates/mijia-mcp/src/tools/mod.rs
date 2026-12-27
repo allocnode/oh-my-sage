@@ -1,7 +1,13 @@
 //! Tool implementations shared by stdio and HTTP with injected adapters.
 use mijia_rules::language::msg;
 use mijia_rules::localized_format;
+mod devices;
 mod display;
+mod standby;
+use mijia_service::{
+    commit::camera::Camera,
+    telemetry::{Reader, Telemetry},
+};
 mod local;
 pub use local::{Binding, LocalHub};
 mod read;
@@ -32,6 +38,8 @@ use crate::{catalog, result};
 struct Connected {
     inventory: Arc<Inventory>,
     writer: Coordinator,
+    state: Arc<dyn State>,
+    telemetry: Telemetry,
 }
 
 pub struct Operations {
@@ -41,6 +49,9 @@ pub struct Operations {
     models: Arc<dyn Models>,
     state: Arc<dyn State>,
     drafts: Drafts,
+    native: standby::Native,
+    reader: Option<Arc<dyn Reader>>,
+    camera: Option<Camera>,
     local: Option<Arc<dyn LocalHub>>,
     address: Option<String>,
     cache: Mutex<Option<Arc<Connected>>>,
@@ -113,6 +124,9 @@ impl Operations {
             address,
             drafts,
             local: None,
+            native: Default::default(),
+            reader: None,
+            camera: None,
             cache: Mutex::new(None),
         }
     }
@@ -129,20 +143,34 @@ impl Operations {
         {
             return Ok(current.clone());
         }
-        let inventory = Arc::new(Inventory::new(
-            lease,
-            self.clock.clone(),
-            self.models.clone(),
-        ));
+        let active = self.session_for(lease, self.models.clone());
+        *cache = Some(active.clone());
+        Ok(active)
+    }
+
+    fn session_for(
+        &self,
+        lease: mijia_service::ports::Lease,
+        models: Arc<dyn Models>,
+    ) -> Arc<Connected> {
+        let inventory = Arc::new(Inventory::new(lease, self.clock.clone(), models));
         let writer = Coordinator::new(
             self.connections.clone(),
             inventory.clone(),
             self.state.clone(),
             self.clock.clone(),
         );
-        let active = Arc::new(Connected { inventory, writer });
-        *cache = Some(active.clone());
-        Ok(active)
+        Arc::new(Connected {
+            telemetry: Telemetry::new(
+                self.clock.clone(),
+                self.reader.clone(),
+                inventory.lease().hub.identity(),
+            )
+            .with_archive(self.state.archive()),
+            inventory,
+            writer,
+            state: self.state.clone(),
+        })
     }
 
     async fn auth(&self, args: &mut Value) -> Result<Value> {
@@ -210,7 +238,7 @@ impl Operations {
             .as_u64()
             .unwrap_or(result::DISPLAY_LIMIT as u64) as usize;
         let markdown = args["response_format"] == "markdown";
-        let mutating = contract.write && args["dryRun"] != true;
+        let mutating = contract.mutating(&args);
         let outcome = match name {
             "mijia_auth" => self.auth(&mut args).await,
             "mijia_status" => {
@@ -236,6 +264,12 @@ impl Operations {
             | "mijia_graph_draft_status"
             | "mijia_graph_draft_commit"
             | "mijia_graph_draft_discard" => self.draft(name, &args).await,
+            "mijia_control" | "mijia_control_capabilities" | "mijia_climate" => {
+                self.device_control(name, &args).await
+            }
+            "mijia_device_preferences" => self.preferences(&args).await,
+            "mijia_calibrate_camera" => self.calibrate_camera(&args).await,
+            "mijia_camera_ptz" | "mijia_camera_presets" => self.camera_control(&args).await,
             _ if contract.write => self.write(name, args).await,
             "mijia_get_device" if args["local"] == true => self.local_evidence(&args).await,
             _ => self.read(name, &args).await,

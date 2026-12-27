@@ -10,6 +10,12 @@ metadata:
 
 **English** · Read the [English guide](references/english.md) before editing a rule. In the web agent, use `read_skill_file` with `skillName="mijia-automation"` and `filePath="references/english.md"`.
 
+## 离线预演（0.8 桌面试用版及同版原生 CLI）
+
+用户想检查「改完后什么时候执行」「有没有重复执行」时，已有规则 JSON 就可直接预演。先确定测试事件和观察时长，使用 `mijia-geek-mcp rules simulate graph.json scenario.json` 或 `mijia-geek-mcp rules compare before.json after.json scenario.json`。不需要登录，不向设备发送指令。
+
+说明开始时间、输入和假设。若 `complete=false`，要先检查缺失输入、未支持卡片、未完成的倒计时和窗口长度。直接注入 `node` 会跳过该入口的触发判断。即使 `equivalent=true` 也仅代表本次场景。禁止把预计指令说成实际执行。
+
 ## 复用中枢连接
 
 先调用 `mijia_status` 并传 `verify: true`。已连接且有响应就复用。共享服务开启自动登录时，等待重连或请用户在网页扫码、到小米官网完成短信验证。不要索取小米账号密码、短信验证码、登录链接或授权文件。不要为单个客户端断开共享连接。

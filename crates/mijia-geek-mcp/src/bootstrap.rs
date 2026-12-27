@@ -53,7 +53,9 @@ pub async fn run(command: Command) -> std::io::Result<()> {
         }
         Command::Stdio(gateway) => (gateway, None),
         Command::Http(options, gateway) => (gateway, Some(options)),
-        Command::Help | Command::Version => unreachable!("handled before server initialization"),
+        Command::Help | Command::Version | Command::Rehearsal(_) => {
+            unreachable!("handled before server initialization")
+        }
     };
     // Start automatic login only after the transport is ready.
     let sessions = Arc::new(Sessions::new(connector(gateway.connector)));
@@ -62,6 +64,13 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     let models = Miot::new().map_err(std::io::Error::other)?.with_cache(root);
     let maintain = sessions.clone();
     let auto = gateway.automatic.zip(gateway.address.clone());
+    let camera = gateway
+        .camera
+        .map(|settings| {
+            settings.build(state.clone(), gateway.local.as_ref().map(|l| l.hub.clone()))
+        })
+        .transpose()
+        .map_err(|e| std::io::Error::other(e.user_message()))?;
     let operations = Operations::new(
         sessions,
         Arc::new(models),
@@ -69,9 +78,12 @@ pub async fn run(command: Command) -> std::io::Result<()> {
         Arc::new(WallClock),
         Arc::new(RandomIds),
         gateway.address,
-    );
+    )
+    .with_camera(camera);
     let operations = Arc::new(match &gateway.local {
-        Some(local) => operations.with_local(local.hub.clone()),
+        Some(local) => operations
+            .with_local(local.hub.clone())
+            .with_reader(Some(local.reader.clone())),
         None => operations,
     });
     let handler = Handler::with_operations(operations.clone())
@@ -89,7 +101,16 @@ pub async fn run(command: Command) -> std::io::Result<()> {
             stdio::serve_with_startup(handler, tokio::io::stdin(), tokio::io::stdout(), startup)
                 .await
         }
-        Some(options) => http::serve_with_startup(handler, options, shutdown(), startup).await,
+        Some(options) => {
+            http::serve_managed(
+                handler,
+                options,
+                shutdown(),
+                startup,
+                Some(|op, input| Box::pin(crate::account::setup(op, input))),
+            )
+            .await
+        }
     }
 }
 

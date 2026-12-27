@@ -1,0 +1,48 @@
+{
+  "name": "oh-my-sage-desktop",
+  "private": true,
+  "version": "0.8.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run --maxWorkers=2",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^0.0.58",
+    "@ai-sdk/ui-utils": "^0.0.50",
+    "@tauri-apps/api": "^2",
+    "ai": "^3.4.33",
+    "class-variance-authority": "^0.7",
+    "clsx": "^2",
+    "lucide-react": "^0.577.0",
+    "motion": "^12",
+    "qrcode.react": "^4.2.0",
+    "radix-ui": "^1",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "sonner": "^2",
+    "tailwind-merge": "^3",
+    "tw-animate-css": "^1",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/vite": "^4",
+    "@tauri-apps/cli": "^2",
+    "@testing-library/react": "^16",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "jsdom": "^26",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^4",
+    "typescript": "^5.9",
+    "vite": "^7",
+    "vitest": "^4"
+  }
+}

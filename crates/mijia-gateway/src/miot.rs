@@ -55,18 +55,30 @@ impl Miot {
 }
 
 impl Models for Miot {
+    /// Standby lookups must never turn a cache miss into a network request.
+    fn cached(&self, urn: String) -> Operation<'_, Arc<Value>> {
+        Box::pin(async move {
+            definition_url(&urn)?;
+            let root = self
+                .cache
+                .as_ref()
+                .filter(|_| cache::versioned(&urn))
+                .ok_or(Error::Unavailable("model cache"))?
+                .clone();
+            tokio::task::spawn_blocking(move || cache::load(&root, &urn))
+                .await
+                .map_err(|_| Error::Storage("offline model unavailable"))?
+                .map(Arc::new)
+                .ok_or(Error::Unavailable("model not cached"))
+        })
+    }
     fn definition(&self, urn: String) -> Operation<'_, Arc<Value>> {
         Box::pin(async move {
+            if let Ok(hit) = self.cached(urn.clone()).await {
+                return Ok(hit);
+            }
             let url = definition_url(&urn)?;
             let cache = self.cache.as_ref().filter(|_| cache::versioned(&urn));
-            if let Some(root) = cache {
-                let (dir, key) = (root.clone(), urn.clone());
-                if let Ok(Some(model)) =
-                    tokio::task::spawn_blocking(move || cache::load(&dir, &key)).await
-                {
-                    return Ok(Arc::new(model));
-                }
-            }
             let mut response = self.client.get(url).send().await.map_err(|error| {
                 if error.is_timeout() {
                     Error::Timeout("MIOT provider")

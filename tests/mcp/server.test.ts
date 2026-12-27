@@ -6,6 +6,8 @@ import type { GatewayClient } from '../../src/core/gateway/client';
 import type { GatewayConnectOptions, GatewayManager } from '../../src/core/gateway/manager';
 import { createServer } from '../../src/mcp/server';
 import { MAX_STRUCTURED_BYTES } from '../../src/mcp/utils';
+import sharedCatalog from '../fixtures/mcp/catalog.json';
+import nativeCatalog from '../fixtures/mcp/native-catalog.json';
 
 /** 只记录登录参数的替身管理器，不连接真实网关 */
 function recordingManager(): GatewayManager & { calls: Array<{ url?: string; options?: GatewayConnectOptions }> } {
@@ -73,6 +75,9 @@ test('the MCP catalog describes structured results and all array items', async (
         await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
         const { tools } = await client.listTools();
         assert.equal(tools.length, 32);
+        const names = tools.map((tool) => tool.name);
+        assert.deepEqual([...names].sort(), sharedCatalog.tools.map((tool) => tool.name).sort());
+        assert.ok(nativeCatalog.tools.every((tool) => !names.includes(tool.name)));
         assert.match(client.getInstructions() ?? '', /mijia_status/);
         const missing: string[] = [];
         for (const tool of tools) {
