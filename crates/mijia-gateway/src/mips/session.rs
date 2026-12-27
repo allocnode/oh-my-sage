@@ -241,6 +241,16 @@ impl Session {
             .is_ok_and(|state| state.current(did) && state.routes.get(did).is_some_and(|r| r.read))
     }
 
+    pub(super) fn bound_model(&self, did: &str, model: &str) -> bool {
+        self.lock().is_ok_and(|state| {
+            state.current(did)
+                && state
+                    .routes
+                    .get(did)
+                    .is_some_and(|r| r.read && r.model.as_deref() == Some(model))
+        })
+    }
+
     fn next(&self) -> u32 {
         self.mid.fetch_add(1, Ordering::Relaxed)
     }
@@ -520,7 +530,8 @@ impl Session {
         let mut seen = std::collections::HashSet::new();
         for r in requests {
             let a: Address = serde_json::from_value(r.clone()).map_err(|_| INVALID)?;
-            if !matches!(&a, Address::Property { .. }) || !a.valid() || !seen.insert(a) {
+            if !matches!(&a, Address::Property { .. }) || !super::valid_mips(&a) || !seen.insert(a)
+            {
                 return Err(INVALID);
             }
         }
@@ -555,15 +566,19 @@ impl Session {
         if self.signal_epoch() != epoch {
             return Err(Error::NotSent("MIPS session changed"));
         }
-        let Address::Property { did, .. } = &address else {
-            return Err(Error::NotSent("MIPS property grant required"));
-        };
+        let mut request = json!(address);
+        request["value"] = value;
+        self.dispatch(address, request).await
+    }
+
+    // Both paths use the same live connection, address validation, request ID
+    // correlation and no-replay policy. Only a typed command may invoke an action.
+    pub(super) async fn dispatch(&self, address: Address, request: Value) -> Result<Value> {
+        let (Address::Property { did, .. } | Address::Action { did, .. }) = &address;
         if !self.route(did) {
             return Err(Error::NotSent("MIPS unavailable"));
         }
         let id = self.next();
-        let mut request = json!(address);
-        request["value"] = value;
         let request = wire::command(request, id);
         let mut outcome = match self.rpc(wire::RPC, &request, CONTROL_TIMEOUT).await {
             Ok(reply) if self.route(did) => wire::receipt(&reply, &address, id),

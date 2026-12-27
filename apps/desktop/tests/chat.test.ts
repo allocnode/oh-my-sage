@@ -123,16 +123,25 @@ test('an opted-in read uses the native allowlist, returns the result and persist
   expect(invoke.mock.calls[1]).toEqual(['agent_read', { name: 'mijia_get_devices', args: {} }])
   expect(toolNames(invoke.mock.calls[0][1].body)).toEqual([
     'check_layout',
+    'compare_snapshot',
+    'control_capabilities',
+    'get_data_sources',
     'get_device',
     'get_devices',
     'get_graph',
     'get_graphs',
+    'get_history',
     'get_log',
+    'get_properties',
+    'get_rooms',
     'get_variable_config',
     'get_variable_value',
     'get_variables',
+    'health_check',
     'query_rules',
     'read_skill_file',
+    'snapshot',
+    'trace',
     'validate_graph',
     'validate_graph_capabilities',
   ])
@@ -235,6 +244,30 @@ test('malformed inputs and incomplete comparisons never publish a candidate', as
     error: 'incomplete_simulation',
   })
   expect(onDraft).not.toHaveBeenCalled()
+})
+
+test('requested local state is read only after opting in and never enables write or fallback parameters', async () => {
+  mock(tool('get_properties', { device: 'lamp', allProperties: true }), 'done')
+  await send({ allowReads: true })
+  expect(invoke.mock.calls[1]).toEqual([
+    'agent_read',
+    { name: 'mijia_get_properties', args: { device: 'lamp', allProperties: true } },
+  ])
+  const names = toolNames(invoke.mock.calls[0][1].body)
+  for (const name of [
+    'control',
+    'climate',
+    'device_preferences',
+    'calibrate_camera',
+    'camera_ptz',
+    'camera_presets',
+  ]) {
+    expect(names).not.toContain(name)
+  }
+  invoke.mockReset()
+  mock(tool('get_properties', { device: 'lamp', allowHa: true }), 'done')
+  await send({ allowReads: true })
+  expect(invoke.mock.calls.map(([name]) => name)).not.toContain('agent_read')
 })
 
 test.each(['update_graph', 'call_gateway_api', 'get_device'])(

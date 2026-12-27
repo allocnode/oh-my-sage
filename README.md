@@ -24,13 +24,15 @@
 
 配这条规则时，光知道窗帘能开能关还不够。得先查极客版能不能把这台电机设到 20%，十分钟后还能不能读到窗帘的位置。
 
-## 0.8.0 Preview 4 · 桌面试用版
+## 0.8.0 Preview 5 · 桌面试用版
 
 > 半夜去厨房倒杯水，回来走廊已经黑了。要是把关灯延时从两分钟改成五分钟，回来的时候再经过一次，灯会亮到几点？
 
 点「试试走廊灯预演」，在两条时间线上看关灯时间。这个例子离线就能跑。要试自己家的规则，选「在本机运行」或「安装到 NAS」，用米家 App 扫码或手机验证码登录，选好主中枢。已经装过的可以直接配对。
 
-电脑上已登录的 Codex、OpenCode 或 Claude Code 命令行可以直接用，无需另填 API 密钥，用量计入原账号。选一条自动化，点「在对话中讨论」，就能让助手改草稿、预演、另存。**桌面试用版只读中枢，不会下发草稿或控制设备。**
+电脑上已登录的 Codex、OpenCode 或 Claude Code 命令行可以直接用，无需另填 API 密钥，用量计入原账号。选一条自动化，点「在对话中讨论」，就能让助手改草稿、预演、另存。桌面助手只能读取家庭数据，改好的规则留在本机。
+
+**为什么灯没关？** 打开「设备」，看传感器最后一次报告的时间，再到规则里查当时的执行记录。房间、别名和健康检查只需登录中枢。实时读数和设备控制需要[单独配置本地通道](docs/desktop.md#设备与控制)。控制默认关闭，开启后仍要在桌面上预览、确认。
 
 [试用分支安装包、NAS 部署和隐私说明](docs/desktop.md) · [命令行预演](docs/rehearsal.md)
 
@@ -113,7 +115,16 @@ npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 <summary>0.3.0 的 Rust 重构和当时的性能对比</summary>
 
 
-两条安装命令默认启动 TypeScript 版。已有用户可以照常更新。要让几台电脑共用一个登录，或把服务放在 NAS 上，可以选 Rust 版。两种运行方式都提供 32 个 MCP 工具。
+两条安装命令默认启动 TypeScript 版。已有用户可以照常更新。要让几台电脑共用一个登录，或把服务放在 NAS 上，可以选 Rust 版。TypeScript 版保留原来的 32 个工具。Preview 5 的 Rust 服务另外提供以下 15 个工具。
+
+| 用途 | Rust 专用工具 |
+| --- | --- |
+| 房间和偏好 | `mijia_get_rooms`, `mijia_device_preferences` |
+| 健康和连接 | `mijia_health_check`, `mijia_get_data_sources` |
+| 读数与历史 | `mijia_get_properties`, `mijia_get_history` |
+| 快照和规则排查 | `mijia_snapshot`, `mijia_compare_snapshot`, `mijia_trace` |
+| 设备控制 | `mijia_control_capabilities`, `mijia_control`, `mijia_climate` |
+| 摄像机 | `mijia_camera_presets`, `mijia_camera_ptz`, `mijia_calibrate_camera` |
 
 | 使用场景 | 0.2.0 · TypeScript | 0.3.0 · Rust |
 | --- | --- | --- |

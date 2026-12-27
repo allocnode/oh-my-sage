@@ -18,6 +18,12 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args)
 }
 export const native = {
+  features: () => call<string[]>('home_tools'),
+  read: (name: string, args: Record<string, unknown> = {}) =>
+    call<Record<string, unknown>>('home_read', { name: 'mijia_' + name, args }),
+  preview: (name: string, args: Record<string, unknown>) =>
+    call<{ token: string; report: Record<string, unknown> }>('home_preview', { name: 'mijia_' + name, args }),
+  confirm: (token: string) => call<Record<string, unknown>>('home_confirm', { token }),
   discover: () => call<{ services: string[]; hosts: string[] }>('discover_services'),
   models: () => call<string[]>('agent_models', { agent: 'opencode' }),
   setupLocal: () => call<Service>('start_managed'),

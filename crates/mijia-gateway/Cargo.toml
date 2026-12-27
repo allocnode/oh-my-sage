@@ -8,6 +8,13 @@ publish.workspace = true
 
 [dependencies]
 mijia-service.workspace = true
+aes = { version = "0.8.4", features = ["zeroize"] }
+cbc = { version = "0.1.2", features = ["std", "zeroize"] }
+md-5 = "0.10.6"
+subtle = "2.6"
+salsa20 = { version = "0.10.2", features = ["zeroize"] }
+chacha20 = { version = "0.9.1", features = ["zeroize"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 mdns-sd = { version = "0.19", default-features = false, features = ["async"] }
 rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -26,7 +33,7 @@ rc4 = { version = "0.1", features = ["zeroize"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7"
 url = "2.5"

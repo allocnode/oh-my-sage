@@ -40,6 +40,8 @@ use zeroize::Zeroizing;
 
 use mijia_service::{Error, ports::LoginCode};
 
+mod camera;
+pub(crate) use camera::authorize_camera;
 pub mod enroll;
 
 const LOGIN: &str = "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=xiaomiio";
@@ -57,6 +59,7 @@ fn client(agent: &'static str, timeout: Duration) -> CloudResult<Client> {
         .user_agent(agent)
         .https_only(true)
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .no_proxy()
         .timeout(timeout)
         .build()
@@ -90,6 +93,7 @@ struct Device {
     did: Option<String>,
     model: Option<String>,
     localip: Option<String>,
+    mac: Option<String>,
     #[serde(default)]
     name: serde_json::Value,
     #[serde(default)]

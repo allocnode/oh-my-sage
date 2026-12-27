@@ -7,6 +7,8 @@ use tokio::sync::RwLock;
 use url::{Host, Url};
 
 use crate::{Reply, UNAVAILABLE, sidecar};
+#[path = "home.rs"]
+pub(crate) mod home;
 
 const INVALID: &str = "invalid_response";
 const OFFLINE: &str = "offline";
@@ -17,6 +19,7 @@ struct Session {
     token: Option<zeroize::Zeroizing<String>>,
     managed: bool,
     client: Client,
+    confirmation: tokio::sync::Mutex<Option<home::Pending>>,
 }
 
 #[derive(Default)]
@@ -81,6 +84,7 @@ impl Session {
             endpoint,
             local,
             client,
+            confirmation: Default::default(),
         };
         match session.status().await {
             Ok(status) => Ok((session, status)),
@@ -382,9 +386,11 @@ const AGENT_READS: [&str; 12] = [
 ];
 
 fn check_request(name: &str, args: &Value) -> Reply<()> {
-    if !AGENT_READS.contains(&name)
+    if !(AGENT_READS.contains(&name) || home::OBSERVATIONS.contains(&name))
         || !args.is_object()
         || args.get("local").is_some()
+        || args.get("allowHa").is_some_and(|v| v != false)
+        || args.get("execute").is_some()
         || args.to_string().len() > 1024 * 1024
     {
         return Err("invalid_request");
@@ -431,7 +437,10 @@ mod tests {
             "mijia_call_api",
             "mijia_update_graph",
             "mijia_set_variable",
-            "mijia_get_properties",
+            "mijia_climate",
+            "mijia_camera_ptz",
+            "mijia_device_preferences",
+            "mijia_control",
         ] {
             assert!(check_request(name, &json!({"dryRun":true})).is_err());
         }

@@ -64,6 +64,13 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     let models = Miot::new().map_err(std::io::Error::other)?.with_cache(root);
     let maintain = sessions.clone();
     let auto = gateway.automatic.zip(gateway.address.clone());
+    let camera = gateway
+        .camera
+        .map(|settings| {
+            settings.build(state.clone(), gateway.local.as_ref().map(|l| l.hub.clone()))
+        })
+        .transpose()
+        .map_err(|e| std::io::Error::other(e.user_message()))?;
     let operations = Operations::new(
         sessions,
         Arc::new(models),
@@ -71,9 +78,12 @@ pub async fn run(command: Command) -> std::io::Result<()> {
         Arc::new(WallClock),
         Arc::new(RandomIds),
         gateway.address,
-    );
+    )
+    .with_camera(camera);
     let operations = Arc::new(match &gateway.local {
-        Some(local) => operations.with_local(local.hub.clone()),
+        Some(local) => operations
+            .with_local(local.hub.clone())
+            .with_reader(Some(local.reader.clone())),
         None => operations,
     });
     let handler = Handler::with_operations(operations.clone())

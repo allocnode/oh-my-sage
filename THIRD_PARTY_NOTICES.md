@@ -1,7 +1,7 @@
 ## Xiaomi Home protocol
 
-Protocol adaptation of go2rtc v1.9.14, pkg/xiaomi/cloud.go and
-internal/xiaomi/xiaomi.go (https://github.com/AlexxIT/go2rtc).
+Protocol adaptation of go2rtc v1.9.14, pkg/xiaomi/cloud.go, pkg/xiaomi/miss,
+pkg/xiaomi/miss/cs2, pkg/xiaomi/crypto and internal/xiaomi/xiaomi.go (https://github.com/AlexxIT/go2rtc).
 
 MIT License
 

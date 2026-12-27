@@ -1,3 +1,5 @@
+mod calibration;
+
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -14,10 +16,13 @@ use uuid::Uuid;
 
 use crate::atomic;
 
+const PREFERENCES: &str = "device-preferences.json";
+
 #[derive(Clone)]
 pub struct FileState {
     root: PathBuf,
     cleanup: Arc<Cleanup>,
+    archive: Option<Arc<dyn mijia_service::samples::Archive>>,
 }
 
 struct Reservation {
@@ -28,7 +33,8 @@ impl Owner for Reservation {}
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        // A concurrent fork can retain a duplicate until exec. Release the lock now.
+        // A fork or a duplicated descriptor may outlive the logical owner.
+        // Release its lock now, even when another descriptor is still open.
         let _ = self.file.unlock();
         // 另一进程可能在提交期间丢弃草稿。析构时只登记 ID，磁盘操作留在阻塞线程。
         if let Some((id, cleanup)) = &self.draft {
@@ -101,8 +107,17 @@ fn blocking<T: Send + 'static>(
 }
 
 impl FileState {
+    pub fn with_retention(root: PathBuf, (days, rows): (u32, u32)) -> Self {
+        Self {
+            archive: crate::archive::scoped(root.clone(), days, rows),
+            root,
+            cleanup: Arc::default(),
+        }
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
+            archive: crate::archive::configured(root.clone()),
             root,
             cleanup: Arc::default(),
         }
@@ -112,17 +127,29 @@ impl FileState {
         let root = self.root.clone();
         let cleanup = self.cleanup.clone();
         blocking(move || {
+            // 未启用个性化时，普通查询不创建目录、空配置或锁。文件存在后和写入共用文档锁。
+            if document == Document::Preferences
+                && edit.is_none()
+                && root
+                    .join(PREFERENCES)
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return Ok(serde_json::json!({}));
+            }
             atomic::directory(&root)?;
             let (root, filename) = match document {
                 Document::Drafts => (root, "graph-drafts.json"),
                 Document::Pending => (crate::pending::directory(&root)?, "pending-writes.json"),
+                Document::Preferences => (root, PREFERENCES),
+                Document::LocalRoster => (root, "native-roster.json"),
             };
             let _guard = atomic::lock(&root.join(format!("{filename}.lock")), true)?;
             let path = root.join(filename);
             let mut current = atomic::load(&path)?;
             if document == Document::Pending {
                 crate::pending::validate(&current)?;
-            } else {
+            } else if document == Document::Drafts {
                 cleanup.collect(&root, &current);
             }
             let Some(edit) = edit else {
@@ -163,6 +190,10 @@ impl FileState {
 }
 
 impl State for FileState {
+    fn archive(&self) -> Option<Arc<dyn mijia_service::samples::Archive>> {
+        self.archive.clone()
+    }
+
     fn claim_writer(&self) -> Operation<'_, Box<dyn Owner>> {
         let root = self.root.clone();
         blocking(move || {
@@ -205,15 +236,21 @@ impl State for FileState {
 }
 
 #[cfg(all(test, unix))]
-#[test]
-fn dropping_owner_unlocks_even_if_a_child_inherits_the_descriptor() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("writer.lock");
-    let file = atomic::lock(&path, false).unwrap();
-    let inherited = file.try_clone().unwrap();
-    let owner = Reservation { file, draft: None };
-    assert!(atomic::lock(&path, false).is_err());
-    drop(owner);
-    assert!(atomic::lock(&path, false).is_ok());
-    drop(inherited);
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_reservation_releases_even_with_an_inherited_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("writer.lock");
+        let file = atomic::lock(&path, false).unwrap();
+        let inherited = file.try_clone().unwrap();
+        let owner = Reservation { file, draft: None };
+        assert!(matches!(atomic::lock(&path, false), Err(Error::Busy(_))));
+        drop(owner);
+        let next = atomic::lock(&path, false).expect("previous owner released its lease");
+        drop(inherited);
+        assert!(matches!(atomic::lock(&path, false), Err(Error::Busy(_))));
+        drop(next);
+    }
 }

@@ -165,6 +165,10 @@ fn known_property(node: &Value, property: &Value, issues: &mut Vec<Issue>) -> bo
     false
 }
 
+pub fn accepts_literal(property: &Value, value: &Value) -> bool {
+    scalar_error(property, value).is_none()
+}
+
 fn scalar_error(property: &Value, value: &Value) -> Option<&'static str> {
     if !valid(value, property["dtype"].as_str().unwrap_or_default()) {
         Some("action_input_type")

@@ -83,6 +83,8 @@ impl Local {
                 .env("MIJIA_USE_SETUP", "1")
                 .env("MIJIA_LIVE_GATEWAY", "1")
                 .env("MIJIA_AUTO_LOGIN", "1")
+                .env("OH_MY_SAGE_HISTORY_DAYS", "7")
+                .env("OH_MY_SAGE_HISTORY_MAX_ROWS", "200000")
                 .env("MIJIA_ACCOUNT_FILE", dir.join("account").join("mijia.json"));
             for key in [
                 "HOME",
@@ -93,6 +95,14 @@ impl Local {
                 "LANG",
                 "SSL_CERT_FILE",
                 "SSL_CERT_DIR",
+                "MIJIA_LOCAL_CONTROL",
+                "MIJIA_VRF_FILE",
+                "MIJIA_MIPS_IDENTITY_DIR",
+                "MIJIA_CAMERA_DID",
+                "MIJIA_CAMERA_FILE",
+                "MIJIA_CAMERA_PEERS",
+                "OH_MY_SAGE_HISTORY_DAYS",
+                "OH_MY_SAGE_HISTORY_MAX_ROWS",
             ] {
                 if let Some(value) = std::env::var_os(key) {
                     command.env(key, value);

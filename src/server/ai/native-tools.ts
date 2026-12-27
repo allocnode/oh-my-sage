@@ -2,6 +2,7 @@ import {tool} from 'ai';
 import {jsonSchema} from '@ai-sdk/ui-utils';
 import {READ_ONLY_GATEWAY_METHODS} from '../../core/tools/read-only';
 import contractData from '../../../tests/fixtures/mcp/catalog.json';
+import nativeCatalog from '../../../tests/fixtures/mcp/native-catalog.json';
 
 const {tools} = contractData;
 
@@ -14,6 +15,12 @@ const reads = new Set([
 const web = new Set([
     ...reads, 'call_api', 'patch_graph', 'put_graph_text', 'create_graph', 'update_graph',
     'delete_graph', 'toggle_graph', 'set_variable', 'create_variable', 'delete_variable',
+]);
+// The desktop's opt-in home queries never include local preferences, camera
+// sessions, VRF or control methods. Keep the existing Web tool surface intact.
+const desktopReads = new Set([
+    ...reads, 'get_rooms', 'health_check', 'get_data_sources', 'get_properties',
+    'get_history', 'trace', 'snapshot', 'compare_snapshot', 'control_capabilities',
 ]);
 
 type Fields = Record<string, unknown>;
@@ -54,25 +61,29 @@ export function nativeAgentTools(
     mode: 'web' | 'read-only' = 'web',
 ) {
     const readOnly = mode === 'read-only';
-    return Object.fromEntries(tools.flatMap(definition => {
+    const definitions = readOnly ? [...tools, ...nativeCatalog.tools] : tools;
+    return Object.fromEntries(definitions.flatMap(definition => {
         const name = definition.name.replace(/^mijia_/, '');
-        if (readOnly ? !reads.has(name) || definition.annotations?.readOnlyHint !== true : !web.has(name)) return [];
+        if (readOnly ? !desktopReads.has(name) || definition.annotations?.readOnlyHint !== true : !web.has(name)) return [];
         const webName = name === 'call_api' ? 'call_gateway_api' : name;
         // 与服务端共用参数定义，兼容网页旧校验格式和 get_device 的完整详情默认值。
         const schema = definition.inputSchema;
         const fields = schema.properties;
         const properties = {...fields} as Fields;
-        if (readOnly) delete properties.local;
-        if (name === 'validate_graph' && fields.graph?.properties) {
+        if (readOnly) {
+            delete properties.local;
+            delete properties.allowHa;
+        }
+        if (name === 'validate_graph' && 'graph' in fields && fields.graph?.properties) {
             const {nodes, cfg} = fields.graph.properties;
             Object.assign(properties, {nodes, cfg});
         }
-        if (name === 'get_device') properties.detail = {...fields.detail, default: 'full'};
+        if (name === 'get_device' && 'detail' in fields) properties.detail = {...fields.detail, default: 'full'};
         return [[webName, tool({
             description: name === 'get_device' ? '获取设备详情及 MIOT Spec 能力，默认完整返回。' : definition.description,
             parameters: jsonSchema<Fields>({...schema, properties} as Parameters<typeof jsonSchema>[0]),
             execute: async (input) => {
-                if (readOnly && (!input || typeof input !== 'object' || 'local' in input)) {
+                if (readOnly && (!input || typeof input !== 'object' || 'local' in input || 'allowHa' in input || 'execute' in input)) {
                     return {success: false, error: 'invalid_request'};
                 }
                 if (name === 'call_api' && !READ_ONLY_GATEWAY_METHODS.has(String(input.method))) {

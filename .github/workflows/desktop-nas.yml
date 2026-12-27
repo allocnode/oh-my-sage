@@ -9,12 +9,12 @@ permissions:
 
 # Only one preview can update this tag at a time.
 concurrency:
-  group: ${{ contains(github.event.head_commit.message, '[nas-build]') && 'nas-preview-4' || github.run_id }}
+  group: ${{ contains(github.event.head_commit.message, '[nas-build]') && 'nas-preview-5' || github.run_id }}
   cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/allocnode/oh-my-sage
-  VERSION: 0.8.0-preview.4
+  VERSION: 0.8.0-preview.5
 
 jobs:
   build:

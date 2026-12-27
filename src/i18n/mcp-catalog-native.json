@@ -1,0 +1,98 @@
+{
+  "tools": {
+    "mijia_get_rooms": {
+      "title": "List rooms and device status counts",
+      "description": "Group devices by room using the hub inventory. Count online, offline and unreported states separately. Unassigned devices appear under Ungrouped."
+    },
+    "mijia_device_preferences": {
+      "title": "Manage device aliases, groups and favorites",
+      "description": "Store private preferences per verified hub. This leaves devices and rules unchanged. Use list to inspect settings. set_device takes a did and one or more settings. Replace aliases as a list or pass [] to clear them. An empty category resets it and favorite=false removes a favorite. set_group takes a name and either dids or a filter. delete_group removes a named group. edit_group requires the static group name, did, add, hub_key and expected_dids to detect concurrent changes. list returns hubKey. Set offlineReason for unplugged, locally unreachable or event-only devices. Use normal to restore standard checks."
+    },
+    "mijia_health_check": {
+      "title": "Check device health and affected rules",
+      "description": "Inspect hub inventory, connectivity, specifications, unresolved references, variables and affected rules. Skip backup rules by default. Check complete, summary, devices, graphs and warnings. A lack of visible logs in the requested minutes does not establish a fault."
+    },
+    "mijia_calibrate_camera": {
+      "title": "Calibrate the camera motor",
+      "description": "Requires a configured chuangmi.camera.061a01. Refresh the inventory and check the exact camera ID, model and online state. Preview checks local credentials and binding without opening a camera session. Execution requires a temporary Xiaomi authorization. Explicit execute=true moves the camera and requires a trusted hub. ready indicates preflight, sent indicates dispatch, rejected indicates refusal and cooldown indicates a five-minute wait. Confirm arrival visually. Never retry unknown outcomes automatically."
+    },
+    "mijia_camera_ptz": {
+      "title": "Read camera position or nudge once",
+      "description": "Only configured cameras are eligible. position returns pan and tilt in device units. nudge takes left, right, up or down and previews by default. Only execute=true sends a single short press and attempts readback. Check the live view after sent or unknown. Never retry movement automatically."
+    },
+    "mijia_camera_presets": {
+      "title": "Manage saved camera positions",
+      "description": "For a configured camera, list returns saved names, indices, coordinates and the table revision baseHash. update and delete require index and baseHash. Update a name or both coordinates together, preserving zoom. Protected presets include position 1 and position 2 on the 3 Pro. Use goto with index, or add with name, angle and elevation. Up to six positions are supported without duplicates or overwrites. Preview first. Only execute=true applies changes. verified refers to reported properties. Confirm physical position visually, and reload the table after unknown outcomes."
+    },
+    "mijia_get_properties": {
+      "title": "Read device properties",
+      "description": "Select a room, category, group, single device or devices array. Read through the local hub without requesting cloud property values. Inspect error, source, stale, readAt and optional observedAt for each property. Treat missing, denied or offline values as unknown."
+    },
+    "mijia_snapshot": {
+      "title": "Capture the state of a home, room, group or rule",
+      "description": "Keep a bounded in-memory snapshot for the current connection. Use the returned snapshotId for comparisons. Specify a rule id to capture only referenced devices, properties and variables. onlyIssues affects display only."
+    },
+    "mijia_get_data_sources": {
+      "title": "Check local property and event routes",
+      "description": "Inspect eligibility for local reads and event delivery without operating devices. An available route does not guarantee a successful reading."
+    },
+    "mijia_trace": {
+      "title": "Trace a rule and inspect current conditions",
+      "description": "Inspect execution evidence under history and current conditions, unknowns and state comparisons under current. Current readings cannot establish what happened earlier. Defaults to the last 60 minutes and up to 100 entries."
+    },
+    "mijia_get_history": {
+      "title": "Review local device observations",
+      "description": "Read state and event samples captured during the current session. Gaps are unknown. Defaults to 24 hours, with up to 500 results."
+    },
+    "mijia_compare_snapshot": {
+      "title": "Compare two snapshots",
+      "description": "Supply two snapshot IDs from the current connection. Compare by device, service, property and variable identifiers. Missing and stale values are reported separately. By default only changes are shown."
+    },
+    "mijia_control_capabilities": {
+      "title": "Inspect local control permissions",
+      "description": "List candidate properties and actions based on local routes, device definitions and grants. An allowed operation still needs physical verification."
+    },
+    "mijia_control": {
+      "title": "Preview or execute local controls",
+      "description": "Provide items with a device and either a property and value or an action and input arguments. The scene label is optional. Preview is the default. Only use execute=true after confirming the targets and arguments. Inspect each result and check the actual state before considering any retry."
+    },
+    "mijia_climate": {
+      "title": "Inspect or control local VRF units",
+      "description": "Read indoor units via a paired VRF gateway. Use device alone to inspect a unit. Set a single device, property and value, or provide steps for a group of configured units. Preview is the default. Only execute on explicit request. Do not infer an automatic mode or fall back to the cloud."
+    }
+  },
+  "fields": {
+    "强制重读中枢设备清单，不读取实时属性值": "Refresh the hub inventory without reading live properties.",
+    "真实设备 ID": "Exact device ID.",
+    "组名，保留 收藏 和 favorites": "Group name. The built-in favorites names are reserved.",
+    "精确房间名，未绑定房间用「未分组」": "Exact room name. Use the localized Ungrouped name for unassigned devices.",
+    "按名称、别名、房间、型号或 DID 模糊筛选": "Search by name, alias, room, model or device ID.",
+    "大类或设备类别，如照明、传感器、light": "Device category or category group, such as light.",
+    "只选在线或离线，未报告状态不计入": "Filter by online state. Devices with no reported state are excluded.",
+    "属性、动作或事件短名/中文名，可用 write:亮度、read:温度、notify:开关、event:单击、action:播报": "Property, action or event name, optionally prefixed with read:, write:, notify:, event: or action:.",
+    "刷新设备清单，绕过读数缓存": "Refresh the device inventory and bypass cached readings.",
+    "附加只读状态查询和健康诊断，默认关闭": "Include read-only samples and health diagnostics. Off by default.",
+    "中文名、服务名/属性或 siid/piid": "Localized name, service/property or siid/piid.",
+    "指定要读的属性，优先于默认的关键状态筛选": "Explicit property selection overrides the default key-state filter.",
+    "允许复用的读数年龄，默认 30，0 表示不用缓存": "Maximum sample age for reuse in seconds. Defaults to 30. Set to 0 to bypass the cache.",
+    "有源时间时的过期阈值，默认 300 秒": "Stale threshold in seconds when a source timestamp exists. Defaults to 300.",
+    "低电量百分比阈值，默认 20": "Low battery threshold in percent. Defaults to 20.",
+    "长期未更新阈值，默认 60 分钟": "Flag missing updates after this many minutes. Defaults to 60.",
+    "观测值长期不变阈值，默认 1440 分钟": "Flag unchanged values after this many minutes. Defaults to 1440.",
+    "默认大范围查询每台设备优先选取至多 5 个关键状态，排除静态信息。明确传 true 可展开所有可读属性，建议分房间调用。": "Broad queries normally select up to five key states per device and omit static metadata. Set true for all readable properties. Prefer one room at a time.",
+    "服务端绑定的完整摄像机 DID，使用无前导零的十进制字符串，不接受名称或别名": "Full configured camera DID as a decimal string without leading zeros. Names and aliases are not accepted.",
+    "仅 true 会下发一次云台校准指令": "Only true dispatches one motor calibration request.",
+    "默认仅预览。实际移动或写入需显式传 true。": "Preview by default. Set true explicitly to move the motor or write a change.",
+    "静态组、动态组或内置的 收藏/favorites": "Static or dynamic group, or the built-in favorites group.",
+    "设备 ID、唯一名称、别名或 房间/名称": "Device ID, unique name, alias or room/name.",
+    "指定这台设备的属性，省略时优先使用上层 properties": "Properties for this device. Defaults to the outer properties selection when present.",
+    "与单个 device 二选一，按请求顺序返回结果": "Use this array or a single device. Results follow request order.",
+    "关联规则 ID": "Associated rule ID.",
+    "仅列问题设备": "Show only devices with issues.",
+    "无规则 ID 时可附加 global 或指定作用域的变量": "With no rule ID, include variables from global or a named scope.",
+    "按北京时间汇总全部可用样本，返回 buckets。超出留存不补值。": "Aggregate available observations into buckets using Beijing time. Leave gaps outside retention empty.",
+    "唯一内机名或精确简称。省略时列出所有绑定内机。": "Unique unit name or exact configured alias. Omit to list all configured units.",
+    "开关布尔值。目标温度 16–32 整度。模式 0 制冷、1 制热、2 送风、3 除湿。风速 0 自动、1 低、2 中、3 高。": "Power is boolean. Use 16 to 32 whole degrees. Modes 0 to 3 are cooling, heating, fan and dry. Fan speeds 0 to 3 are automatic, low, medium and high.",
+    "显式执行控制，失败后切勿盲目重试。": "Explicitly execute the control. Verify the outcome before retrying."
+  }
+}

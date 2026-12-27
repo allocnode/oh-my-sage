@@ -114,6 +114,15 @@ export function ModelEditor({
 function toolTitle(s: string, t: Text) {
   const map: Record<string, string> = {
     get_devices: t('查询设备', 'List devices'),
+    get_rooms: t('查看房间', 'List rooms'),
+    health_check: t('检查家庭状态', 'Check home health'),
+    get_data_sources: t('查看本地连接', 'Check local routes'),
+    get_properties: t('读取设备属性', 'Read device values'),
+    get_history: t('查询本地历史', 'Read local history'),
+    trace: t('追踪自动化', 'Trace automation'),
+    snapshot: t('记录当前状态', 'Capture state'),
+    compare_snapshot: t('对比两次状态', 'Compare states'),
+    control_capabilities: t('查看可用控制', 'Inspect controls'),
     get_device: t('核对设备接口', 'Inspect device'),
     get_graphs: t('读取自动化', 'List automations'),
     get_graph: t('读取规则', 'Read rule'),

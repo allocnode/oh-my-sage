@@ -84,11 +84,20 @@ fn check(version: &str, request: &Value, response: &Value) {
         }
         "tools/list" => {
             let tools = result["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 32);
+            assert_eq!(tools.len(), 47);
             let reference: Value =
                 serde_json::from_str(include_str!("../../../tests/fixtures/mcp/catalog.json"))
                     .unwrap();
-            for (tool, expected) in tools.iter().zip(reference["tools"].as_array().unwrap()) {
+            let native: Value = serde_json::from_str(include_str!(
+                "../../../tests/fixtures/mcp/native-catalog.json"
+            ))
+            .unwrap();
+            let expected = reference["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(native["tools"].as_array().unwrap());
+            for (tool, expected) in tools.iter().zip(expected) {
                 let name = expected["name"].as_str().unwrap();
                 for field in [
                     "name",

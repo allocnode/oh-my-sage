@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 mijia-service.workspace = true
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3.24"

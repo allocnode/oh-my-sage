@@ -269,6 +269,23 @@ export function grouped(actions: Action[]) {
 export function errorLabel(t: Text, error: unknown) {
   const code = error instanceof Error ? error.message : String(error)
   const labels: Record<string, string> = {
+    preview_rejected: t(
+      '无法预览，已停止。请核对本地授权、设备和参数。',
+      'Preview refused. Check local permissions, device and values.',
+    ),
+    preview_expired: t(
+      '预览已失效。请重新核对设备状态。',
+      'Preview expired. Check the current device state.',
+    ),
+    preference_unconfirmed: t(
+      '未确认偏好已保存。请重新读取，并检查服务版本是否支持此设置。',
+      'Preference not confirmed. Read it again and check whether your service supports this setting.',
+    ),
+    write_unknown: t(
+      '没有收到可靠回执。请先核对实际状态，不要重复提交。',
+      'No reliable receipt. Check the actual state before doing anything else.',
+    ),
+    busy: t('正在处理另一项操作。', 'Another operation is in progress.'),
     invalid_endpoint: t(
       '服务地址无效，请使用完整的 HTTP 或 HTTPS 地址。',
       'Enter the full HTTP or HTTPS service URL.',

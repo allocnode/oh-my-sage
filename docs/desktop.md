@@ -1,4 +1,4 @@
-# Oh My Sage 桌面试用版 · 0.8.0 Preview 4
+# Oh My Sage 桌面试用版 · 0.8.0 Preview 5
 
 [English](#desktop-preview) · [NAS 离线导入](#offline-image) · [本地开发](#本地开发)
 
@@ -10,11 +10,21 @@
 
 1. **选运行位置。** 应用会先找已有服务。第一次用选「在本机运行」。有系统托盘时，关窗口后本机服务可以继续运行，托盘菜单可彻底退出。可选「登录电脑后自动启动」。想关机后多台电脑仍能共用登录，选「安装到 NAS」。已经写进中枢的原生规则一直由中枢执行。
 2. **登录米家。** 需中国大陆账号和已开启极客版的主中枢。用米家 App 扫码确认，或只在小米官网输入短信验证码。核对家庭和主中枢后点连接。登录状态保留在运行服务的电脑或 NAS 上。
-3. **选助手。** 可直接用已经登录的 Codex、OpenCode 或 Claude Code 命令行，用量计入原账号，无需另填密钥。也可以配置支持流式响应和工具调用的 OpenAI 兼容接口，或跳过助手。选一条自动化，点「在对话中讨论」，修改后在本机预演、另存 JSON。试用版不会下发草稿、启停规则或控制设备。
+3. **选助手。** 可直接用已经登录的 Codex、OpenCode 或 Claude Code 命令行，用量计入原账号，无需另填密钥。也可以配置支持流式响应和工具调用的 OpenAI 兼容接口，或跳过助手。选一条自动化，点「在对话中讨论」，修改后在本机预演、另存 JSON。助手只能查询家庭数据，不能下发草稿、启停规则或控制设备。
 
 **隐私。** 家庭查询默认关闭，可以只分享附加的草稿。开启后助手可查询设备、规则、变量和日志。助手及其模型服务商可能收到并保留对话和获准分享的数据。启用「在本机保留对话」会以明文保存对话及工具结果，关闭后清除已保存的历史。
 
 登录页的[米家 App 图标](https://app.mi.com/details?id=com.xiaomi.smarthome)来自小米应用商店，仅用于识别扫码应用，权利归原权利人所有。
+
+## 设备与控制
+
+连上 Preview 5 的 Rust 服务后，在「设备」里选房间、查本地连接、打开健康检查。给设备取别名、加收藏或设置离线例外，只改这台服务的偏好。比如一个冬天会收起来的插座，可以选「偶尔拔下」。中枢报的离线数仍然可查。型号或中枢变了，例外就失效。连接较早版本的服务时，仅显示它支持的功能。
+
+要查灯为什么没关，可以先看房间传感器的上报时间，再打开规则追踪。快照对比只统计实际采集到的数据。历史空白表示缺少观测，不能据此判断设备关机。桌面托管和新安装的 NAS 服务默认最多保留 7 天、20 万条本地观测。用 `OH_MY_SAGE_HISTORY_DAYS=0` 停止持久记录。独立命令行服务默认只保留会话数据。
+
+- **本地读写**。按[中枢直连说明](native-mips.md)配置独立证书。扫码只授权极客版。设备控制默认关闭，需要服务端开启 `MIJIA_LOCAL_CONTROL=1` 并逐项授权设备属性或动作。桌面端要先预览再确认。助手没有确认权限。MCP 客户端可直接发出已授权的执行请求，请妥善保管服务凭据。
+- **中央空调**。仅适配已验证的 `090615.gateway.ktvrf` 本地二级网关和 `090615.aircondition.ktf` 内机。设置 `MIJIA_VRF_FILE` 指向私有 JSON，字段为 `hub_did`、`parent`、`host`、`token`、`units` 和 `controls`。每台内机需提供已有的 `did`、`name`、`roomName`。网关密钥只留在服务端。可分别授权开关、模式、设定温度和风速。
+- **摄像机**。用 `MIJIA_CAMERA_DID` 指定主机。常看位走本地中枢，编辑和转到位置分别校验 10.1、10.2 的授权。云台角度、点动和校准需要另配 `MIJIA_CAMERA_FILE`，按需向小米申请临时会话，断网不可用。预检不会登录相机，后台没有定时校准或画面采集。主机支持 `chuangmi.camera.061a01`。另两款支持常看位和角度查询，设置见下文。
 
 ## 安装到 NAS
 
@@ -26,13 +36,31 @@
 
 ## Desktop preview
 
-Preview 4 is available on the `preview/0.8.0-desktop` branch only. There is no GitHub Release. Find a successful [Desktop packages](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) run with installers for that branch. Download `desktop-<platform>` and `desktop-checksums` within seven days. Extract both and compare the installer’s SHA256 with `SHA256SUMS`. Windows packages are unsigned. macOS packages have an ad hoc signature without notarization.
+Preview 5 is available on the `preview/0.8.0-desktop` branch only. There is no GitHub Release. Find a successful [Desktop packages](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop.yml) run with installers for that branch. Download `desktop-<platform>` and `desktop-checksums` within seven days. Extract both and compare the installer’s SHA256 with `SHA256SUMS`. Windows packages are unsigned. macOS packages have an ad hoc signature without notarization.
 
 1. **Choose where to run.** The app looks for existing services first. **Run locally** uses the bundled service. On systems with a tray, you can close the window and quit later from the tray. Launch at sign-in is optional. **Install on NAS** keeps the service available when your computer is off. Existing hub automations run on the hub.
 2. **Sign in.** Use a mainland China Xiaomi account and a supported main hub with Geek mode enabled. Scan with Xiaomi Home or enter the SMS code only on Xiaomi’s website. Check the home and hub before connecting. The session stays on the computer or NAS running the service.
-3. **Choose an assistant.** A signed-in Codex, OpenCode or Claude Code CLI uses its existing account and quota. No additional key is needed. You can also use an OpenAI-compatible endpoint with streaming and tool calls, or skip this step. Select an automation and choose **Discuss**. Simulate changes and save a local JSON draft. The preview cannot deploy drafts, toggle rules or control devices.
+3. **Choose an assistant.** A signed-in Codex, OpenCode or Claude Code CLI uses its existing account and quota. No additional key is needed. You can also use an OpenAI-compatible endpoint with streaming and tool calls, or skip this step. Select an automation and choose **Discuss**. Simulate changes and save a local JSON draft. The assistant cannot deploy drafts, toggle rules or control devices.
 
 **Privacy.** Home queries are off by default. Share just the attached draft, or allow queries about devices, rules, variables and logs. Assistants and model providers may receive and retain chats and shared data. **Remember chats on this device** saves chats and tool results in plain text. Turning it off clears saved history.
+
+### Device access
+
+Connect to a Preview 5 Rust service to browse rooms, open health checks, compare snapshots and trace a rule. An older service only shows the tools it advertises. Favorites, groups, aliases and offline exceptions belong to the selected hub. An exception must match the device ID and model. It does not change the raw offline count.
+
+A gap in history means there is no observation for that interval. Managed desktop and new NAS installations retain up to seven days and 200,000 observations. Set `OH_MY_SAGE_HISTORY_DAYS=0` to disable persistence. Standalone servers default to session history.
+
+- For live readings, configure [native MIPS](native-mips.md#english). Xiaomi Home sign-in alone does not issue that certificate. Writes are disabled unless the service has `MIJIA_LOCAL_CONTROL=1` and the required grants. In the desktop app, review the preview and confirm the specific action. The assistant cannot confirm. Direct MCP clients can request execution under the server's grants.
+- For a local `090615.gateway.ktvrf` bridge, point `MIJIA_VRF_FILE` at a private JSON file with `hub_did`, `parent`, `host`, `token`, `units` and `controls`. Each `090615.aircondition.ktf` unit needs its existing `did`, `name` and `roomName`. Grant power, mode, temperature and fan individually.
+- Presets use MIPS, with separate grants for editing (10.1) and recalling (10.2). For angle queries, nudging or calibration, the local camera connection requires a short-lived Xiaomi authorization. The service only requests it on demand. No background camera sessions, calibration schedules or image processing run here.
+
+| 服务端设置 / Server setting | 说明 / Details |
+| --- | --- |
+| `MIJIA_CAMERA_DID` | 主摄像机 / Primary camera · `chuangmi.camera.061a01` |
+| `MIJIA_CAMERA_PEERS` | 可选的 JSON 数组 / Optional JSON array of `[did, model]` pairs · `xiaomi.camera.083ac1` or `xiaomi.camera.pc02` |
+| `MIJIA_CAMERA_FILE` | 仅直连需要 / Direct connection only · private JSON with `account`, `pass_token`, `did`, `model`, `ip` and `mac`. Optional `peers` entries contain `did`, `model`, `ip` and `mac`. |
+
+使用服务内的绝对路径。私有文件只供服务账号读取，不要发送到聊天或放进安装包。Use absolute paths inside the service. Keep private files readable only by the service account, outside chat and packages.
 
 ### Install on NAS
 
@@ -44,12 +72,12 @@ Use a Linux x64 or ARM64 NAS with Docker and Compose. Verify its private IPv4 ad
 
 ## Offline image
 
-如果无权读取或无法拉取 `ghcr.io/allocnode/oh-my-sage:0.8.0-preview.4`，从 [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml) 的同版本构建下载 `nas-linux-amd64` 或 `nas-linux-arm64`。解压到 NAS，在该目录校验并载入镜像，再按上文安装。ARM64 请把下面的 `amd64` 换成 `arm64`。
+如果无权读取或无法拉取 `ghcr.io/allocnode/oh-my-sage:0.8.0-preview.5`，从 [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml) 的同版本构建下载 `nas-linux-amd64` 或 `nas-linux-arm64`。解压到 NAS，在该目录校验并载入镜像，再按上文安装。ARM64 请把下面的 `amd64` 换成 `arm64`。
 
 If the preview image is private or unreachable, download the matching `nas-linux-amd64` or `nas-linux-arm64` artifact from [Desktop NAS preview](https://github.com/allocnode/oh-my-sage/actions/workflows/desktop-nas.yml). Extract the ZIP on the NAS and run these commands there before installing. Replace `amd64` with `arm64` on ARM64.
 
 ```sh
-image=oh-my-sage_0.8.0-preview.4_linux-amd64.tar.gz
+image=oh-my-sage_0.8.0-preview.5_linux-amd64.tar.gz
 sha256sum -c "$image.sha256" && docker load -i "$image"
 ```
 
@@ -92,7 +120,7 @@ npm --prefix apps/desktop run tauri -- build --bundles nsis,msi -- --locked
 - 上游试用分支最后一条提交信息含 `[nas-build]` 时，[desktop-nas.yml](../.github/workflows/desktop-nas.yml) 会分别构建、测试并归档两个架构的 NAS 镜像，再推送到 GHCR 的试用版标签，不更新 `latest`。
 - 工作流进入默认分支后，可在 **Desktop packages → Run workflow** 选择表中任一平台或 `all`。该入口不发布 npm 包或 GitHub Release。
 - [release.yml](../.github/workflows/release.yml) 调用全部六个平台。推送与源码版本一致的正式标签（如 `v0.8.0`）会触发发布。手动运行 **Release** 默认只演练，补发需选择已有正式标签并启用 `publish`。分支和带预发布后缀的标签不能发布。
-- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。预览版 `0.8.0-preview.4` 采用 `0.8.0.4`。正式发布会复核 12 个安装包的文件名和散列值，复用原 npm 可信发布流程，再把安装包和 `SHA256SUMS` 放进同一个 GitHub Release。
+- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。预览版 `0.8.0-preview.5` 采用 `0.8.0.5`。正式发布会复核 12 个安装包的文件名和散列值，复用原 npm 可信发布流程，再把安装包和 `SHA256SUMS` 放进同一个 GitHub Release。
 
 ## 签名与校验
 

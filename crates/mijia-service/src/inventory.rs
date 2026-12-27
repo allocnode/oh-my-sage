@@ -163,6 +163,15 @@ impl Inventory {
         Ok(updated)
     }
 
+    pub async fn refresh_devices(&self) -> Result<Arc<Map<String, Value>>> {
+        let mut cache = self.devices.lock().await;
+        let current = self.fetch_devices().await?;
+        let now = self.clock.millis();
+        cache.loaded = Some((now, current.clone()));
+        cache.forced = Some(now);
+        Ok(current)
+    }
+
     async fn fetch_devices(&self) -> Result<Arc<Map<String, Value>>> {
         let mut response = self
             .connection
@@ -183,6 +192,15 @@ impl Inventory {
             return Err(Error::Protocol("invalid device"));
         }
         Ok(Arc::new(items))
+    }
+
+    pub(crate) async fn cached_definition(&self, urn: &str) -> Option<Arc<Value>> {
+        self.models
+            .lock()
+            .await
+            .get(urn)?
+            .get()
+            .map(|model| model.editor.clone())
     }
 
     pub async fn definition(&self, urn: &str) -> Result<Arc<Value>> {
@@ -366,6 +384,20 @@ impl Inventory {
         fresh: bool,
         ids: Option<&[String]>,
     ) -> Result<Vec<ScannedGraph>> {
+        let selected = ids.map(|list| list.iter().map(String::as_str).collect::<HashSet<_>>());
+        self.scan_filtered(fresh, |row| {
+            selected.as_ref().is_none_or(|set| {
+                set.contains(row["id"].as_str().expect("validated graph list ID"))
+            })
+        })
+        .await
+    }
+
+    pub async fn scan_filtered(
+        &self,
+        fresh: bool,
+        keep: impl Fn(&Value) -> bool,
+    ) -> Result<Vec<ScannedGraph>> {
         let revision = self.graphs.lock().await.revision;
         let mut rows = graph_list(self.connection.hub.as_ref()).await?;
         let live: HashSet<_> = rows.iter().filter_map(|s| s["id"].as_str()).collect();
@@ -375,12 +407,7 @@ impl Inventory {
                 cache.entries.retain(|id, _| live.contains(id.as_str()));
             }
         }
-        if let Some(ids) = ids {
-            let selected: HashSet<_> = ids.iter().map(String::as_str).collect();
-            rows.retain(|row| {
-                selected.contains(row["id"].as_str().expect("validated graph list ID"))
-            });
-        }
+        rows.retain(keep);
         Ok(stream::iter(rows)
             .map(|summary| async move {
                 let nodes = self.scan_item(&summary, fresh, revision).await.ok();
@@ -503,6 +530,15 @@ pub(crate) fn device_information(service: &Value) -> bool {
         == Some("device-information")
 }
 
+fn add_names(entry: &mut Value, service: &Value, item: &Value, kind: &str) {
+    if let Some((_, short)) = urn_parts(&service["type"], "service") {
+        entry["serviceName"] = json!(short);
+    }
+    if let Some((_, short)) = urn_parts(&item["type"], kind) {
+        entry["name"] = json!(short);
+    }
+}
+
 pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
     let mut properties = vec![];
     let mut events = vec![];
@@ -539,6 +575,7 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
             let format = property["format"].as_str().filter(|s| !s.trim().is_empty());
             let dtype = format.unwrap_or("unknown");
             let mut p = json!({"siid":siid,"piid":piid,"desc":desc,"dtype":dtype});
+            add_names(&mut p, service, property, "property");
             // 同一设备的其他属性仍可用。仅保留未识别属性的定义，不生成可执行动作。
             let supported = supported_format(dtype);
             if !supported {
@@ -629,6 +666,12 @@ pub fn normalize(spec: &Value) -> Result<Map<String, Value>> {
                     item_label(item, "action", msg("动作", "Action"))
                 };
                 let mut entry = json!({"siid":siid, (id_key):id,"desc":format!("{service_name}-{name}"),(args_key):args});
+                add_names(
+                    &mut entry,
+                    service,
+                    item,
+                    if key == "events" { "event" } else { "action" },
+                );
                 if key == "events" {
                     events.push(entry.clone());
                     if args.is_empty() {

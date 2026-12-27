@@ -2,6 +2,7 @@
 //! Every decision is re-evaluated inside the queue. Previews use only readers.
 use mijia_rules::language::msg;
 use mijia_rules::localized_format;
+pub mod camera;
 mod recovery;
 
 use futures_util::{StreamExt, stream};

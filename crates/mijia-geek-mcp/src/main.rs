@@ -1,5 +1,6 @@
 mod account;
 mod bootstrap;
+mod camera;
 mod config;
 mod files;
 

@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Switch } from './ui/switch'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { Sheet } from './Fields'
+import { HomeMenu, HomeSheet, type Panel } from './Home'
 import { savedKey, setupKey } from './Welcome'
 import { native } from '@/lib/native'
 import {
@@ -256,12 +256,26 @@ export function Library({
   const [query, search] = useState('')
   const [busy, wait] = useState(false)
   const [tick, set] = useState(0)
-  const [selected, select] = useState<{ d: Device } & ReturnType<typeof evidenceFrom>>()
+  const [selected, select] = useState<{ d: Device; error?: string } & ReturnType<typeof evidenceFrom>>()
+  const [panel, show] = useState<Panel>()
+  const [rule, trace] = useState<Rule>()
+  const [scope, filter] = useState<{ label: string; ids?: string[] }>()
+  const [features, enable] = useState<string[]>([])
+  const has = (name: string) => features.includes('mijia_' + name)
+  const roomName = (d: Device) => d.roomName || '未分组'
   useEffect(() => {
-    if (!connected) return
+    if (!connected || document.hidden) return
     let active = true
     wait(true)
     fail('')
+    void native
+      .features?.()
+      .then((data) => {
+        if (active) enable(data)
+      })
+      .catch(() => {
+        if (active) enable([])
+      })
     const request = devices ? native.devices().then((v) => v.devices) : native.rules().then((v) => v.graphs)
     request
       .then((v) => {
@@ -277,29 +291,33 @@ export function Library({
       active = false
     }
   }, [tick, connected, devices, t])
-  const matches = rows.filter((r) =>
-    Object.values(r).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+  const matches = rows.filter(
+    (r) =>
+      (!scope || ('did' in r && (scope.ids ? scope.ids.includes(r.did) : roomName(r) === scope.label))) &&
+      Object.values(r).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   const [pending, setPending] = useState(false)
   const [guard] = useState(() => ({ active: true }))
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    guard.active = true
+    return () => {
       guard.active = false
-    },
-    [guard],
-  )
+    }
+  }, [guard])
   async function inspect(row: Rule | Device) {
     setPending(true)
     try {
       if ('did' in row) {
+        select({ d: row, items: [], complete: true })
         const data = evidenceFrom(await native.device(row.did))
-        if (guard.active) select({ d: row, ...data })
+        if (guard.active) select((v) => (v?.d.did === row.did ? { d: row, ...data } : v))
       } else {
         const d = draftFrom(await native.graph(row.id), row.name)
         if (guard.active) open(d)
       }
     } catch (e) {
-      toast.error(errorLabel(t, e))
+      if ('did' in row) select((v) => (v?.d.did === row.did ? { ...v, error: errorLabel(t, e) } : v))
+      else toast.error(errorLabel(t, e))
     } finally {
       setPending(false)
     }
@@ -324,6 +342,7 @@ export function Library({
         </div>
       ) : (
         <>
+          {devices && <HomeMenu t={t} has={has} show={show} />}
           <div className="controls">
             <Search size={17} />
             <Input
@@ -339,6 +358,11 @@ export function Library({
               <RefreshCw />
               {t('刷新', 'Refresh')}
             </Button>
+            {scope && (
+              <Button size="sm" variant="secondary" onClick={() => filter(undefined)}>
+                {scope.label} ×
+              </Button>
+            )}
           </div>
           {error ? (
             <p role="alert" className="warning">
@@ -361,93 +385,120 @@ export function Library({
                   ? t('已启用', 'Enabled')
                   : t('已停用', 'Disabled')
               return (
-                <button
-                  className="row-link"
-                  key={dev ? row.did : row.id}
-                  disabled={pending}
-                  onClick={() => inspect(row)}
-                >
-                  <span>
-                    {row.name || t('未命名', 'Untitled')}
-                    <small>
-                      {dev
-                        ? [row.roomName, row.modelName ?? row.model, row.did].filter(Boolean).join(' · ')
-                        : row.id}
-                    </small>
-                  </span>
-                  <span className="spacer" />
-                  <span className="subtle">{label}</span>
-                  <ChevronRight size={16} />
-                </button>
+                <div className="home-library-row" key={dev ? row.did : row.id}>
+                  <button className="row-link" disabled={pending} onClick={() => inspect(row)}>
+                    <span>
+                      {row.name || t('未命名', 'Untitled')}
+                      <small>
+                        {dev
+                          ? [row.roomName, row.modelName ?? row.model, row.did].filter(Boolean).join(' · ')
+                          : row.id}
+                      </small>
+                    </span>
+                    <span className="spacer" />
+                    <span className="subtle">{label}</span>
+                    <ChevronRight size={16} />
+                  </button>
+                  {!dev && (has('trace') || (has('snapshot') && has('compare_snapshot'))) && (
+                    <Button variant="outline" size="sm" onClick={() => trace(row)}>
+                      {has('trace') ? t('执行追踪', 'Trace') : t('状态对比', 'Compare')}
+                    </Button>
+                  )}
+                </div>
               )
             })
           )}
         </>
       )}
-      {selected && (
-        <Sheet
-          wide
-          title={selected.d.name ?? selected.d.did}
-          description={t(
-            '待核对的卡片仍需极客版确认。',
-            'Unconfirmed cards still need verification in Geek mode.',
-          )}
-          close={() => select(undefined)}
+      {connected && (panel || rule || selected) && (
+        <HomeSheet
+          t={t}
+          device={selected?.d}
+          has={has}
+          rule={rule}
+          panel={panel}
+          close={() => {
+            select(undefined)
+            trace(undefined)
+            show(undefined)
+          }}
+          filter={(label, ids) => {
+            filter({ label, ids })
+            search('')
+            show(undefined)
+          }}
         >
-          {!selected.complete && (
-            <p className="warning">
-              {t(
-                '部分规则未能核对，已有卡片的统计可能不完整。',
-                'Some rules could not be checked. Saved card counts may be incomplete.',
-              )}
-            </p>
-          )}
-          {selected.items.length === 0 ? (
-            <p className="subtle">
-              {t('服务没有返回此设备的接口信息。', 'No capabilities were returned for this device.')}
-            </p>
-          ) : (
-            <div className="scroll">
-              <table>
-                <thead className="whitespace-nowrap">
-                  <tr>
-                    <th>ID</th>
-                    <th>{t('接口', 'Capability')}</th>
-                    <th>{t('原生卡片', 'Cards')}</th>
-                    <th>{t('待核对', 'Unconfirmed')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selected.items.map((e, i) => (
-                    <tr key={i}>
-                      <td className="whitespace-nowrap">
-                        {e.piid != null
-                          ? t('属性', 'Property')
-                          : e.eiid != null
-                            ? t('事件', 'Event')
-                            : t('动作', 'Action')}{' '}
-                        {e.siid}/{e.piid ?? e.eiid ?? e.aiid}
-                      </td>
-                      <td>
-                        {e.desc ?? e.visibility}
-                        {!!e.stored?.length && (
-                          <div className="subtle">
-                            {t(
-                              '已保存 ' + e.stored.length + ' 张卡片',
-                              e.stored.length + ' saved card' + (e.stored.length === 1 ? '' : 's'),
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td>{e.cards?.join(', ') || '—'}</td>
-                      <td>{e.unconfirmedCards?.join(', ') || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Sheet>
+          {selected &&
+            (pending ? (
+              <p role="status">{t('正在核对原生卡片…', 'Checking cards…')}</p>
+            ) : selected.error ? (
+              <p role="alert" className="warning">
+                {selected.error}
+              </p>
+            ) : (
+              <>
+                <p className="subtle">
+                  {t(
+                    '待核对的卡片仍需极客版确认。',
+                    'Unconfirmed cards still need verification in Geek mode.',
+                  )}
+                </p>
+                {!selected.complete && (
+                  <p className="warning">
+                    {t(
+                      '部分规则未能核对，已有卡片的统计可能不完整。',
+                      'Some rules could not be checked. Saved card counts may be incomplete.',
+                    )}
+                  </p>
+                )}
+                {selected.items.length === 0 ? (
+                  <p className="subtle">
+                    {t('服务没有返回此设备的接口信息。', 'No capabilities were returned for this device.')}
+                  </p>
+                ) : (
+                  <div className="scroll">
+                    <table>
+                      <thead className="whitespace-nowrap">
+                        <tr>
+                          <th>ID</th>
+                          <th>{t('接口', 'Capability')}</th>
+                          <th>{t('原生卡片', 'Cards')}</th>
+                          <th>{t('待核对', 'Unconfirmed')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selected.items.map((e, i) => (
+                          <tr key={i}>
+                            <td className="whitespace-nowrap">
+                              {e.piid != null
+                                ? t('属性', 'Property')
+                                : e.eiid != null
+                                  ? t('事件', 'Event')
+                                  : t('动作', 'Action')}{' '}
+                              {e.siid}/{e.piid ?? e.eiid ?? e.aiid}
+                            </td>
+                            <td>
+                              {e.desc ?? e.visibility}
+                              {!!e.stored?.length && (
+                                <div className="subtle">
+                                  {t(
+                                    '已保存 ' + e.stored.length + ' 张卡片',
+                                    e.stored.length + ' saved card' + (e.stored.length === 1 ? '' : 's'),
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td>{e.cards?.join(', ') || '—'}</td>
+                            <td>{e.unconfirmedCards?.join(', ') || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            ))}
+        </HomeSheet>
       )}
     </div>
   )

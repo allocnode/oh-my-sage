@@ -20,7 +20,7 @@ Rust 服务可通过局域网直接向小米中枢读取设备属性，订阅属
 
 ## 验证与限制
 
-- 缺省或空的 `controls` 只读。写入授权精确到 `did` 字符串、数字 `siid` 和数字 `piid`。旧配置的 `aiid` 项可读取，不能授权属性写入。此通道不执行设备动作或控制 `proxy.` 子设备。
+- 缺省或空的 `controls` 只读。写入授权精确到 `did` 字符串、数字 `siid` 和数字 `piid`。动作使用独立的 `aiid` 授权，不能代替 `piid`。Preview 5 的[手动控制](desktop.md#设备与控制)另需 `MIJIA_LOCAL_CONTROL=1` 和对应型号支持。变量桥接仍只允许已绑定的属性，不能执行动作。空调子设备由独立的 VRF 连接处理。
 - 运行时核对家庭、中枢、地址、服务端证书和客户端证书。发现信息无法替换受信绑定。证书到期后停止使用原连接。外部签发方更新 `identity.json` 后，服务自动重新校验并重连。当前版本不签发或续签证书，不使用旧版 `MIJIA_MIPS_AUTO_RENEW`。
 - 读取、事件和写入只走本地中枢。断线时恢复订阅，不补发写入，不转到云端或 Home Assistant。设备可达、订阅成功、实际收到事件、写入回执和设备状态变化是不同证据。一次超时无法判定设备永久不支持该能力。
 
@@ -63,7 +63,7 @@ The Rust service can read properties and subscribe to device changes and events 
 
 The previous Rust layout is supported. Use the independently verified [Xiaomi Home CN CA bundle](https://github.com/XiaoMi/ha_xiaomi_home/blob/v0.5.0/custom_components/xiaomi_home/miot/const.py) in `ca.pem` and the issued `identity.json` containing `uid`, `virtual_did`, `key_pem` and `cert_pem`. The `hub.json` file binds the physical gateway `hub_did` string, private IPv4 `host` and local `interface`, numeric `port`, `group_id` (16 hex digits) and `server_cert_sha256` (64 hex digits over the server leaf DER).
 
-Omit `controls` or use an empty array for read-only operation. Each write grant requires an exact string `did`, numeric `siid` and numeric `piid`. Existing `aiid` entries grant no property writes. This transport does not run device actions or control `proxy.` children.
+Omit `controls` or use an empty array for read-only operation. Each write grant requires an exact string `did`, numeric `siid` and numeric `piid`. An action grant uses `aiid` and never grants property writes. [Manual controls](desktop.md#device-access) also require a supported model and `MIJIA_LOCAL_CONTROL=1`. The variable bridge remains restricted to bound properties. VRF units use a separate connection.
 
 Discovery cannot replace trusted bindings. Expiry ends the connection. An externally renewed `identity.json` is validated and reloaded automatically. This build does not issue or renew certificates and does not use the old `MIJIA_MIPS_AUTO_RENEW` setting. Reconnection restores subscriptions without replaying writes. No device operation falls back to Home Assistant or the cloud. Confirm device feedback separately from a write receipt or a subscription acknowledgement.
 

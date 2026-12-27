@@ -51,7 +51,7 @@ pub fn directory(path: &Path) -> Result<()> {
     check_access(&meta)
 }
 
-fn regular_file(path: &Path) -> Result<bool> {
+pub(crate) fn regular_file(path: &Path) -> Result<bool> {
     match path.symlink_metadata() {
         Ok(info) if info.is_file() => check_access(&info).map(|()| true),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),

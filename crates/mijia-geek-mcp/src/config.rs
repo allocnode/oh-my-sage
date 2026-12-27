@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 pub struct Gateway {
+    pub camera: Option<crate::camera::Settings>,
     pub local: Option<crate::bootstrap::local::Configured>,
     pub automatic: Option<crate::account::Automatic>,
     pub address: Option<String>,
@@ -131,7 +132,16 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
         None
     };
     let gateway = Gateway {
-        local: crate::bootstrap::local::configure(env, address.as_ref().and(trusted.as_deref()))?,
+        local: if waiting {
+            None
+        } else {
+            crate::bootstrap::local::configure(env, address.as_ref().and(trusted.as_deref()))?
+        },
+        camera: if waiting {
+            None
+        } else {
+            crate::camera::configured(env, address.as_ref().and(trusted.as_deref()))?
+        },
         automatic: crate::account::configured(env, address.as_deref(), connector.is_some())?,
         address,
         connector,
@@ -196,6 +206,7 @@ mod tests {
                 address: None,
                 connector: None,
                 automatic: None,
+                camera: None,
                 local: None
             }))
         ));
@@ -207,6 +218,7 @@ mod tests {
                     address: None,
                     connector: None,
                     automatic: None,
+                    camera: None,
                     local: None
                 }
             ))
@@ -219,6 +231,7 @@ mod tests {
                     address: None,
                     connector: None,
                     automatic: None,
+                    camera: None,
                     local: None
                 }
             ))
@@ -234,10 +247,10 @@ mod tests {
         assert!(parse(&[], |key| (key == "GATEWAY_URL").then(|| "invalid".into())).is_err());
         let bare = |key: &str| (key == "GATEWAY_URL").then(|| "127.0.0.1:4321/".into());
         assert!(
-            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None,local:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&[],bare),Ok(Command::Stdio(Gateway {address:Some(s), connector:None,automatic:None,camera:None,local:None})) if s=="http://127.0.0.1:4321")
         );
         assert!(
-            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None,local:None})) if s=="http://127.0.0.1:4321")
+            matches!(parse(&["--http".into()],bare),Ok(Command::Http(_,Gateway {address:Some(s), connector:None,automatic:None,camera:None,local:None})) if s=="http://127.0.0.1:4321")
         );
         for bad in [
             "http:///missing",
@@ -260,6 +273,11 @@ mod tests {
                 | "OH_MY_SAGE_SETUP"
                 | "MIJIA_AUTO_LOGIN"
                 | "MIJIA_MIPS_IDENTITY_DIR"
+                | "MIJIA_VRF_FILE"
+                | "MIJIA_LOCAL_CONTROL"
+                | "MIJIA_CAMERA_DID"
+                | "MIJIA_CAMERA_FILE"
+                | "MIJIA_CAMERA_PEERS"
                 | "MIJIA_LOCAL_BRIDGE_FILE" => None,
                 other if other.starts_with("MCP_") => None,
                 _ => panic!("unexpected gateway setting"),

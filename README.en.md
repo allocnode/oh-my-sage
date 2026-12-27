@@ -24,13 +24,15 @@ Ask your assistant to check the sensor and the existing rule first. It can figur
 
 What you can automate depends on what Geek Mode exposes for each device. For the curtain rule, your assistant needs a way to set the opening percentage and check the position ten minutes later to see whether the curtains are closed.
 
-## 0.8.0 Preview 4 · Desktop app
+## 0.8.0 Preview 5 · Desktop app
 
 > The hallway goes dark before I get back from the kitchen. If I change the delay from two minutes to five and walk past the sensor again on my way back, when will the light turn off?
 
 Choose **Simulate a hallway light** to compare the two timelines offline. To try your own rules, choose **Run locally** or **Install on NAS**, sign in with a Xiaomi Home QR scan or SMS, then select your main hub. You can also pair with an existing installation.
 
-If you’re signed in to the Codex, OpenCode or Claude Code CLI, you can use it without another API key. Usage counts toward that account. Select an automation and choose **Discuss** to edit, simulate and save a draft on your computer. **The desktop preview has read-only access to your rules. It cannot deploy drafts or control devices.**
+If you’re signed in to the Codex, OpenCode or Claude Code CLI, you can use it without another API key. Usage counts toward that account. Select an automation and choose **Discuss** to edit, simulate and save a draft on your computer. The desktop assistant can only read household data. Drafts stay on your computer.
+
+**Why did the light stay on?** Open Devices to check when the sensor last reported, then compare it with the rule log. Sign in to browse rooms, manage aliases and check device health. Live readings and controls require [a local connection](docs/desktop.md#device-access). Controls are off by default. When enabled, the desktop shows a preview and asks for confirmation.
 
 [Preview builds, NAS setup and privacy](docs/desktop.md#desktop-preview) · [Offline CLI example](docs/rehearsal.md)
 
@@ -113,7 +115,16 @@ If a write times out, read the rule again before retrying. The hub may have save
 <summary>The Rust runtime and the original 0.3.0 benchmarks</summary>
 
 
-The two commands above still start the TypeScript server. For a NAS or a shared setup, you can choose the new Rust runtime. Both expose 32 MCP tools.
+The two commands above still start the TypeScript server. For a NAS or a shared setup, you can choose the new Rust runtime. The TypeScript server keeps its 32 tools. The Preview 5 Rust service adds these 15 tools.
+
+| Purpose | Rust-only tools |
+| --- | --- |
+| Rooms and preferences | `mijia_get_rooms`, `mijia_device_preferences` |
+| Health and connectivity | `mijia_health_check`, `mijia_get_data_sources` |
+| Readings and history | `mijia_get_properties`, `mijia_get_history` |
+| Snapshots and rule diagnostics | `mijia_snapshot`, `mijia_compare_snapshot`, `mijia_trace` |
+| Device controls | `mijia_control_capabilities`, `mijia_control`, `mijia_climate` |
+| Cameras | `mijia_camera_presets`, `mijia_camera_ptz`, `mijia_calibrate_camera` |
 
 | Task | 0.2.0 · TypeScript | 0.3.0 · Rust |
 | --- | --- | --- |
