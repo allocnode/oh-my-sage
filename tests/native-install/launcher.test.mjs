@@ -16,11 +16,18 @@ function fixture(t) {
     mkdirSync(join(root, 'dist/mcp/mcp'), { recursive: true });
     writeFileSync(join(root, 'dist/mcp/mcp/cli.js'), 'console.log("legacy");');
     writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '0.3.0' }));
-    const run = (args, env = {}, cmd = 'launch-mcp.mjs') => spawnSync(
-        process.execPath, [join(root, 'scripts', cmd), ...args],
-        { cwd: root, windowsHide: true, encoding: 'utf8', timeout: 8000,
-          env: { SystemRoot: process.env.SystemRoot, ...env } },
-    );
+    const run = (args, env = {}, cmd = 'launch-mcp.mjs') => {
+        // Windows runners hash a full Node executable before the nested
+        // version check. Allow for cold disk reads without changing the
+        // production binary's own version-check timeout.
+        const result = spawnSync(process.execPath, [join(root, 'scripts', cmd), ...args], {
+            cwd: root, windowsHide: true, encoding: 'utf8', timeout: 30000,
+            env: { SystemRoot: process.env.SystemRoot, ...env },
+        });
+        assert.ifError(result.error);
+        assert.equal(result.signal, null, cmd + ' terminated by signal ' + result.signal);
+        return result;
+    };
     return { root, run };
 }
 

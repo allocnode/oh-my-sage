@@ -54,6 +54,8 @@ bash "$(npm root -g)/oh-my-sage-mcp/deploy/install-local.sh" -g "http://<网关 
 | `-p, --port` | 监听端口，默认 `3790` |
 | `-t, --token` | Bearer token，回环地址可不设 |
 | `-n, --name` | 服务名，默认 `oh-my-sage-mcp` |
+| `--native` | 使用 npm 包内的 Rust 程序，默认离线。省略此项时安装 TypeScript 服务 |
+| `--replace` | 覆盖本服务的已有配置。请重新提供所有需要保留的参数 |
 | `-u, --uninstall` | 卸载服务 |
 
 - macOS 注册为 launchd LaunchAgent（`com.oh-my-sage.<name>`），日志在 `~/Library/Logs/<name>.log`
@@ -73,6 +75,8 @@ powershell -ExecutionPolicy Bypass -File "$(npm root -g)/oh-my-sage-mcp/deploy/i
 | `-Port` | 监听端口，默认 `3790` |
 | `-Token` | Bearer token，回环地址可不设 |
 | `-TaskName` | 计划任务名，默认 `oh-my-sage-mcp` |
+| `-Native` | 使用 npm 包内的 Rust 程序，默认离线。省略此项时安装 TypeScript 服务 |
+| `-Replace` | 覆盖本服务的已有任务和配置。请重新提供所有需要保留的参数 |
 | `-Uninstall` | 卸载任务 |
 
 注册为当前用户登录时启动的计划任务，无窗口运行，无需管理员权限。进程退出后一分钟内自动拉起。需要 **Node.js 20.6+**（配置通过 `node --env-file` 读取 `%LOCALAPPDATA%\oh-my-sage\<TaskName>.env`）。

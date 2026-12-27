@@ -24,12 +24,18 @@ function jsonResponse(body: unknown, status: number): Response {
  */
 export async function POST(request: NextRequest) {
     try {
-        const body = await request.json();
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            return jsonResponse({error: '请求体必须是 JSON 对象'}, 400);
+        }
         const {message, sessionId} = body;
         const locale = requestLocale();
 
-        if (!message) {
+        if (typeof message !== 'string' || !message.trim()) {
             return jsonResponse({error: '缺少消息内容'}, 400);
+        }
+        if (sessionId != null && !isValidSessionId(sessionId)) {
+            return jsonResponse({error: '无效的 Session ID'}, 400);
         }
 
         // 检查网关连接
@@ -41,9 +47,6 @@ export async function POST(request: NextRequest) {
         const store = getSessionStore();
         let boundSessionId: string;
         if (sessionId) {
-            if (!isValidSessionId(sessionId)) {
-                return jsonResponse({error: '无效的 Session ID'}, 400);
-            }
             // 不存在的 Session 不再隐式创建（否则会留下索引里没有的孤立文件）
             if (!await store.getSessionMeta(sessionId)) {
                 return jsonResponse({error: 'Session 不存在'}, 404);

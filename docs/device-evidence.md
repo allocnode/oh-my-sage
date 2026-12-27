@@ -38,7 +38,7 @@ oh-my-sage-mcp --native rules scan exampleCamera --verify --local
 | `nativeCards` | 已通过样例校验且符合编辑器权限的卡片。仍需在实际编辑器确认保存和执行。 |
 | `timedQueryCandidate` | 能查询但缺少通知能力。如果状态会持续，例如滤芯到期，可用定时卡加查询卡。瞬时事件不能靠定时查询还原。 |
 | `inferredCards` | 老服务缺失权限字段时，按已核对的本地路由推断。只有推送可用才推荐触发卡。不能确认推送时，先考虑定时加查询卡。 |
-| `stored[].activity` | 最近七天同一规则、节点 ID 对应的成功、失败和连线输出次数。改过卡片、日志轮转或 ID 复用都会影响判断。连线次数不能当执行次数。 |
+| `stored[].activity` | 在中枢仍保留的日志里，最多回看七天，统计同一规则、节点 ID 对应的成功、失败和连线输出次数。一张卡片可以同时走多条连线，不能把日志行数当执行次数。 |
 
 在 `verification.history` 里查 `unavailable` 和 `limited`。它们分别表示日志不可用和达到返回上限。旧服务日志达到上限时，扫描器会按节点分成最多四组再查一次。看不到记录时保留未知。旧服务的整批读取耗尽时间时，最多补读一次、最多 32 个明确标记的属性，见 `local.readRetried`。不补发设备指令。
 
@@ -54,7 +54,7 @@ If `timedQueryCandidate` is true, consider a timer and a native query for a pers
 
 `--verify` includes details and tests sample card parameters per model in memory. Multiple card types can use the same address. Check `validation.passed` and `validation.failed` separately from the device's actual readings. The `visibility` field distinguishes standard entries, nonstandard entries under **Show non-standard features**, excluded entries and unknowns. Prefer `nativeCards` when the editor flags and validation agree. With `--shared --local`, a verified native route can suggest `inferredCards` when the legacy server omits flags. A timed query can replace a missing change notification for persistent states.
 
-`stored[].activity` reports exact success and failure markers and outgoing links for the same graph and node ID over the last seven days. An ID can be reused. Links do not count device executions. Check `verification.history.unavailable` and `limited` for gaps and capped logs. On a legacy server, up to 32 properties marked as out of budget can get one additional read, marked `local.readRetried`. No commands are replayed.
+`stored[].activity` counts success and failure markers and outgoing links for the same graph and node ID in the logs the hub still retains, looking back up to seven days. An ID can be reused. One event can produce several links. Check `verification.history.unavailable` and `limited` for gaps and capped logs. On older servers the scanner retries a full 2,000-line page in up to four disjoint node groups. Up to 32 properties marked as out of budget can get one additional read, marked `local.readRetried`. No commands are replayed.
 
 Call `mijia_get_device` with the JSON above. Supply the exact device ID and service numbers for this model revision. Check `evidence.items` for each property, event or action. The editor projection predicts eligible cards. Check candidates under `unconfirmedCards` in the original editor before use. Follow `stored` to the actual graph and node. Check `evidenceScan.skipped` before concluding there are no references.
 

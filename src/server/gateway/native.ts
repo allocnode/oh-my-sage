@@ -7,6 +7,7 @@ import {CallToolResultSchema} from '@modelcontextprotocol/sdk/types.js';
 import {AjvJsonSchemaValidator} from '@modelcontextprotocol/sdk/validation/ajv';
 import type {JsonSchemaType} from '@modelcontextprotocol/sdk/validation/types.js';
 import {z} from 'zod';
+import {READ_ONLY_GATEWAY_METHODS} from '@/core/tools/misc';
 import contractData from '../../../tests/fixtures/mcp/catalog.json';
 
 const {tools} = contractData;
@@ -51,8 +52,9 @@ export class NativeGateway {
         }
     }
 
-    // 并发读共用握手。仅连接状态查询允许在 MCP 会话过期后重试，绝不重放写入。
+    // 并发读共用握手。会话过期时只重试本地合约确认的读取，绝不重放写入。
     async call(name: string, args: Record<string, unknown> = {}, retryRead = true): Promise<Record<string, unknown>> {
+        const contract = tools.find(item => item.name === name);
         const session = this.session ??= this.connect();
         let client: Client | undefined;
         let result;
@@ -64,8 +66,8 @@ export class NativeGateway {
                 this.session = undefined;
                 await client?.close().catch(() => undefined);
             }
-            const safeRead = name === 'mijia_status' || name === 'mijia_get_graph' ||
-                (name === 'mijia_call_api' && (args.method === 'getDevList' || args.method === 'getGraphList'));
+            const safeRead = contract?.annotations.readOnlyHint === true &&
+                (name !== 'mijia_call_api' || (typeof args.method === 'string' && READ_ONLY_GATEWAY_METHODS.has(args.method)));
             if (retryRead && safeRead && error instanceof StreamableHTTPError && error.code === 404) {
                 return this.call(name, args, false);
             }
@@ -77,7 +79,6 @@ export class NativeGateway {
             throw new Error(result.isError && typeof detail === 'string'
                 ? detail.replaceAll(this.#token, '[已隐藏]').slice(0, 1024) : UNKNOWN);
         }
-        const contract = tools.find(item => item.name === name);
         if (!contract || !validator.getValidator(contract.outputSchema as unknown as JsonSchemaType)(result.structuredContent).valid) {
             throw new Error(contract?.annotations.readOnlyHint ? '共享服务返回的数据不完整' : UNKNOWN);
         }

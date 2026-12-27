@@ -9,7 +9,14 @@
   安装目录是 npm 全局安装的 oh-my-sage-mcp 包，或者自己构建的仓库目录。
   进程退出后一分钟内自动重新拉起。网关登录一次后，客户端重启无需重新输入登录码。
   配置（GATEWAY_URL、MCP_AUTH_TOKEN 等）写入 %LOCALAPPDATA%\oh-my-sage\<TaskName>.env，
-  由 node --env-file 读取（需要 Node.js 20.6+）。
+  默认由 node --env-file 读取。安装脚本需要 Node.js 20.6+。
+
+.PARAMETER Native
+  加 -Native 后直接运行 npm 包内通过校验的 Rust 程序，默认离线。
+  要连接真实中枢，请在安装前设置 MIJIA_LIVE_GATEWAY=1 和 MIJIA_TRUSTED_HUB_DID（中枢数字 ID），并提供 -GatewayUrl。
+
+.PARAMETER Replace
+  加 -Replace 后覆盖本服务的已有任务和配置。请重新提供所有需要保留的参数，包括 -Native。
 
 .EXAMPLE
   npm install -g oh-my-sage-mcp
@@ -17,7 +24,7 @@
 .EXAMPLE
   npm run build:mcp
   powershell -ExecutionPolicy Bypass -File deploy/install-local.ps1 -GatewayUrl "http://<网关 IP>"
-  powershell -ExecutionPolicy Bypass -File deploy/install-local.ps1 -GatewayUrl "http://<网关 IP>" -Port 3791 -Token "<访问密码>"
+  powershell -ExecutionPolicy Bypass -File deploy/install-local.ps1 -Replace -GatewayUrl "http://<网关 IP>" -Port 3791 -Token "<访问密码>"
   powershell -ExecutionPolicy Bypass -File deploy/install-local.ps1 -Uninstall
 #>
 [CmdletBinding()]

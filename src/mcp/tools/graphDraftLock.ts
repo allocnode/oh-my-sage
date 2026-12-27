@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { mcpText } from '../../i18n/mcp.js';
+
+const LOCK_WAIT_MS = 1_000;
+const pause = new Int32Array(new SharedArrayBuffer(4));
 
 // 仅适用于本机的私有状态目录。无法判断进程状态时保守地视为存活。
 export function ownerAlive(pid: number): boolean {
@@ -49,8 +53,9 @@ export function withDraftLock<T>(file: string, run: () => T): T {
     let owned = stage;
     try {
         fs.writeFileSync(path.join(stage, marker), '', { flag: 'wx', mode: 0o600 });
-        const pause = new Int32Array(new SharedArrayBuffer(4));
-        for (let n = 0; ; n++) {
+        let deadline: number | undefined;
+        let delay = 2;
+        for (;;) {
             try {
                 fs.renameSync(stage, lock);
                 owned = lock;
@@ -58,9 +63,13 @@ export function withDraftLock<T>(file: string, run: () => T): T {
             } catch (error) {
                 const code = (error as NodeJS.ErrnoException).code ?? '';
                 if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(code)) throw error;
-                if (n >= 20) throw new Error(mcpText("草稿库忙，请稍后重试"));
+                // Windows 落盘偶尔超过 100 ms。仅发生争用才退避，按单调时钟限制同步等待。
+                deadline ??= performance.now() + LOCK_WAIT_MS;
                 reap(lock);
-                Atomics.wait(pause, 0, 0, 5);
+                const remaining = deadline - performance.now();
+                if (remaining <= 0) throw new Error(mcpText("草稿库忙，请稍后重试"));
+                Atomics.wait(pause, 0, 0, Math.min(delay, remaining));
+                delay = Math.min(delay * 2, 20);
             }
         }
         return run();

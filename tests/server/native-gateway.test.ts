@@ -5,7 +5,7 @@ import {NextRequest} from 'next/server';
 import type {GatewayClient} from '../../src/core';
 import {createCoreTools} from '../../src/server/ai/tools-adapter';
 import {NativeGateway, nativeGateway} from '../../src/server/gateway/native';
-import {GET as chatStatus} from '../../src/app/api/chat/route';
+import {GET as chatStatus, POST as chat} from '../../src/app/api/chat/route';
 import {POST as login} from '../../src/app/api/auth/route';
 import {GET as deviceList} from '../../src/app/api/devices/route';
 import {GET as graphList, PATCH as toggle, DELETE as remove} from '../../src/app/api/graphs/route';
@@ -14,6 +14,15 @@ const endpoint = new URL('https://native.invalid/mcp');
 const token = 'synthetic-owner';
 const hash = '0123456789abcdef';
 const layoutHash = 'fedcba9876543210';
+
+test('无效聊天输入在联系共享服务之前拒绝', () => isolated(async () => {
+    let contacted = false;
+    globalThis.fetch = async () => { contacted = true; throw new Error('unexpected'); };
+    for (const body of ['{', 'null', '[]', '{"message":"ok","sessionId":42}', ...['  ', null, 1, {}, []].map(message => JSON.stringify({message}))]) {
+        assert.equal((await chat(new NextRequest('https://web.invalid/api/chat', {method: 'POST', body}))).status, 400);
+    }
+    assert.equal(contacted, false);
+}));
 
 async function isolated(run: () => Promise<void>) {
     const env = process.env;
@@ -153,6 +162,10 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试只读查
         assert.equal((await remove(request('graphs?id=g&lastUpdateTime=' + bad))).status, 400);
     }
     const stale = await remove(request('graphs?id=g&lastUpdateTime=21'));
+    for (const lastUpdateTime of [null, '', '22', false, -1, 1.5, 1e18]) {
+        assert.equal((await toggle(request('graphs', {id: 'g', enable: true, lastUpdateTime}))).status, 400);
+    }
+    assert.ok(!calls.some(c => c.name === 'mijia_toggle_graph'));
     assert.equal((await stale.json()).success, false);
     assert.ok(!calls.some(c => c.name === 'mijia_delete_graph'));
     assert.equal((await toggle(request('graphs', {id: 'g', enable: true, lastUpdateTime: 22}))).status, 200);
@@ -206,6 +219,9 @@ test('Web 面板与 Agent 共享会话，传递版本，断线仅重试只读查
     expired = true;
     assert.equal((await nativeGateway()!.devices()).lamp.online, true);
     assert.equal(initializations, 3);
+    expired = true;
+    assert.equal((await tools.get_devices.execute({})).data[0].did, 'lamp');
+    assert.equal(initializations, 4);
     const missing = await tools.create_graph.execute({name: 'g', nodes: []});
     assert.equal(missing.success, false);
     assert.match(missing.error, /不要重复提交/);

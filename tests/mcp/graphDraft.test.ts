@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -222,6 +223,35 @@ const child = (file: string, code: string) => promisify(execFile)(
     `, file],
     { windowsHide: true, timeout: 30_000 },
 );
+
+test('另一个进程落盘时间超过 100 ms 时，等待释放后再追加', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-slow-lock-'));
+    try {
+        const file = path.join(dir, 'drafts.json');
+        const drafts = new GraphDraftStore(file);
+        const id = drafts.begin({ name: 'slow' });
+        const holder = child(file, `
+            const { withDraftLock } = require('./src/mcp/tools/graphDraftLock.ts');
+            withDraftLock(file, () => {
+                require('node:fs').writeSync(1, 'locked');
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+            });
+        `);
+        try {
+            await Promise.race([
+                once(holder.child.stdout!, 'data'),
+                holder.then(() => assert.fail('子进程未报告已取得草稿锁')),
+            ]);
+            drafts.append(id, [node('after')]);
+        } finally {
+            await holder;
+        }
+        assert.deepEqual(drafts.status(id).nodeIds, ['after']);
+        assert.deepEqual(fs.readdirSync(dir), ['drafts.json']);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
 
 test('多个独立进程同时追加时，每个节点都保留一次', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oh-my-sage-parallel-'));

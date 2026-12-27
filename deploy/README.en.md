@@ -66,6 +66,8 @@ powershell -ExecutionPolicy Bypass -File "$(npm root -g)/oh-my-sage-mcp/deploy/i
 | Port, default 3790 | `-p` | `-Port` |
 | Optional loopback token | `-t` | `-Token` |
 | Service name, default `oh-my-sage-mcp` | `-n` | `-TaskName` |
+| Run the bundled Rust binary, offline by default | `--native` | `-Native` |
+| Replace this service’s configuration and supply all options again | `--replace` | `-Replace` |
 | Remove the service | `-u` | `-Uninstall` |
 
 To upgrade, repeat the global installation and rerun the installer. To run in the foreground instead, set `GATEWAY_URL` in your environment and run `oh-my-sage-mcp --http`.
