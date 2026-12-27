@@ -1,6 +1,6 @@
 //! Application operations with injected hub, state and time interfaces.
 
-pub use mijia_rules::{language, localized_format};
+pub use mijia_rules::{language, localized_format, simulation};
 pub mod commit;
 pub mod drafts;
 mod errors;

@@ -53,7 +53,9 @@ pub async fn run(command: Command) -> std::io::Result<()> {
         }
         Command::Stdio(gateway) => (gateway, None),
         Command::Http(options, gateway) => (gateway, Some(options)),
-        Command::Help | Command::Version => unreachable!("handled before server initialization"),
+        Command::Help | Command::Version | Command::Rehearsal(_) => {
+            unreachable!("handled before server initialization")
+        }
     };
     // Start automatic login only after the transport is ready.
     let sessions = Arc::new(Sessions::new(connector(gateway.connector)));

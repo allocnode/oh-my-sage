@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { App } from '../src/App'
+import type { ChatEvent, ChatOptions } from '../src/lib/chat'
+import { offline, type Comparison, type Draft, type Report } from '../src/lib/model'
+
+const { compare, status, stream } = vi.hoisted(() => ({
+  compare: vi.fn<(draft: Draft) => Promise<Comparison>>(),
+  status: vi.fn(),
+  stream: vi.fn<(options: ChatOptions) => AsyncIterable<ChatEvent>>(),
+}))
+vi.mock('../src/lib/native', () => ({ native: { status, compare } }))
+vi.mock('../src/lib/chat', () => ({ streamChat: stream }))
+
+declare const jsdom: { window: Window }
+const historyKey = 'sage.desktop.history.v1'
+const key = 'mock-session-key'
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const input = (name: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(name), { target: { value } })
+
+function open(remember = false) {
+  localStorage.setItem('sage.desktop.preferences.v1', JSON.stringify({ language: 'en', remember }))
+  render(<App />)
+}
+
+function configure() {
+  expect(screen.getByRole('dialog', { name: 'Chat model' })).toBeTruthy()
+  input('Base URL', 'https://example.invalid/v1/')
+  input('Model ID', 'test-model')
+  input('API key', key)
+  click('Apply')
+}
+
+async function* reply({ messages, message, onMessages }: ChatOptions): AsyncGenerator<ChatEvent> {
+  const seq = messages.length
+  const content = 'Mock answer'
+  yield { type: 'thinking', content }
+  onMessages?.([...messages,
+    { seq, role: 'user', timestamp: '', content: message },
+    { seq: seq + 1, role: 'assistant', timestamp: '', content },
+  ])
+  yield { type: 'complete', message: content }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  // Force jsdom's in-memory stores even on Node versions with a Web Storage global.
+  vi.stubGlobal('localStorage', jsdom.window.localStorage)
+  vi.stubGlobal('sessionStorage', jsdom.window.sessionStorage)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media, matches: false, addEventListener() {}, removeEventListener() {},
+    addListener() {}, removeListener() {},
+  }))
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(Error('unexpected network')))
+  status.mockResolvedValue(offline)
+  stream.mockImplementation(reply)
+})
+
+afterEach(() => {
+  cleanup()
+  expect(fetch).not.toHaveBeenCalled()
+  localStorage.clear()
+  sessionStorage.clear()
+  vi.unstubAllGlobals()
+})
+
+test('an offline example compares a new delay, keeps the original and attaches the edited draft', async () => {
+  const before: Report = {
+    actions: [], timeline: [], warnings: [], complete: true,
+    windowSufficient: true, disabled: false, timelineTruncated: false,
+  }
+  const after: Report = { ...before, actions: [
+    { at: 420000, time: '00:06:00.000', node: 'off', did: 'lamp', siid: 2, piid: 1, value: false },
+  ] }
+  compare.mockResolvedValue({ before, after, changed: true, complete: true, equivalent: false, execute: false })
+  open()
+  click('Simulate a hallway light')
+  const field = screen.getByRole('spinbutton', { name: 'New delay in seconds' })
+  fireEvent.change(field, { target: { value: '240' } })
+  fireEvent.blur(field)
+  click('Run')
+  expect(await screen.findByText('Turn off hallway light')).toBeTruthy()
+  expect(screen.getByText('00:06:00')).toBeTruthy()
+  const draft = compare.mock.lastCall![0]
+  expect(draft.before.nodes.find(n => n.id === 'wait')?.props?.timeout).toBe(120000)
+  expect(draft.after.nodes.find(n => n.id === 'wait')?.props?.timeout).toBe(240000)
+  click('Discuss')
+  expect(screen.getByRole('button', { name: 'Hallway light' })).toBeTruthy()
+  expect(stream).not.toHaveBeenCalled()
+  click('Send')
+  configure()
+  click('Send')
+  await screen.findByRole('button', { name: 'Manage chat' })
+  expect(stream.mock.calls[0][0]).toMatchObject({ draft, allowReads: false })
+})
+
+test('a missing model opens settings without sending or discarding the message', async () => {
+  open(true)
+  const question = 'Is the hallway light on?'
+  input('Message', question)
+  click('Send')
+  expect(stream).not.toHaveBeenCalled()
+  configure()
+  expect(screen.getByDisplayValue(question)).toBeTruthy()
+  click('Send')
+  await screen.findByRole('button', { name: question })
+  expect(stream).toHaveBeenCalledTimes(1)
+  expect(stream.mock.calls[0][0]).toMatchObject({
+    message: question, messages: [], allowReads: false,
+    config: { model: 'test-model', apiKey: key, baseURL: 'https://example.invalid/v1' },
+  })
+  expect(localStorage.getItem(historyKey)).toContain('Mock answer')
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(key)
+  click('New chat')
+  expect(screen.queryByText('Mock answer')).toBeNull()
+  click(question)
+  expect(screen.getByText('Mock answer')).toBeTruthy()
+  click('Manage chat')
+  click('Delete chat')
+  expect(screen.getByText('No conversations yet')).toBeTruthy()
+  expect(localStorage.getItem(historyKey)).not.toContain(question)
+})
+
+test('an incomplete stream restores the prompt and retry succeeds without saving history by default', async () => {
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'thinking', content: 'Partial reply' }
+    throw Error(key)
+  })
+  open()
+  click('Set up model')
+  configure()
+  const question = 'Which rule turns off my light?'
+  input('Message', question)
+  fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter', isComposing: true })
+  expect(stream).not.toHaveBeenCalled()
+  fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' })
+  await screen.findByRole('alert')
+  expect(screen.getByDisplayValue(question)).toBeTruthy()
+  expect(document.body.textContent).not.toContain(key)
+  expect(screen.queryByText('Partial reply')).toBeNull()
+  click('Retry')
+  await screen.findByRole('button', { name: question })
+  expect(stream.mock.calls[1][0].messages).toEqual([])
+  expect(screen.getByText('Mock answer')).toBeTruthy()
+  expect(localStorage.getItem(historyKey)).toBeNull()
+})

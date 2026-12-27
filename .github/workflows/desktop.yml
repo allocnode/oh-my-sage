@@ -1,0 +1,210 @@
+name: Desktop packages
+
+on:
+  push:
+    branches: [preview/0.8.0-desktop]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Build installers only (no publication)
+        type: choice
+        options: [all, windows-x64, windows-arm64, macos-intel, macos-arm64, linux-x64, linux-arm64]
+        default: all
+  workflow_call:
+    # Only release.yml supplies signing material on a formal release tag.
+    secrets:
+      WINDOWS_CERTIFICATE:
+        required: false
+      WINDOWS_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      scope: ${{ steps.plan.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Select desktop targets
+        id: plan
+        env:
+          SCOPE: >-
+            ${{ inputs.platform || (github.event_name != 'push' && 'all') ||
+                (github.ref_type == 'tag' && 'all') ||
+                (contains(github.event.head_commit.message, '[desktop-build]') && 'all') ||
+                (contains(github.event.head_commit.message, '[desktop-win]') && 'windows-x64') ||
+                'checks' }}
+        run: |
+          echo "scope=$SCOPE" >> "$GITHUB_OUTPUT"
+          matrix=$(node scripts/desktop-packages.mjs matrix "${SCOPE/checks/all}")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - run: node --test tests/desktop/packages.test.mjs
+      # Some imports start under src/ at the repository root. They must resolve
+      # via the desktop lockfile and Vite/TypeScript config on a clean checkout.
+      - name: Check standalone desktop dependencies
+        working-directory: apps/desktop
+        run: |
+          npm ci --include=dev
+          if [[ -e ../../node_modules ]]; then
+            echo "::error::The desktop build must not depend on the web app's node_modules"
+            exit 1
+          fi
+          npm ls --include=dev --depth=0
+      - run: npm run test
+        working-directory: apps/desktop
+      - run: npm run build
+        working-directory: apps/desktop
+
+  bundle:
+    needs: check
+    if: needs.check.outputs.scope != 'checks'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 70
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+      RUSTUP_TOOLCHAIN: 1.99.1
+      CARGO_INCREMENTAL: 0
+      # Direct Desktop dispatches are unsigned, even when targeting a tag.
+      SIGNING_TAG: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && !inputs.platform }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Tauri and packaging dependencies on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libfuse2 rpm file xdg-utils
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --target ${{ matrix.target }}
+      - run: npm ci --include=dev
+        working-directory: apps/desktop
+      - name: Build matching Rust CLI and check both offline MCP transports
+        shell: bash
+        run: |
+          node scripts/desktop-sidecar.mjs --target "$TARGET"
+          binary="apps/desktop/src-tauri/binaries/mijia-geek-mcp-$TARGET"
+          python_cmd=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            binary="$binary.exe"
+            python_cmd=python
+          fi
+          "$python_cmd" -I tests/fixtures/mcp/package.py "$binary" "$(node -p "require('./package.json').version")"
+      - name: Configure optional Windows signing
+        if: runner.os == 'Windows' && env.SIGNING_TAG == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (!$env:WINDOWS_CERTIFICATE -and !$env:WINDOWS_CERTIFICATE_PASSWORD) { return }
+          if (!$env:WINDOWS_CERTIFICATE -or !$env:WINDOWS_CERTIFICATE_PASSWORD) { throw 'Incomplete Windows signing credentials' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'desktop-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $pw = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw |
+              Where-Object HasPrivateKey | Select-Object -First 1
+            if (!$certificate.Thumbprint) { throw 'Signing certificate has no private key' }
+            $windows = @{certificateThumbprint=$certificate.Thumbprint; digestAlgorithm='sha256'; timestampUrl='http://timestamp.digicert.com'}
+            @{bundle=@{windows=$windows}} | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM apps/desktop/signing.json
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx }
+          }
+      - name: Build native installers
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && env.SIGNING_TAG == 'true' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && env.SIGNING_TAG == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && env.SIGNING_TAG == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && env.SIGNING_TAG == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && env.SIGNING_TAG == 'true' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && env.SIGNING_TAG == 'true' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          config=()
+          if [[ "$RUNNER_OS" == Windows && -f signing.json ]]; then config=(--config signing.json); fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if [[ -n "$APPLE_CERTIFICATE$APPLE_CERTIFICATE_PASSWORD$APPLE_SIGNING_IDENTITY" ]]; then
+              : "${APPLE_CERTIFICATE:?}" "${APPLE_CERTIFICATE_PASSWORD:?}" "${APPLE_SIGNING_IDENTITY:?}"
+            else
+              unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+              export APPLE_SIGNING_IDENTITY=-
+            fi
+            if [[ -n "$APPLE_ID$APPLE_PASSWORD$APPLE_TEAM_ID" ]]; then
+              : "${APPLE_ID:?}" "${APPLE_PASSWORD:?}" "${APPLE_TEAM_ID:?}" "${APPLE_CERTIFICATE:?}"
+            else
+              unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            fi
+          fi
+          npm run tauri -- build --ci --target "$TARGET" --bundles "$BUNDLES" "${config[@]}" -- --locked
+      - name: Run native desktop tests with the packaged frontend
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --release --target ${{ matrix.target }} --features custom-protocol
+      - run: node scripts/desktop-packages.mjs collect ${{ matrix.id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.id }}
+          path: dist/desktop/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  checksums:
+    needs: [check, bundle]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: ""
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist/desktop
+      - run: node scripts/desktop-packages.mjs checksums ${{ needs.check.outputs.scope }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-checksums
+          path: dist/desktop/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

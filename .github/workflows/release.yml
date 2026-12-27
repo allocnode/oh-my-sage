@@ -2,7 +2,8 @@ name: Release
 
 # 推送 v* 标签时发布 oh-my-sage-mcp 到 npm，并创建 GitHub Release。
 # 标签必须与 package.json 的 version 一致，例如 version 0.1.0 对应标签 v0.1.0。
-# 手动运行（workflow_dispatch）只做检查、打包和冒烟测试，不发布、不建 Release。
+# 手动运行默认演练。要补发正式版本，选择已有正式标签并勾选 publish。
+# 分支和预览标签只能打包，不能发布到 npm 或创建 Release。
 #
 # 发布使用 npm 可信发布（OIDC），不需要在仓库里保存 npm 令牌。
 # 包的 npm 设置里已登记本仓库的这个工作流（Settings → Trusted Publisher：
@@ -12,12 +13,32 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an existing stable version tag after all checks pass
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+    secrets:
+      WINDOWS_CERTIFICATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.WINDOWS_CERTIFICATE || '' }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+      APPLE_CERTIFICATE: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_SIGNING_IDENTITY: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_SIGNING_IDENTITY || '' }}
+      APPLE_ID: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_ID || '' }}
+      APPLE_PASSWORD: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && secrets.APPLE_TEAM_ID || '' }}
+
   native:
     permissions:
       contents: read
@@ -25,11 +46,13 @@ jobs:
     with:
       distribution: true
 
-  publish:
+  package:
     needs: native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -64,12 +87,6 @@ jobs:
             echo "::error::标签 $GITHUB_REF_NAME 与 package.json 版本 $version 不一致"
             exit 1
           fi
-          if npm view "oh-my-sage-mcp@$version" version >/dev/null 2>&1; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::oh-my-sage-mcp@$version 已在 npm 上，跳过发布"
-          else
-            echo "published=false" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Pack
         run: |
@@ -93,18 +110,61 @@ jobs:
           test "$(npx --no-install oh-my-sage-mcp --version)" = "$VERSION"
           node smoke-npm-package.mjs "$VERSION"
 
-      - name: Publish to npm
-        # 只在推送标签时发布；手动运行（workflow_dispatch）只做检查和打包冒烟测试
-        if: github.event_name == 'push' && github.ref_type == 'tag' && steps.meta.outputs.published == 'false'
-        # 路径必须带 ./，否则 npm 会把 dist/npm 解析成 GitHub 仓库 github:dist/npm
-        run: npm publish ./dist/npm --access public --provenance
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/tarball/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [package, desktop]
+    if: >-
+      github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
+      !contains(github.ref_name, '-') && (github.event_name == 'push' || inputs.publish)
+    permissions:
+      contents: write
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: ""
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist/desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+          path: dist/tarball
+      - name: Verify all twelve installers and publish the tested npm tarball
+        run: |
+          node scripts/desktop-packages.mjs verify
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF_NAME" = "v$version"
+          archive="./dist/tarball/oh-my-sage-mcp-$version.tgz"
+          test -s "$archive"
+          if npm view "oh-my-sage-mcp@$version" version >/dev/null 2>&1; then
+            echo "::notice::oh-my-sage-mcp@$version 已在 npm 上，跳过发布"
+          else
+            npm publish "$archive" --access public --provenance
+          fi
 
       - name: Create the GitHub release
-        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
+          files: dist/desktop/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
             ```bash
-            npx -y oh-my-sage-mcp@${{ steps.meta.outputs.version }} --version
+            npx -y oh-my-sage-mcp@${{ github.ref_name }} --version
             ```

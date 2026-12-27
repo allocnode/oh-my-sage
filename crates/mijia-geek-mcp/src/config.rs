@@ -17,6 +17,7 @@ pub enum Command {
     Stdio(Gateway),
     Http(Options, Gateway),
     Files(crate::files::Command),
+    Rehearsal(crate::files::Rehearsal),
 }
 
 pub fn parse(
@@ -38,6 +39,12 @@ pub fn parse(
     if let [verb, args @ ..] = args
         && verb == "rules"
     {
+        if matches!(
+            args.first().map(String::as_str),
+            Some("simulate" | "compare")
+        ) {
+            return crate::files::Rehearsal::parse(args).map(Command::Rehearsal);
+        }
         return crate::files::Command::parse(args).map(Command::Files);
     }
     if let [flag, path, mode] = args

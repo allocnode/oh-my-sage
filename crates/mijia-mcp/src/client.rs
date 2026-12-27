@@ -102,6 +102,24 @@ impl Client {
         Ok(Self { service })
     }
 
+    /// Check only the current principal's advertised read capability. No
+    /// device read, fallback identity, or raw peer schema is exposed to UI.
+    pub async fn supports_device_evidence(&self) -> Result<bool> {
+        let catalog = tokio::time::timeout(
+            Duration::from_secs(10),
+            self.service.peer().list_all_tools_with_max_pages(4),
+        )
+        .await
+        .map_err(|_| Error::Timeout("MCP tools/list"))?
+        .map_err(|_| Error::Unavailable("MCP tools/list"))?;
+        Ok(catalog.items.iter().any(|tool| {
+            tool.name == "mijia_get_device"
+                && tool.input_schema.get("properties").is_some_and(|fields| {
+                    fields["evidence"]["type"] == "boolean" && fields["dids"]["type"] == "array"
+                })
+        }))
+    }
+
     /// Narrow read-only adapter for a scan against an existing installation
     /// whose result schemas predate this client. No direct gateway session.
     pub fn shared_reader(&self) -> impl Tools + use<> {
