@@ -9,7 +9,7 @@
 ```
 
 1. 在 `evidence.items` 找对应的服务和属性。以支持 camera-fav-area 的摄像头为例，属性 10/1 可能是整张位置表，10/2 才是选定位置。事件 10.e2 是另一项能力。不要把顺序当成位置编号。
-2. `editor` 和 `cards` 按参考编辑器计算。先看不可选原因，不能把未知当成不支持。用 `stored` 的规则和节点 ID 查原图，核对目标值和设备。核对 `evidenceScan.complete`，有跳过的规则就不能断言没有引用。
+2. `editor` 和 `cards` 按参考编辑器计算。缺少权限标记时，可能的卡片列在 `unconfirmedCards`，需回到原生编辑器核对。先看不可选原因，不能把未知当成不支持。用 `stored` 的规则和节点 ID 查原图，核对目标值和设备。核对 `evidenceScan.complete`，有跳过的规则就不能断言没有引用。
 3. 用 `mijia_get_log` 传 `graph`、`nodes` 和 `summary:true`。核对 `activity` 的输入、输出、取值和成功或失败标记。日志可能轮转，历史的同名节点可能已经换过用途。
 4. 要新建规则，先预览，再通过现有建图或修改工具写入。原生属性设置用 deviceOutput 的 piid，动作用 aiid，条件用 deviceGet，触发用 deviceInput。保存后回读，检查米家编辑器能重新打开、编辑和保存，再单独核对触发日志和设备反馈。规格缺失不代表可以绕过校验。
 5. 原生卡片无法表达的功能可以用[已授权的变量桥接](native-mips.md)。图中用备注写清楚变量的用途和常驻依赖。米家不会因此增加新的卡片类型。
@@ -32,7 +32,7 @@ oh-my-sage-mcp --native rules scan exampleCamera --local --details
 
 ## English
 
-Call `mijia_get_device` with the JSON above. Supply the exact device ID and service numbers for this model revision. Check `evidence.items` for each property, event or action. The editor projection predicts eligible cards. Follow `stored` to the actual graph and node. Check `evidenceScan.skipped` before concluding there are no references.
+Call `mijia_get_device` with the JSON above. Supply the exact device ID and service numbers for this model revision. Check `evidence.items` for each property, event or action. The editor projection predicts eligible cards. Check candidates under `unconfirmedCards` in the original editor before use. Follow `stored` to the actual graph and node. Check `evidenceScan.skipped` before concluding there are no references.
 
 For a camera, distinguish the favorites table from the property selecting an existing slot. A property and an event can have the same number. Prefer a native trigger, query or output. Preview changes, read them back and verify reopening and saving in the original editor. Check `mijia_get_log` with `summary:true` for node activity. An accepted command does not confirm the physical result. Label any [external variable bindings](native-mips.md#english) in a note.
 

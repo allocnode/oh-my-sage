@@ -128,7 +128,8 @@ impl Binding {
         state: &mut Seen,
         feeds: &Feeds,
     ) -> Result<()> {
-        ops.pinned(session)?;
+        let hub = ops.pinned(session)?;
+        let guard = |at| fresh(ops.clock.millis(), at) && hub.is_current(&feeds.epoch);
         if let Some(target) = &self.value {
             let stamp = self.request(session).await?;
             if !state.consume(stamp, ops.clock.millis()) {
@@ -146,6 +147,7 @@ impl Binding {
                     .publish_sample(
                         &self.graph,
                         &self.hash,
+                        &|| guard(stamp),
                         Some((&self.variable, stamp)),
                         feedback,
                         json!(if verified { 1 } else { -1 }),
@@ -161,10 +163,16 @@ impl Binding {
             };
             self.check(session).await?;
             ops.pinned(session)?;
+            let live = || guard(state.since);
             let publish = |v| {
-                session
-                    .writer
-                    .publish_sample(&self.graph, &self.hash, None, &self.variable, v)
+                session.writer.publish_sample(
+                    &self.graph,
+                    &self.hash,
+                    &live,
+                    None,
+                    &self.variable,
+                    v,
+                )
             };
             if self.eiid.is_some() {
                 // An existing positive request must cross zero to re-arm > 0.

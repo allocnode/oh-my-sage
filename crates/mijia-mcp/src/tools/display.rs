@@ -67,20 +67,24 @@ fn evidence_lines(evidence: &Value, lines: &mut Vec<String>) {
             format!("  - {}.{id} {}", item["siid"], value(&item["desc"])),
             value(&item["editor"]),
         ];
-        for key in ["cards", "reasons", "stored"] {
+        for key in ["cards", "unconfirmedCards", "reasons", "stored"] {
             if let Some(list) = item[key].as_array().filter(|v| !v.is_empty()) {
-                fields.push(
-                    list.iter()
-                        .map(|v| {
-                            if key == "stored" {
-                                format!("{}/{}", value(&v["graphId"]), value(&v["nodeId"]))
-                            } else {
-                                value(v)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
-                );
+                let text = list
+                    .iter()
+                    .map(|v| {
+                        if key == "stored" {
+                            format!("{}/{}", value(&v["graphId"]), value(&v["nodeId"]))
+                        } else {
+                            value(v)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                fields.push(if key == "unconfirmedCards" {
+                    localized_format!("待验证 {text}", "Unconfirmed {text}")
+                } else {
+                    text
+                });
             }
         }
         for key in ["read", "lastEventAt", "lastReportAt"] {
@@ -267,6 +271,10 @@ mod tests {
         .unwrap();
         fixture["expected"]["items"][2]["local"] =
             json!({"read":"received","value":"private-fixture"});
+        fixture["expected"]["items"][2]["cards"] =
+            json!(["deviceGet", "deviceGetSetVar", "deviceOutput"]);
+        fixture["expected"]["items"][2]["unconfirmedCards"] =
+            json!(["deviceInput", "deviceInputSetVar"]);
         let output = json!({"evidenceScan":fixture["evidenceScan"], "devices":[
             {"did":"d","found":true,"evidence":fixture["expected"]}
         ]});
@@ -278,6 +286,7 @@ mod tests {
             "10.e2 Camera-Into",
             "10.a2 Camera-Go",
             "local.read=received",
+            "待验证 deviceInput,deviceInputSetVar",
         ] {
             assert!(text.contains(expected));
         }

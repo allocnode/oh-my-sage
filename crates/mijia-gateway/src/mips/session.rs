@@ -478,7 +478,7 @@ impl Session {
             "expectedSubscriptions":wanted.len(), "subscriptionsVerified":verified}))
     }
 
-    fn signal_epoch(&self) -> String {
+    pub(super) fn signal_epoch(&self) -> String {
         format!("s{}", self.epoch)
     }
 

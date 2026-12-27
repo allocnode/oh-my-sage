@@ -523,6 +523,19 @@ impl Coordinator {
         progress: &mut Progress,
         terminal: bool,
     ) -> Result<bool> {
+        self.submit_guarded(method, params, expected, progress, terminal, &|| true)
+            .await
+    }
+
+    async fn submit_guarded(
+        &self,
+        method: WriteMethod,
+        params: Value,
+        expected: Expected,
+        progress: &mut Progress,
+        terminal: bool,
+        guard: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool> {
         let hub = self.hub()?;
         let identity = active_identity(hub)?;
         if progress.prior.as_ref().is_some_and(|p| p.hub != identity) {
@@ -559,7 +572,7 @@ impl Coordinator {
                 self.inventory.invalidate(id).await;
             }
         }
-        let outcome = if self.hub().and_then(active_identity).ok() == Some(identity) {
+        let outcome = if self.hub().and_then(active_identity).ok() == Some(identity) && guard() {
             hub.write(method, params, READ_TIMEOUT).await
         } else {
             Err(Error::NotSent("hub changed before dispatch"))
@@ -620,7 +633,12 @@ impl Coordinator {
         Ok(acknowledged)
     }
 
-    async fn variable(&self, edit: &VariableEdit, preview: bool) -> Result<Value> {
+    async fn variable(
+        &self,
+        edit: &VariableEdit,
+        preview: bool,
+        guard: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Value> {
         let (scope, id) = match edit {
             VariableEdit::Create(var) => {
                 let value = var.resolve(&"global".parse()?)?;
@@ -664,7 +682,7 @@ impl Coordinator {
                 return Err(Error::Conflict("variable changed during scan"));
             }
             let mut progress = Progress::new(vec![key]);
-            self.submit(method, body, expected, &mut progress, true)
+            self.submit_guarded(method, body, expected, &mut progress, true, guard)
                 .await?;
             return Ok(self
                 .complete(Applied {
@@ -1001,6 +1019,7 @@ impl Coordinator {
         &self,
         graph: &GraphId,
         hash: &mijia_rules::ContentRevision,
+        guard: &(dyn Fn() -> bool + Sync),
         expected: Option<(&VariableId, u64)>,
         id: &VariableId,
         value: Value,
@@ -1028,6 +1047,7 @@ impl Coordinator {
                 value,
             },
             false,
+            guard,
         )
         .await?;
         Ok(())
@@ -1054,7 +1074,7 @@ impl Coordinator {
             Some(self.journal.0.claim_writer().await?)
         };
         if let Intent::Variable(edit) = intent {
-            return self.variable(edit, preview).await;
+            return self.variable(edit, preview, &|| true).await;
         }
         if !preview && let Some(id) = intent.id() {
             self.check_pending(&[Resource::Rule(id.clone())]).await?;

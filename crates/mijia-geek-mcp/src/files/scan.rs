@@ -66,7 +66,15 @@ fn detail(item: &Value) -> Value {
     let mut fields = pick(
         item,
         &[
-            "siid", "piid", "eiid", "aiid", "desc", "editor", "reasons", "cards",
+            "siid",
+            "piid",
+            "eiid",
+            "aiid",
+            "desc",
+            "editor",
+            "reasons",
+            "cards",
+            "unconfirmedCards",
         ],
     );
     fields.extend(pick(&item["spec"], &["access", "format", "unit"]));
@@ -95,6 +103,18 @@ fn detail(item: &Value) -> Value {
         );
     }
     Value::Object(fields)
+}
+
+#[test]
+fn pending_cards_survive_detail_projection_without_readings() {
+    let item = detail(&json!({
+        "siid":10,"piid":2,"editor":"unknown","cards":[],
+        "unconfirmedCards":["deviceOutput"],"local":{"read":"received","value":2}
+    }));
+    assert_eq!(item["unconfirmedCards"], json!(["deviceOutput"]));
+    assert_eq!(item["cards"], json!([]));
+    assert_eq!(item["editor"], "unknown");
+    assert_eq!(item["local"], json!({"read":"received"}));
 }
 
 pub(super) async fn run(

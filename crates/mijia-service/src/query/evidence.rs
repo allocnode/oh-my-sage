@@ -120,7 +120,7 @@ fn report(device: &Value, entries: &[Declaration<'_>], stored: &Stored<'_>) -> V
         let (siid, key, id) = entry.address;
         let (editor, reasons, cards) = match &entry.editor {
             Ok(roles) => roles.cards(device),
-            Err(reason) => ("unavailable", vec![*reason], vec![]),
+            Err(reason) => ("unavailable", vec![*reason], Default::default()),
         };
         let hits: Vec<_> = stored
             .get(&(did, entry.address))
@@ -132,10 +132,14 @@ fn report(device: &Value, entries: &[Declaration<'_>], stored: &Stored<'_>) -> V
         eligible += usize::from(editor == "available");
         unknown += usize::from(editor == "unknown");
         saved += usize::from(!hits.is_empty());
-        items.push(json!({
+        let mut item = json!({
             "siid":siid, (key):id, "desc":entry.desc, "editor":editor,
-            "reasons":reasons, "cards":cards, "stored":hits, "spec":entry.source
-        }));
+            "reasons":reasons, "cards":cards.available, "stored":hits, "spec":entry.source
+        });
+        if !cards.unconfirmed.is_empty() {
+            item["unconfirmedCards"] = json!(cards.unconfirmed);
+        }
+        items.push(item);
     }
     json!({
         "summary":{
@@ -215,6 +219,43 @@ mod tests {
             fixture["expected"]
         );
         assert_eq!(model["properties"].as_array().unwrap().len(), 4);
+        let inspect = |flags: Value| report(&flags, &entries, &stored);
+        let missing = inspect(json!({"online":true}));
+        let item = &missing["items"][2];
+        assert_eq!(item["editor"], "unknown");
+        assert_eq!(item["cards"], json!([]));
+        assert_eq!(
+            item["unconfirmedCards"],
+            fixture["expected"]["items"][2]["cards"]
+        );
+        assert!(missing["items"][0].get("unconfirmedCards").is_none());
+        let push_unknown = inspect(json!({"online":true,"specV2Access":true}));
+        let mixed = &push_unknown["items"][2];
+        assert_eq!(mixed["editor"], "available");
+        assert_eq!(
+            mixed["cards"],
+            json!(["deviceGet", "deviceGetSetVar", "deviceOutput"])
+        );
+        assert_eq!(
+            mixed["unconfirmedCards"],
+            json!(["deviceInput", "deviceInputSetVar"])
+        );
+        let no_push = inspect(json!({"online":true,"pushAvailable":false}));
+        assert_eq!(no_push["items"][2]["unconfirmedCards"], mixed["cards"]);
+        assert!(no_push["items"][5].get("unconfirmedCards").is_none());
+        for flags in [
+            json!({"online":false}),
+            json!({"specV2Access":false}),
+            json!({"online":true,"specV2Access":true,"pushAvailable":false}),
+        ] {
+            assert!(
+                inspect(flags)["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|i| i.get("unconfirmedCards").is_none())
+            );
+        }
         assert_eq!(
             saved_cards(None).1,
             json!({"complete":false,"scanned":0,"skipped":[]})

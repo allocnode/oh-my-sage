@@ -28,6 +28,10 @@ test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读�
             d: sample.device,
             d2: { ...sample.device, pushAvailable: false },
             d3: { ...sample.device, online: undefined },
+            d4: { ...sample.device, pushAvailable: undefined },
+            d5: { ...sample.device, specV2Access: undefined, pushAvailable: false },
+            d6: { ...sample.device, online: false, specV2Access: undefined },
+            d7: { ...sample.device, specV2Access: false, pushAvailable: undefined },
         } };
         if (method === 'getGraphList') return sample.graphs.map(({id}) => ({id}));
         if (method === 'getGraph') return sample.graphs.find((row) => row.id === args.id);
@@ -37,12 +41,12 @@ test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读�
     assert.ok(ordinary.success && ordinary.data);
     assert.deepEqual(calls, ['getDevList']);
     assert.equal(ordinary.data[0].evidence, undefined);
-    const result = await getDevice(gateway, ['d', 'd2', 'd3'], true);
+    const result = await getDevice(gateway, ['d', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7'], true);
     assert.ok(result.success && result.data);
     assert.deepEqual(calls, ['getDevList', 'getGraphList', 'getGraph', 'getGraph']);
     assert.equal(requests, 1);
     assert.deepEqual(result.evidenceScan, sample.evidenceScan);
-    const [d, d2, d3] = result.data;
+    const [d, d2, d3, d4, d5, d6, d7] = result.data;
     assert.deepEqual(d.evidence, sample.expected);
     assert.deepEqual(summarizeDevice(d).evidence, sample.expected);
     const metadata = filterDeviceBySiids(d, [7]);
@@ -56,6 +60,19 @@ test('与 Rust 对照原始规格、逐项可选性、已保存引用和未读�
     assert.equal(d2.evidence?.items[5].editor, 'unavailable');
     assert.deepEqual(d3.evidence?.items[2].reasons, ['online_unknown']);
     assert.equal(d3.evidence?.summary.unknown, 5);
+    assert.deepEqual(d3.evidence?.items[2].cards, []);
+    assert.deepEqual(d3.evidence?.items[2].unconfirmedCards, sample.expected.items[2].cards);
+    assert.equal(d3.evidence?.items[0].unconfirmedCards, undefined);
+    assert.equal(d4.evidence?.items[2].editor, 'available');
+    assert.deepEqual(d4.evidence?.items[2].cards, d2.evidence?.items[2].cards);
+    assert.deepEqual(d4.evidence?.items[2].unconfirmedCards, ['deviceInput', 'deviceInputSetVar']);
+    assert.deepEqual(d5.evidence?.items[2].unconfirmedCards, d2.evidence?.items[2].cards);
+    assert.equal(d5.evidence?.items[5].unconfirmedCards, undefined);
+    for (const blocked of [d2, d6, d7]) {
+        assert.ok(blocked.evidence?.items.every((item) => !item.unconfirmedCards));
+    }
+    assert.match(withMcpLocale('en', () => formatDeviceDetailsMarkdown([d4])), /Unconfirmed deviceInput,deviceInputSetVar/);
+    assert.match(withMcpLocale('zh', () => formatDeviceSummaryMarkdown([summarizeDevice(d4)])), /待验证 deviceInput,deviceInputSetVar/);
     assert.match(withMcpLocale('en', () => formatDeviceDetailsMarkdown([d])), /10 declared, 5 eligible/);
     assert.match(withMcpLocale('zh', () => formatDeviceSummaryMarkdown([summarizeDevice(d)])), /10\.2 Camera-Active .*g\/p/);
 });

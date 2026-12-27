@@ -18,6 +18,9 @@ impl LocalHub for Local {
         self.0.identity()
     }
 
+    fn is_current(&self, epoch: &str) -> bool {
+        self.0.is_current(epoch)
+    }
     fn fetch(&self, request: Value) -> Operation<'_, Value> {
         Box::pin(self.0.fetch(request))
     }

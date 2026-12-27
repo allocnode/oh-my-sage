@@ -9,6 +9,7 @@ use mijia_service::{
     inventory::Inventory,
     ports::{Hub, HubReader, Lease, Models, Operation, ReadMethod, WallClock, WriteMethod},
     query,
+    read_evidence::{Source, error_code, outcome},
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -134,22 +135,6 @@ impl Hub for SharedHub {
     }
 }
 
-fn outcome(row: &Value) -> &str {
-    if let Some(reason) = row["error"].as_str() {
-        reason
-    } else if row["cached"] == true {
-        "cached"
-    } else if row["stale"] == true {
-        "stale"
-    } else if row["transport"] != "native_mips" || row["source"] != "hub" {
-        "other_source"
-    } else if row["value"].is_null() {
-        "missing"
-    } else {
-        "received"
-    }
-}
-
 async fn attach_reads(client: &dyn Tools, device: &mut Value) -> Result<()> {
     let did = device["did"].as_str().ok_or_else(invalid)?.to_owned();
     if device["found"] != true || device.get("specError").is_some() {
@@ -192,17 +177,20 @@ async fn attach_reads(client: &dyn Tools, device: &mut Value) -> Result<()> {
     for row in device["properties"].as_array().into_iter().flatten() {
         if row["did"] != did
             || results
-                .insert(address(row).ok_or_else(invalid)?, outcome(row))
+                .insert(address(row).ok_or_else(invalid)?, row)
                 .is_some()
         {
             return Err(invalid());
         }
     }
     for item in readable {
-        let status = device["error"]
-            .as_str()
-            .or_else(|| results.get(&address(item)?).copied())
-            .unwrap_or("missing");
+        let status = if let Some(reason) = device.get("error") {
+            error_code(reason)
+        } else if let Some(row) = results.get(&address(item).ok_or_else(invalid)?) {
+            outcome(Source::Shared, row, &item["spec"])
+        } else {
+            "missing"
+        };
         item["local"]["read"] = json!(status);
     }
     Ok(())
@@ -301,7 +289,8 @@ mod tests {
                         Ok(json!({"count":1,"devices":[{"did":did,"properties":[
                             {"did":did,"siid":10,"piid":1,"value":"private-fixture","transport":"native_mips","source":"hub"},
                             {"did":did,"siid":10,"piid":2,"value":2,"transport":"ha_adapter","source":"hub"},
-                            {"did":did,"siid":10,"piid":3,"error":"unsupported_format"}
+                            {"did":did,"siid":10,"piid":3,"error":"unsupported_format"},
+                            {"did":did,"siid":7,"piid":1,"error":"private-fixture"}
                         ]}]}))
                     }
                     _ => panic!("unexpected request {name}"),
@@ -344,7 +333,7 @@ mod tests {
         assert_eq!(report["complete"], false);
         assert_eq!(
             report["reads"],
-            json!({"received":1,"other_source":1,"unsupported_format":1,"missing":1})
+            json!({"received":1,"other_source":1,"unsupported_format":1,"provider_error":1})
         );
         assert_eq!(report["devices"][0]["reads"]["10/1"], "received");
         assert_eq!(report["devices"][0]["reads"]["10/2"], "other_source");
@@ -353,13 +342,6 @@ mod tests {
             "received"
         );
         assert!(!report.to_string().contains("private-fixture"));
-        assert_eq!(
-            outcome(&json!({"transport":"native_mips","source":"hub","value":false,"stale":true})),
-            "stale"
-        );
-        assert_eq!(
-            outcome(&json!({"transport":"native_mips","source":"hub","value":false,"cached":true})),
-            "cached"
-        );
+        assert_eq!(report["devices"][0]["reads"]["7/1"], "provider_error");
     }
 }

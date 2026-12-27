@@ -13,10 +13,15 @@ use std::time::Duration;
 struct Lan {
     home: u8,
     writes: AtomicUsize,
+    changed: std::sync::atomic::AtomicBool,
+    reported: std::sync::atomic::AtomicU64,
 }
 impl LocalHub for Lan {
     fn identity(&self) -> HubIdentity {
         HubIdentity([self.home; 32])
+    }
+    fn is_current(&self, epoch: &str) -> bool {
+        epoch == "s" && !self.changed.load(Ordering::Relaxed)
     }
     fn fetch(&self, q: Value) -> Operation<'_, Value> {
         Box::pin(async move {
@@ -25,7 +30,7 @@ impl LocalHub for Lan {
                     json!({"devices":[{"did":"lamp","hubRead":true,"hubPush":true}],"subscriptionsVerified":true})
                 }
                 "events" => {
-                    json!({"items":[{"did":"lamp","siid":2,"piid":1,"observedAt":14}],"cursor":".1","gap":false})
+                    json!({"items":[{"did":"lamp","siid":2,"piid":1,"value":true,"observedAt":self.reported.load(Ordering::Relaxed)}],"cursor":".1","gap":false})
                 }
                 "signals" => json!({"items":[],"cursor":"s.0","gap":false}),
                 "read" => {
@@ -49,6 +54,8 @@ async fn fixture(home: u8) -> (Arc<Operations>, Arc<support::Fake>, Arc<Lan>) {
     let lan = Arc::new(Lan {
         home,
         writes: AtomicUsize::new(0),
+        changed: Default::default(),
+        reported: std::sync::atomic::AtomicU64::new(14),
     });
     let ops = Arc::new(Arc::into_inner(ops).unwrap().with_local(lan.clone()));
     let login = ops
@@ -117,4 +124,40 @@ async fn fixed_binding_skips_initial_value_then_reads_back_once() {
         .await;
     assert_eq!(feedback.structured_content.unwrap()["value"], 1);
     worker.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn incoming_report_requires_live_epoch_at_variable_dispatch() {
+    for changed in [true, false] {
+        let (ops, fake, lan) = fixture(7).await;
+        fake.bridge_slot("sample", 0);
+        let graph = ops
+            .invoke("mijia_get_graph", json!({"id":"demo","detail":"full"}))
+            .await
+            .structured_content
+            .unwrap();
+        let v = json!([{"hub":"1","graph":"demo","hash":graph["hash"],"variable":"sample",
+            "did":"lamp","urn":"urn:test:light","siid":2,"piid":1}]);
+        let bindings: Vec<Binding> = serde_json::from_value(v).unwrap();
+        Binding::validate_all(&bindings, "1").unwrap();
+        let worker = tokio::spawn(ops.clone().run_bridge(bindings));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(fake.writes().is_empty());
+        std::thread::sleep(Duration::from_millis(3));
+        lan.reported.store(WallClock.millis(), Ordering::Relaxed);
+        lan.changed.store(changed, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        let feedback = ops
+            .invoke(
+                "mijia_get_variable_value",
+                json!({"scope":"Rdemo","id":"sample"}),
+            )
+            .await;
+        assert_eq!(
+            feedback.structured_content.unwrap()["value"],
+            u8::from(!changed)
+        );
+        assert_eq!(fake.writes().len(), usize::from(!changed));
+        worker.abort();
+    }
 }

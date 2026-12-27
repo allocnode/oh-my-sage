@@ -209,12 +209,21 @@ export function describeEvidence(
     const items = spec && model ? inspect(spec, model, urn) : [];
     return summarizeEvidence(items.map(({ siid, field, spec, desc, candidates, excluded }) => {
         const state = (name: Card) => geek[field === 'aiid' ? 'action' : cards[name].selection];
-        const available = excluded ? [] : candidates.filter((name) => state(name) === 'available');
+        const available: Card[] = [];
+        const unconfirmedCards: Card[] = [];
+        if (!excluded) {
+            for (const name of candidates) {
+                const status = state(name);
+                if (status === 'available') available.push(name);
+                else if (status === 'unknown') unconfirmedCards.push(name);
+            }
+        }
         const input = candidates.some((name) => cards[name].role === 'trigger');
         return {
             siid, [field]: spec.iid, desc, spec,
             cards: available,
-            editor: available.length ? 'available' : !excluded && candidates.some((name) => state(name) === 'unknown') ? 'unknown' : 'unavailable',
+            ...(unconfirmedCards.length ? { unconfirmedCards } : {}),
+            editor: available.length ? 'available' : unconfirmedCards.length ? 'unknown' : 'unavailable',
             reasons: excluded ? [excluded] : geek.reasons.filter((r) => input || (r !== 'no_push' && r !== 'push_unknown')),
             stored: refs?.get(key(siid, field, spec.iid)) ?? [],
         };

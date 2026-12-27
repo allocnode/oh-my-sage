@@ -8,6 +8,7 @@ pub use bridge::Binding;
 
 pub trait LocalHub: Send + Sync {
     fn identity(&self) -> HubIdentity;
+    fn is_current(&self, epoch: &str) -> bool;
     fn fetch(&self, request: Value) -> Operation<'_, Value>;
     fn set(&self, address: Value, value: Value, epoch: String) -> Operation<'_, Value>;
 }
@@ -139,26 +140,8 @@ impl Operations {
                 if let (Some(s), Some(p)) = (item["siid"].as_u64(), item["piid"].as_u64())
                     && let Some(r) = rows.get(&(did.clone(), s, p))
                 {
-                    item["local"]["read"] = if let Some(reason) = r.get("error") {
-                        reason.clone()
-                    } else if r["source"] == "hub" && !r["value"].is_null() {
-                        match item["spec"]["format"].as_str() {
-                            Some(format)
-                                if mijia_rules::validation::valid_property_value(
-                                    &r["value"],
-                                    format,
-                                ) =>
-                            {
-                                json!("received")
-                            }
-                            Some(format) if mijia_rules::validation::supported_format(format) => {
-                                json!("value_type_mismatch")
-                            }
-                            _ => json!("format_unknown"),
-                        }
-                    } else {
-                        json!("unconfirmed")
-                    };
+                    use mijia_service::read_evidence::{Source, outcome};
+                    item["local"]["read"] = json!(outcome(Source::Direct, r, &item["spec"]));
                     // Scans never expose raw household values.
                 }
             }

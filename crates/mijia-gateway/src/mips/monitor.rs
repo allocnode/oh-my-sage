@@ -173,6 +173,16 @@ impl Central {
                 .is_some_and(|mips| mips.allows(address))
     }
 
+    pub fn is_current(&self, epoch: &str) -> bool {
+        let state = self.state.borrow();
+        state.expires > now()
+            && state
+                .client
+                .as_ref()
+                .and_then(|c| c.online())
+                .is_some_and(|s| s.signal_epoch() == epoch)
+    }
+
     pub async fn fetch(&self, request: Value) -> Result<Value> {
         let routes = request["op"] == "routes";
         let active = self.active().await?;
