@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English** · [Setup guide](deploy/README.en.md) · [Releases](https://github.com/allocnode/oh-my-sage/releases)
 
-**[Download Oh My Sage 0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_macos-intel.dmg) · [Linux and other installers](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0)
+**[Download Oh My Sage 0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-intel.dmg) · [Linux and other installers](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)
 
 The release also includes offline NAS images for AMD64 and ARM64, plus SHA256 checksums.
 
@@ -101,7 +101,7 @@ AI can misunderstand a request. And even if the hub acknowledges a command, the 
 
 Oh My Sage is free. Your assistant’s usual charges still apply.
 
-## Two ways to use Oh My Sage 0.8.0
+## Two ways to use Oh My Sage 0.8.1
 
 ![Your assistant can edit rules on the hub through MCP. The desktop app simulates changes and saves drafts on your computer.](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@4463bef9f9336b8c14687778774611c004725b74/docs/images/11-two-ways-en.png)
 
@@ -168,7 +168,7 @@ The first command lets your assistant connect to the hub. The second teaches it 
 
 ### Simulate changes and save drafts in the desktop app
 
-1. Download the installer for your computer from [GitHub Release v0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0). Most Windows PCs use the x64 EXE. On a Mac, choose the DMG for Apple silicon or Intel.
+1. Download the installer for your computer from [GitHub Release v0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1). Most Windows PCs use the x64 EXE. On a Mac, choose the DMG for Apple silicon or Intel.
 2. [Check the SHA256 checksum](docs/desktop.md#desktop-app), then open the installer. Your computer may warn that it can’t verify the developer.
 3. **Try the example.** Open the app, click **Explore first** in the top right, then **Simulate a hallway light**. You don’t need to sign in or set up an AI assistant.
 

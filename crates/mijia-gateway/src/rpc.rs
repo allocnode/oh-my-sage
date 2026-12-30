@@ -87,7 +87,17 @@ impl Client {
             tokio::select! {
                 biased;
                 _ = abort.cancelled() => (),
-                _ = run(peer, requests) => (),
+                result = run(peer, requests) => {
+                    if let Err(err) = result {
+                        let cause = match err {
+                            Error::Timeout(_) => "timeout",
+                            Error::Disconnected => "connection closed",
+                            Error::Protocol(_) => "invalid gateway response",
+                            _ => "transport failure",
+                        };
+                        eprintln!("hub session: {cause}");
+                    }
+                },
             }
         });
         Arc::new(Self {

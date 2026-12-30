@@ -143,10 +143,23 @@ struct Extension {
 }
 
 fn login_response(bytes: &[u8]) -> CloudResult<Login> {
-    let raw = bytes.strip_prefix(b"&&&START&&&").ok_or(AUTH)?;
-    let login: Login = serde_json::from_slice(raw).map_err(|_| AUTH)?;
+    let raw = bytes.strip_prefix(b"&&&START&&&").ok_or(CLOUD)?;
+    let denied = || {
+        if api_failure(raw) == NETWORK {
+            NETWORK
+        } else {
+            AUTH
+        }
+    };
+    let login: Login = serde_json::from_slice(raw).map_err(|e| {
+        if e.is_syntax() || e.is_eof() {
+            CLOUD
+        } else {
+            denied()
+        }
+    })?;
     if login.code.unwrap_or(0) != 0 {
-        return Err(AUTH);
+        return Err(denied());
     }
     Ok(login)
 }
@@ -226,6 +239,8 @@ struct Auth {
 fn http_failure(status: reqwest::StatusCode, fallback: &'static str) -> &'static str {
     if status.is_server_error() || matches!(status.as_u16(), 408 | 429) {
         NETWORK
+    } else if matches!(status.as_u16(), 401 | 403) {
+        AUTH
     } else {
         fallback
     }
@@ -375,10 +390,13 @@ fn api_failure(bytes: &[u8]) -> &'static str {
     let Ok(status) = serde_json::from_slice::<Status>(bytes) else {
         return CLOUD;
     };
-    if matches!(status.code, 408 | 429 | 500 | 502 | 503 | 504) {
+    if matches!(status.code, 408 | 429 | 500..=599) {
         return NETWORK;
     }
-    if status.code == 0 || matches!(status.code, 401 | 403) {
+    if matches!(status.code, 401 | 403) {
+        return AUTH;
+    }
+    if status.code == 0 {
         return CLOUD;
     }
     match status
@@ -446,22 +464,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn temporary_errors_do_not_invalidate_the_account() {
-        for code in [408, 429, 500, 502, 503, 504] {
-            let status = reqwest::StatusCode::from_u16(code).unwrap();
-            assert!(matches!(
-                cloud_failure(http_failure(status, AUTH)),
-                Error::Disconnected
-            ));
-            assert!(matches!(
-                cloud_failure(http_failure(status, CLOUD)),
-                Error::Disconnected
-            ));
-        }
-        assert_eq!(http_failure(reqwest::StatusCode::UNAUTHORIZED, AUTH), AUTH);
-    }
-
-    #[test]
     fn login_requires_xiaomi_envelope_and_success() {
         let raw = br#"&&&START&&&{"code":0,"ssecurity":"YWJj","location":"https://sts.api.io.mi.com/sts"}"#;
         let info = login_response(raw).unwrap();
@@ -469,9 +471,13 @@ mod tests {
         assert!(checked_location(Url::parse(&info.location).unwrap()).is_ok());
         for bad in [
             r#"{"location":"https://sts.api.io.mi.com/sts"}"#,
+            "&&&START&&&{malformed",
+        ] {
+            assert_eq!(login_response(bad.as_bytes()).err(), Some(CLOUD));
+        }
+        for bad in [
             r#"&&&START&&&{"code":9,"location":"https://sts.api.io.mi.com/sts"}"#,
             r#"&&&START&&&{"notificationUrl":"https://account.xiaomi.com"}"#,
-            "&&&START&&&{malformed",
         ] {
             assert_eq!(login_response(bad.as_bytes()).err(), Some(AUTH));
         }
@@ -566,7 +572,7 @@ mod tests {
     fn cloud_error_is_static_even_when_server_echoes_sensitive_fields() {
         let key = [7; 32];
         for json in [
-            r#"{"code":401,"message":"do not expose","result":{"list":[]}}"#,
+            r#"{"code":-1,"message":"do not expose","result":{"list":[]}}"#,
             r#"{"code":0,"result":null}"#,
             r#"{"result":{"list":[]}}"#,
             "bad json",
@@ -590,6 +596,13 @@ struct Account<'a> {
 #[derive(Deserialize)]
 struct LinkReply {
     passcode: String,
+}
+
+impl LinkReply {
+    fn into_code(self) -> mijia_service::Result<LoginCode> {
+        LoginCode::parse(self.passcode)
+            .map_err(|_| Error::Protocol("invalid hub login code response"))
+    }
 }
 
 fn verify_hub(devices: &Devices, did: &str, ip: Ipv4Addr) -> mijia_service::Result<()> {
@@ -619,10 +632,10 @@ fn verify_hub(devices: &Devices, did: &str, ip: Ipv4Addr) -> mijia_service::Resu
 }
 
 fn cloud_failure(reason: &'static str) -> Error {
-    if reason == NETWORK {
-        Error::Disconnected
-    } else {
-        Error::Unavailable("Xiaomi Home account or gateway authorization")
+    match reason {
+        NETWORK => Error::Disconnected,
+        CLOUD => Error::Protocol("unrecognized Xiaomi Home response"),
+        _ => Error::Unavailable("Xiaomi Home account or gateway authorization"),
     }
 }
 
@@ -653,7 +666,7 @@ pub async fn gateway_code(raw: &[u8], did: &str, ip: Ipv4Addr) -> mijia_service:
         .request(&client, &format!("/home/rpc/{did}"), params)
         .await
         .map_err(cloud_failure)?;
-    LoginCode::parse(reply.passcode)
+    reply.into_code()
 }
 
 #[cfg(test)]
@@ -720,7 +733,19 @@ mod hub_tests {
     }
 
     #[test]
-    fn explicit_temporary_api_errors_retry_but_rejections_and_unrecognized_responses_stop() {
+    fn malformed_cloud_passcode_is_a_response_error_not_invalid_local_configuration() {
+        for passcode in ["", "123", "xxxxxx"] {
+            assert!(matches!(
+                LinkReply {
+                    passcode: passcode.into()
+                }
+                .into_code(),
+                Err(Error::Protocol(_))
+            ));
+        }
+    }
+    #[test]
+    fn classify_temporary_api_errors_and_explicit_rejections() {
         let key = [7; 32];
         for (message, expected) in [
             (
@@ -729,7 +754,7 @@ mod hub_tests {
             ),
             (r#"{"code":-1,"message":"设备繁忙"}"#, NETWORK),
             (r#"{"code":503,"result":null}"#, NETWORK),
-            (r#"{"code":401,"message":"device offline"}"#, CLOUD),
+            (r#"{"code":401,"message":"device offline"}"#, AUTH),
             (r#"{"code":0,"message":"device busy"}"#, CLOUD),
             (r#"{"code":-1,"message":"unknown"}"#, CLOUD),
         ] {
@@ -739,6 +764,36 @@ mod hub_tests {
                 Some(expected)
             );
         }
+    }
+    #[test]
+    fn classify_http_and_nested_signin_failures_before_retrying() {
+        for code in [408, 429, 500, 501, 502, 503, 504] {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            for fallback in [AUTH, CLOUD] {
+                assert!(matches!(
+                    cloud_failure(http_failure(status, fallback)),
+                    Error::Disconnected
+                ));
+            }
+        }
+        for code in [401, 403] {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            assert!(matches!(
+                cloud_failure(http_failure(status, CLOUD)),
+                Error::Unavailable(_)
+            ));
+        }
+        for data in [
+            &br#"&&&START&&&{"code":503}"#[..],
+            &br#"&&&START&&&{"code":507,"location":""}"#[..],
+        ] {
+            assert_eq!(login_response(data).err(), Some(NETWORK));
+        }
+        assert_eq!(
+            login_response(br#"&&&START&&&{"code":401,"message":"device busy"}"#).err(),
+            Some(AUTH)
+        );
+        assert!(matches!(cloud_failure(CLOUD), Error::Protocol(_)));
     }
     #[tokio::test]
     async fn invalid_account_or_hub_never_initiates_login() {

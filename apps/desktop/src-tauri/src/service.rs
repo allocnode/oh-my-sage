@@ -14,6 +14,7 @@ const INVALID: &str = "invalid_response";
 const OFFLINE: &str = "offline";
 
 struct Session {
+    id: uuid::Uuid,
     local: bool,
     endpoint: String,
     token: Option<zeroize::Zeroizing<String>>,
@@ -85,6 +86,7 @@ impl Session {
             .await
             .map_err(|_| UNAVAILABLE)?;
         let session = Self {
+            id: uuid::Uuid::new_v4(),
             managed: false,
             token: token.map(zeroize::Zeroizing::new),
             endpoint,
@@ -168,10 +170,57 @@ fn offline() -> Value {
 
 #[tauri::command]
 pub async fn service_status(services: State<'_, Services>) -> Reply<Value> {
-    match services.active.read().await.as_ref() {
-        Some(session) => session.status().await,
-        None => Ok(offline()),
+    let failed = {
+        let active = services.active.read().await;
+        let Some(session) = active.as_ref() else {
+            return Ok(offline());
+        };
+        if session.local && !services.worker.running() {
+            return Err(UNAVAILABLE);
+        }
+        match session.status().await {
+            Err(UNAVAILABLE) => session.id,
+            other => return other,
+        }
+    };
+    // The NAS may have restarted or expired an idle MCP session. Reopen
+    // only that transport. A concurrent disconnect or profile change wins.
+    let mut active = services.active.write().await;
+    let Some(current) = active.as_ref() else {
+        return Ok(offline());
+    };
+    if current.id != failed {
+        return current.status().await;
     }
+    if current.local && !services.worker.running() {
+        return Err(UNAVAILABLE);
+    }
+    reconnect(&mut active).await
+}
+
+async fn replace(
+    active: &mut Option<Session>,
+    (mut session, mut status): (Session, Value),
+    managed: bool,
+) -> Value {
+    session.managed = managed;
+    status["managed"] = json!(managed);
+    if let Some(old) = active.replace(session) {
+        old.client.close().await;
+    }
+    status
+}
+
+async fn reconnect(active: &mut Option<Session>) -> Reply<Value> {
+    let current = active.as_ref().ok_or(OFFLINE)?;
+    let managed = current.managed;
+    let pair = Session::open(
+        current.endpoint.clone(),
+        current.token.as_deref().cloned(),
+        current.local,
+    )
+    .await?;
+    Ok(replace(active, pair, managed).await)
 }
 
 #[tauri::command]
@@ -183,12 +232,9 @@ pub async fn connect_shared(
     let url = self::endpoint(&endpoint)?;
     let token = validate_token(token)?;
     let mut active = services.active.write().await;
-    let (session, status) = Session::open(url, token, false).await?;
-    if let Some(old) = active.replace(session) {
-        old.client.close().await;
-        services.worker.stop();
-    }
-    Ok(status)
+    let pair = Session::open(url, token, false).await?;
+    services.worker.stop();
+    Ok(replace(&mut active, pair, false).await)
 }
 
 #[tauri::command]
@@ -235,8 +281,12 @@ async fn start_worker(services: &Services, dir: Option<std::path::PathBuf>) -> R
     if let Some(current) = active
         .as_ref()
         .filter(|s| s.local && s.managed == dir.is_some())
+        && services.worker.running()
     {
-        return current.status().await;
+        return match current.status().await {
+            Err(UNAVAILABLE) => reconnect(&mut active).await,
+            other => other,
+        };
     }
     if active.as_ref().is_some_and(|s| s.local) {
         if let Some(old) = active.take() {
@@ -251,13 +301,8 @@ async fn start_worker(services: &Services, dir: Option<std::path::PathBuf>) -> R
         Session::open(url, Some(token), true).await
     }
     .await;
-    let (mut session, mut status) = attempt.inspect_err(|_| services.worker.stop())?;
-    session.managed = dir.is_some();
-    status["managed"] = json!(session.managed);
-    if let Some(old) = active.replace(session) {
-        old.client.close().await;
-    }
-    Ok(status)
+    let pair = attempt.inspect_err(|_| services.worker.stop())?;
+    Ok(replace(&mut active, pair, dir.is_some()).await)
 }
 
 #[tauri::command]
