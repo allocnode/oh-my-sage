@@ -96,6 +96,23 @@ pub struct Lease {
     pub hub: Arc<dyn Hub>,
 }
 
+impl Lease {
+    /// Keep desktop status and automatic recovery on the same read-only probe.
+    /// Some firmware refuses scope queries but still serves the device list.
+    pub async fn probe(&self) -> Result<()> {
+        let timeout = Duration::from_secs(5);
+        tokio::time::timeout(timeout, async {
+            let read = |method| self.hub.read(method, serde_json::json!({}), timeout);
+            match read(ReadMethod::GetVarScopeList).await {
+                Err(Error::Rejected(_)) => read(ReadMethod::GetDevList).await.map(|_| ()),
+                result => result.map(|_| ()),
+            }
+        })
+        .await
+        .unwrap_or(Err(Error::Timeout("gateway probe")))
+    }
+}
+
 pub trait Connections: Send + Sync {
     fn automatic_login(&self) -> Option<&'static str> {
         None

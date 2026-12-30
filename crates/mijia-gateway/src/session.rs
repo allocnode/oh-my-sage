@@ -97,7 +97,7 @@ impl Sessions {
     }
 
     /// Explicitly started once per server. Only manages connections, never
-    /// replays writes. Health checks read only the local variable scopes.
+    /// replays writes. Health checks only read local hub state.
     pub async fn maintain(self: Arc<Self>, address: String, source: Arc<dyn LoginProvider>) {
         if self.maintenance_started.swap(true, Ordering::AcqRel) {
             return;
@@ -128,21 +128,16 @@ impl Sessions {
                 }
                 if now >= check_at {
                     check_at = now + interval;
-                    let deadline = Duration::from_secs(5);
-                    let ping = lease.hub.read(
-                        mijia_service::ports::ReadMethod::GetVarScopeList,
-                        serde_json::json!({}),
-                        deadline,
-                    );
-                    match timeout(deadline, ping).await {
-                        Err(_) | Ok(Err(Error::Disconnected | Error::Timeout(_))) => missed += 1,
-                        _ => missed = 0,
+                    match lease.probe().await {
+                        Ok(()) => missed = 0,
+                        Err(Error::Busy(_)) => {}
+                        Err(_) => missed += 1,
                     }
                     if missed >= 3 {
                         let _turn = self.transitions.lock().await;
                         if self.active().is_some_and(|l| l.generation == watched) {
                             eprintln!("hub login: no heartbeat after three checks, recovering");
-                            let _ = timeout(deadline, lease.hub.close()).await;
+                            let _ = timeout(Duration::from_secs(5), lease.hub.close()).await;
                         }
                         missed = 0;
                     }
@@ -375,12 +370,16 @@ mod tests {
     use mijia_service::ports::{Hub, HubReader, ReadMethod, WriteMethod};
     use serde_json::Value;
 
-    struct Fake(AtomicBool, bool);
+    struct Fake(AtomicBool, &'static str);
     impl HubReader for Fake {
-        fn read(&self, _: ReadMethod, _: Value, _: Duration) -> Operation<'_, Value> {
-            Box::pin(async {
-                if self.1 {
-                    return Err(Error::Timeout("probe"));
+        fn read(&self, method: ReadMethod, _: Value, _: Duration) -> Operation<'_, Value> {
+            Box::pin(async move {
+                match (self.1, method) {
+                    ("silent", _) => return Err(Error::Timeout("probe")),
+                    ("refuse probes", _) | ("no scopes", ReadMethod::GetVarScopeList) => {
+                        return Err(Error::Rejected("probe"));
+                    }
+                    _ => {}
                 }
                 if self.is_connected() {
                     Ok(Value::Null)
@@ -413,7 +412,7 @@ mod tests {
                 if address == "reject" {
                     return Err(Error::LoginRejected);
                 }
-                Ok(Arc::new(Fake(AtomicBool::new(true), false)) as Arc<dyn Hub>)
+                Ok(Arc::new(Fake(AtomicBool::new(true), "online")) as Arc<dyn Hub>)
             })
         }
     }
@@ -542,10 +541,7 @@ mod tests {
                         _ => {}
                     }
                 }
-                Ok(
-                    Arc::new(Fake(AtomicBool::new(true), self.scenario == "silent"))
-                        as Arc<dyn Hub>,
-                )
+                Ok(Arc::new(Fake(AtomicBool::new(true), self.scenario)) as Arc<dyn Hub>)
             })
         }
     }
@@ -762,17 +758,33 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_half_open_link_is_replaced_after_three_missed_local_probes() -> Result<()> {
-        let (sessions, probe, task) = start("silent").await;
-        let first = sessions.active().unwrap();
-        advance(15).await;
-        for _ in 0..2 {
+        for scenario in ["silent", "refuse probes"] {
+            let (sessions, probe, task) = start(scenario).await;
+            let first = sessions.active().unwrap();
+            advance(15).await;
+            for _ in 0..2 {
+                advance(60).await;
+                assert!(first.hub.is_connected());
+            }
             advance(60).await;
-            assert!(first.hub.is_connected());
+            assert!(!first.hub.is_connected());
+            advance(15).await;
+            assert_eq!(probe.calls(), (2, 2));
+            sessions.disconnect().await?;
+            task.await.unwrap();
         }
-        advance(60).await;
-        assert!(!first.hub.is_connected());
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unsupported_scope_query_does_not_force_a_login() -> Result<()> {
+        let (sessions, probe, task) = start("no scopes").await;
         advance(15).await;
-        assert_eq!(probe.calls(), (2, 2));
+        for _ in 0..4 {
+            advance(60).await;
+        }
+        assert!(sessions.active().unwrap().probe().await.is_ok());
+        assert_eq!(probe.calls(), (1, 1));
         sessions.disconnect().await?;
         task.await.unwrap();
         Ok(())

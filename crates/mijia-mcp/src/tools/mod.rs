@@ -22,7 +22,7 @@ use mijia_service::{
     commit::Coordinator,
     drafts::Drafts,
     inventory::Inventory,
-    ports::{Clock, Connections, IdSource, LoginCode, Models, ReadMethod, State},
+    ports::{Clock, Connections, IdSource, LoginCode, Models, State},
 };
 use rmcp::model::CallToolResult;
 use serde::de::DeserializeOwned;
@@ -86,14 +86,7 @@ async fn status(connections: &dyn Connections, verify: bool) -> Value {
         return json!({"connected":false,"responsive":false});
     };
     let now = Instant::now();
-    let result = lease
-        .hub
-        .read(
-            ReadMethod::GetVarScopeList,
-            json!({}),
-            Duration::from_secs(5),
-        )
-        .await;
+    let result = lease.probe().await;
     let mut value = json!({"connected":lease.hub.is_connected(),"responsive":result.is_ok(),"latencyMs":now.elapsed().as_millis()});
     if let Err(error) = result {
         value["error"] = json!(error.user_message());
