@@ -5,7 +5,7 @@ import { Switch } from './ui/switch'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { HomeMenu, HomeSheet, type Panel } from './Home'
-import { savedKey, setupKey } from './Welcome'
+import { autoLoginRunning, savedKey, setupKey } from './Welcome'
 import { native } from '@/lib/native'
 import {
   draftFrom,
@@ -23,7 +23,7 @@ export function serviceName(t: Text, s: Service) {
   if (s.mode === 'offline') return t('开始连接米家', 'Connect Xiaomi Home')
   if (s.unavailable) return t('暂时无法连接', 'Connection lost')
   if (!s.connected)
-    return s.autoLogin === 'pending' ? t('正在连接中枢', 'Reconnecting') : t('登录米家', 'Sign in to Xiaomi')
+    return autoLoginRunning(s) ? t('正在连接中枢', 'Reconnecting') : t('登录米家', 'Sign in to Xiaomi')
   if (!s.responsive) return t('中枢未响应', 'Hub unavailable')
   return s.mode === 'local'
     ? t('本机 · 已连接', 'Local · Connected')
@@ -196,7 +196,9 @@ export function Connections({
                 <RefreshCw />
                 {t('检查连接', 'Check status')}
               </Button>
-              {(!s.connected || !s.responsive) && <Button onClick={setup}>{t('登录米家', 'Sign in')}</Button>}
+              {(!s.connected || !s.responsive) && !autoLoginRunning(s) && (
+                <Button onClick={setup}>{t('登录米家', 'Sign in')}</Button>
+              )}
             </div>
           </>
         )}

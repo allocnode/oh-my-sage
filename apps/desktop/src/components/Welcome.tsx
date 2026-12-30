@@ -37,6 +37,33 @@ async function savedService(): Promise<Service> {
   const platform = localStorage.getItem(savedKey)
   return platform === 'fnos' || platform === 'synology' ? { ...s, platform } : s
 }
+export const autoLoginRunning = (s: Service) => s.autoLogin === 'active' || s.autoLogin === 'pending'
+
+export function watchService(
+  service: Service,
+  update: (next: Service) => void,
+  unavailable: () => void,
+  read = native.status,
+) {
+  let current = true
+  const delay = service.connected && service.responsive ? 60 : (service.retryAfterSeconds ?? 5)
+  let timer = setTimeout(check, Math.max(3, Math.min(60, delay)) * 1000)
+  async function check() {
+    try {
+      const status = await read()
+      if (current) update(status)
+    } catch {
+      if (!current) return
+      unavailable()
+      timer = setTimeout(check, 15000)
+    }
+  }
+  return () => {
+    current = false
+    clearTimeout(timer)
+  }
+}
+
 export const assistantKey = 'sage.assistant.v1'
 type Props = {
   t: Text
@@ -219,11 +246,11 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
   function work(f: () => Promise<void>) {
     void execute(f)
   }
-  async function detect() {
+  async function detect(skipSaved = false) {
     shift('detect')
     const saved = localStorage.getItem(setupKey)
     let problem = ''
-    if (first && (saved === 'nas' || saved === 'local')) {
+    if (first && !skipSaved && (saved === 'nas' || saved === 'local')) {
       try {
         const s = await (saved === 'local' ? native.setupLocal() : savedService())
         if (!alive.current) return
@@ -233,13 +260,17 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
           done()
           return
         }
-        if (s.autoLogin === 'pending' || s.autoLogin === 'active') {
+        if (autoLoginRunning(s)) {
           set('bound')
           return
         }
         set('signin')
         return
       } catch (e) {
+        if (saved === 'nas' && (e instanceof Error ? e.message : e) === 'unavailable') {
+          shift('bound')
+          return
+        }
         problem = explain(e, t)
       }
     } else if (!first && service.mode !== 'offline') {
@@ -247,7 +278,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
         set('assistant')
         return
       }
-      set('signin')
+      set(autoLoginRunning(service) ? 'bound' : 'signin')
       return
     }
     try {
@@ -283,30 +314,27 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
     const timer = setInterval(() => tick((v) => Math.max(0, v - 1)), 1000)
     return () => clearInterval(timer)
   }, [login])
+  const restoring = first && service.mode === 'offline' && localStorage.getItem(setupKey) === 'nas'
   useEffect(() => {
-    if (step !== 'bound' || busy || connecting || error) return
-    let current = true
-    const timer = setTimeout(
-      async () => {
-        try {
-          const status = await native.status()
-          if (!current) return
-          update(status)
-          if (status.connected && status.responsive) {
-            if (first && localStorage.getItem(assistantKey)) done()
-            else shift('assistant')
-          } else if (status.autoLogin === 'paused') shift('signin')
-        } catch {
-          if (current) fail(explain('unavailable', t))
-        }
-      },
-      Math.max(3, Math.min(60, service.retryAfterSeconds ?? 5)) * 1000,
-    )
-    return () => {
-      current = false
-      clearTimeout(timer)
+    if (step !== 'bound' || busy || connecting) return
+    if (service.autoLogin === 'paused' || service.autoLogin === 'stopped') {
+      shift('signin')
+      return
     }
-  }, [step, busy, connecting, service, error])
+    return watchService(
+      service,
+      (status) => {
+        fail('')
+        update(status)
+        if (status.connected && status.responsive) {
+          if (restoring || (first && localStorage.getItem(assistantKey))) done()
+          else shift('assistant')
+        } else if (restoring && !autoLoginRunning(status)) shift('signin')
+      },
+      () => fail(explain('unavailable', t)),
+      restoring ? savedService : native.status,
+    )
+  }, [step, busy, connecting, service, restoring])
   async function connected(s: Service, save: boolean, restored = false) {
     modelChange((v) => ({ ...v, allowReads: false }))
     update(s)
@@ -328,7 +356,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
       }
     } else localStorage.setItem(setupKey, 'later')
     if (s.connected && s.responsive) shift('assistant')
-    else if (s.autoLogin === 'pending' || s.autoLogin === 'active') shift('bound')
+    else if (autoLoginRunning(s)) shift('bound')
     else shift('signin')
   }
   function pair(u: string) {
@@ -397,9 +425,13 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
             shift('assistant')
             return
           }
-          if (s.autoLogin === 'paused') throw Error('xiaomi_login')
-        } catch (e) {
-          if (e instanceof Error && e.message === 'xiaomi_login') throw e
+          if (s.autoLogin === 'paused' || s.autoLogin === 'stopped') {
+            shift('signin')
+            return
+          }
+          if (s.retryAfterSeconds != null) return
+        } catch {
+          // The service may still be restarting after the first sign-in.
         }
       }
       throw Error('hub_unavailable')
@@ -784,16 +816,31 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
           )}
           {step === 'bound' && (
             <>
-              <h1>{t('正在确认中枢连接', 'Checking the hub')}</h1>
+              <h1>
+                {restoring
+                  ? t('正在重连 NAS', 'Reconnecting to your NAS')
+                  : t('正在确认中枢连接', 'Checking the hub')}
+              </h1>
               <p className="lead">
-                {t(
-                  connecting ? '正在等待服务重新连接中枢，请稍候。' : '可以先选助手，服务会继续尝试连接。',
-                  connecting
-                    ? 'Please wait for the service to reconnect.'
-                    : 'You can choose an assistant while the service reconnects.',
-                )}
+                {restoring
+                  ? t(
+                      '正在使用此电脑保存的连接，稍后会自动重试。',
+                      'Retrying with the connection saved on this computer.',
+                    )
+                  : t(
+                      connecting
+                        ? '正在等待服务重新连接中枢，请稍候。'
+                        : '可以先选助手，服务会继续尝试连接。',
+                      connecting
+                        ? 'Please wait for the service to reconnect.'
+                        : 'You can choose an assistant while the service reconnects.',
+                    )}
               </p>
-              {connecting ? (
+              {restoring ? (
+                <Button variant="outline" onClick={() => work(() => detect(true))}>
+                  {t('更换位置', 'Change location')}
+                </Button>
+              ) : connecting ? (
                 <Loader2 className="animate-spin" />
               ) : (
                 <div className="wizard-buttons">

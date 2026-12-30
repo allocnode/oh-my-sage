@@ -19,13 +19,14 @@ import { motion } from 'motion/react'
 import { Toaster, toast } from 'sonner'
 import { Chat, ModelEditor, type Model, type Progress, type Thread } from './components/Chat'
 import { Preview } from './components/Preview'
-import { Welcome, setupKey, assistantKey } from './components/Welcome'
+import { Welcome, setupKey, assistantKey, autoLoginRunning, watchService } from './components/Welcome'
 import { agentName } from './components/AgentChooser'
 import { Library, Connections, serviceName } from './components/Library'
 import { Choose, Sheet } from './components/Fields'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { Switch } from './components/ui/switch'
+import { version as appVersion } from '../package.json'
 import { native } from './lib/native'
 import { example, offline, type Text, type Draft, type Service } from './lib/model'
 import type { ChatMessage } from './lib/chat'
@@ -285,29 +286,13 @@ export function App() {
   }
   const connected = service.connected && service.responsive && !service.unavailable
   useEffect(() => {
-    if (
-      wizard ||
-      connected ||
-      service.mode === 'offline' ||
-      !['active', 'pending'].includes(service.autoLogin ?? '')
-    )
-      return
-    let current = true
-    let timer: ReturnType<typeof setTimeout>
-    async function refresh() {
-      try {
-        const status = await native.status()
-        if (current) setService(status)
-      } catch {
-        if (current) timer = setTimeout(refresh, 15000)
-      }
-    }
-    timer = setTimeout(refresh, Math.max(4, Math.min(60, service.retryAfterSeconds ?? 8)) * 1000)
-    return () => {
-      current = false
-      clearTimeout(timer)
-    }
-  }, [wizard, connected, service])
+    if (wizard || service.mode === 'offline' || !autoLoginRunning(service)) return
+    const apply = (next: Service) => setService((s) => (s === service ? next : s))
+    return watchService(service, apply, () => {
+      if (!service.unavailable) apply({ ...service, responsive: false, unavailable: true })
+    })
+  }, [wizard, service])
+  const edition = t('试用版', 'Preview')
   const Theme = prefs.theme === 'auto' ? Monitor : dark ? Moon : Sun
   const themes: [string, string][] = [
     ['auto', t('跟随系统', 'System')],
@@ -432,7 +417,7 @@ export function App() {
             </Button>
           )}
           <span className="build">
-            0.8.0 <span>{t('试用版', 'Preview')}</span>
+            {appVersion} <span>{edition}</span>
           </span>
           <Button
             size="icon-sm"
@@ -529,7 +514,11 @@ export function App() {
         />
       )}
       {modal === 'prefs' && (
-        <Sheet close={close} title={t('设置', 'Settings')} description="Oh My Sage · 0.8.0 Preview">
+        <Sheet
+          close={close}
+          title={t('设置', 'Settings')}
+          description={`Oh My Sage · ${appVersion} ${edition}`}
+        >
           <div className="stack">
             <label className="toggle">
               {t('语言', 'Language')}

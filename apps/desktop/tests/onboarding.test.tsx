@@ -243,6 +243,37 @@ test.each(['local', 'nas'] as const)(
   },
 )
 
+test('a saved NAS that is still starting can reconnect without another pairing', async () => {
+  api.restore.mockRejectedValueOnce(Error('unavailable'))
+  vi.useFakeTimers()
+  await act(async () => {
+    open('nas')
+  })
+  expect(screen.getByRole('heading', { name: 'Reconnecting to your NAS' })).toBeTruthy()
+  await act(async () => vi.advanceTimersByTimeAsync(6000))
+  vi.useRealTimers()
+  await screen.findByLabelText('Message')
+  expect(api.restore).toHaveBeenCalledTimes(2)
+  expect(api.pair).not.toHaveBeenCalled()
+  expect(api.login).not.toHaveBeenCalled()
+})
+
+test('switching locations cancels retries of an unavailable saved NAS', async () => {
+  api.restore.mockRejectedValue(Error('unavailable'))
+  vi.useFakeTimers()
+  await act(async () => {
+    open('nas')
+  })
+  await act(async () => {
+    click('Change location')
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  vi.useRealTimers()
+  await heading('Where should Oh My Sage run?')
+  expect(api.restore).toHaveBeenCalledOnce()
+  expect(api.login).not.toHaveBeenCalled()
+})
+
 test('failed restoration returns to discovery without exposing the error or silently replacing the saved service', async () => {
   api.restore.mockRejectedValue(Error('credential_store'))
   open('nas')
@@ -518,6 +549,91 @@ test('a pending saved login resumes with a status check, without prompting for a
   expect(api.status).toHaveBeenCalledOnce()
   expect(api.login).not.toHaveBeenCalled()
   expect(api.reopen).not.toHaveBeenCalled()
+})
+
+test('temporary service loss resumes checking without prompting for Xiaomi credentials', async () => {
+  api.restore.mockResolvedValue({ ...shared, connected: false, autoLogin: 'pending' })
+  api.status.mockRejectedValueOnce(Error('unavailable')).mockResolvedValue(shared)
+  vi.useFakeTimers()
+  await act(async () => {
+    open('nas')
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(6000))
+  expect(api.status).toHaveBeenCalledOnce()
+  await act(async () => vi.advanceTimersByTimeAsync(16000))
+  vi.useRealTimers()
+  await assistant()
+  expect(api.status).toHaveBeenCalledTimes(2)
+  expect(api.login).not.toHaveBeenCalled()
+  expect(api.reopen).not.toHaveBeenCalled()
+})
+
+test.each(['stopped', 'paused'])('a %s login stops checking and leaves login to the user', async (state) => {
+  api.restore.mockResolvedValue({ ...shared, connected: false, autoLogin: 'pending' })
+  api.status.mockResolvedValue({ ...shared, connected: false, autoLogin: state })
+  vi.useFakeTimers()
+  await act(async () => {
+    open('nas')
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(6000))
+  await act(async () => vi.advanceTimersByTimeAsync(15000))
+  vi.useRealTimers()
+  await signIn()
+  expect(api.status).toHaveBeenCalledOnce()
+  expect(api.login).not.toHaveBeenCalled()
+})
+
+test('a slow hub can finish after the initial connection check times out', async () => {
+  const waiting = { ...shared, connected: false, autoLogin: 'pending' }
+  api.restore.mockResolvedValue(waiting)
+  api.status.mockResolvedValue(waiting)
+  open('nas')
+  await heading('Checking the hub')
+  vi.useFakeTimers()
+  await act(async () => {
+    click('Check again')
+    await vi.advanceTimersByTimeAsync(16000)
+  })
+  expect(api.status).toHaveBeenCalledTimes(12)
+  api.status.mockResolvedValue(shared)
+  await act(async () => vi.advanceTimersByTimeAsync(6000))
+  vi.useRealTimers()
+  await assistant()
+  expect(api.login).not.toHaveBeenCalled()
+})
+
+test('a saved NAS recovers in the main window and a later disconnect cancels in-flight checks', async () => {
+  const ready = { ...shared, autoLogin: 'active' }
+  api.restore.mockResolvedValue(ready)
+  api.status.mockRejectedValueOnce(Error('unavailable')).mockResolvedValue({ ...ready })
+  api.disconnect.mockResolvedValue(offline)
+  let finish!: (s: Service) => void
+  vi.useFakeTimers()
+  await act(async () => {
+    open('nas')
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  expect(button('Connection lost')).toBeTruthy()
+  await act(async () => vi.advanceTimersByTimeAsync(15000))
+  click('Home · Connected')
+  api.status.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  await act(async () => {
+    click('Disconnect')
+  })
+  await act(async () => {
+    finish(ready)
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  vi.useRealTimers()
+  expect(button('Start setup')).toBeTruthy()
+  expect(api.status).toHaveBeenCalledTimes(3)
+  expect(api.restore).toHaveBeenCalledOnce()
+  expect(api.login).not.toHaveBeenCalled()
 })
 
 test('NAS checks identity before login and can use the password after a lost reply without reinstalling or pairing again', async () => {

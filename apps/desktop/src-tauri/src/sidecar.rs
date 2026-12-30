@@ -34,6 +34,17 @@ impl Local {
         self.current.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn running(&self) -> bool {
+        let mut process = self.process();
+        if process
+            .as_mut()
+            .is_some_and(|p| matches!(p.child.try_wait(), Ok(Some(_))))
+        {
+            process.take();
+        }
+        process.is_some()
+    }
+
     pub fn stop(&self) {
         self.process().take();
     }

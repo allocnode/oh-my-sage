@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { version } from '../package.json'
 import { App } from '../src/App'
 import type { ChatEvent, ChatOptions } from '../src/lib/chat'
 import { offline, type Comparison, type Draft, type Report } from '../src/lib/model'
@@ -88,6 +89,13 @@ function changeDelay(value: string) {
   fireEvent.change(field, { target: { value } })
   fireEvent.blur(field)
 }
+
+test('the toolbar and settings show the desktop package version', async () => {
+  open()
+  expect(await screen.findByText(version)).toBeTruthy()
+  click('Settings')
+  expect(await screen.findByText(`Oh My Sage · ${version} Preview`)).toBeTruthy()
+})
 
 test('an offline example compares a new delay, keeps the original and attaches the edited draft', async () => {
   const before: Report = {
