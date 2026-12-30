@@ -33,15 +33,14 @@ impl<'a> OnConnect<'a> {
     }
 }
 
-/// One fresh login input per connection attempt. Only Disconnected and
-/// Timeout indicate transient errors. An unavailable account stops the task.
+/// One fresh login input per attempt. A failed grant waits for replacement
+/// or a successful manual connection.
 pub trait LoginProvider: Send + Sync {
     fn fresh(&self) -> Operation<'_, LoginCode>;
     fn prepare(&self) -> Operation<'_, (LoginCode, Option<OnConnect<'_>>)> {
         Box::pin(async move { Ok((self.fresh().await?, None)) })
     }
     /// Missing credentials are normal before the first interactive grant.
-    /// A failed account is never retried until its source is replaced.
     fn revision(&self) -> Option<std::time::SystemTime> {
         Some(std::time::UNIX_EPOCH)
     }
@@ -53,6 +52,22 @@ pub trait LoginProvider: Send + Sync {
 const POLL: Duration = Duration::from_secs(15);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 const RETRIES: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
+
+fn login_cause(err: &Error) -> &'static str {
+    match err {
+        Error::Disconnected => "offline",
+        Error::Timeout(_) => "timeout",
+        Error::LoginRejected => "code-rejected",
+        Error::Rejected(_) => "gateway-rejected",
+        Error::Protocol(_) => "invalid-response",
+        Error::Unavailable(_) => "authorization-unavailable",
+        Error::Storage(_) => "account-file-unavailable",
+        Error::Conflict(_) => "identity-mismatch",
+        Error::Invalid(_) => "invalid-configuration",
+        Error::Busy(_) => "busy",
+        _ => "failed",
+    }
+}
 
 /// A replacement is authenticated off to the side. Cloned leases keep their
 /// original peer and can never silently start talking to its replacement.
@@ -96,13 +111,12 @@ impl Sessions {
 
     async fn monitor(&self, address: &str, source: &dyn LoginProvider) {
         let mut generation = self.next.load(Ordering::Relaxed);
-        let mut failures = 0;
-        let mut refused = None;
-        let mut last_source = None;
+        let mut version = None;
+        let mut failures = 0usize;
         let mut next_try = tokio::time::Instant::now();
         let mut watched = 0;
         let mut missed = 0;
-        let mut check_at = tokio::time::Instant::now();
+        let mut check_at = next_try;
         let interval = Duration::from_secs(60);
         loop {
             if let Some(lease) = self.active() {
@@ -127,6 +141,7 @@ impl Sessions {
                     if missed >= 3 {
                         let _turn = self.transitions.lock().await;
                         if self.active().is_some_and(|l| l.generation == watched) {
+                            eprintln!("hub login: no heartbeat after three checks, recovering");
                             let _ = timeout(deadline, lease.hub.close()).await;
                         }
                         missed = 0;
@@ -135,75 +150,88 @@ impl Sessions {
                 sleep(POLL).await;
                 continue;
             }
-            let Some(version) = source.revision() else {
+
+            if watched != 0 {
+                eprintln!("hub login: connection lost, starting recovery");
+                watched = 0;
+            }
+            // A completed manual login or a replaced grant starts a new cycle.
+            let current = self.next.load(Ordering::Relaxed);
+            let Some(revision) = source.revision() else {
                 self.set_retry(None);
-                last_source = None;
+                version = None;
                 self.maintenance_stopped.store(false, Ordering::Release);
                 sleep(Duration::from_secs(2)).await;
                 continue;
             };
-            if refused == Some(version) {
-                sleep(Duration::from_secs(2)).await;
-                continue;
-            }
-            if refused.take().is_some() || last_source != Some(version) {
-                failures = 0;
+            if generation != current || version != Some(revision) {
+                generation = current;
+                version = Some(revision);
                 self.set_retry(None);
+                failures = 0;
                 next_try = tokio::time::Instant::now();
                 self.maintenance_stopped.store(false, Ordering::Release);
             }
-            last_source = Some(version);
-            let delay = {
-                // Recheck the lease and its retry budget together. A manual
-                // login may have won the race while waiting for the lock.
+            if self.maintenance_stopped.load(Ordering::Acquire) {
+                sleep(if source.replaceable() {
+                    Duration::from_secs(2)
+                } else {
+                    POLL
+                })
+                .await;
+                continue;
+            }
+            let delay = next_try.saturating_duration_since(tokio::time::Instant::now());
+            if !delay.is_zero() {
+                sleep(delay.min(POLL)).await;
+                continue;
+            }
+            {
                 let _turn = self.transitions.lock().await;
                 if self.stop_maintenance.is_cancelled() {
                     return;
                 }
-                let current = self.next.load(Ordering::Relaxed);
-                if current != generation {
-                    generation = current;
-                    failures = 0;
-                    next_try = tokio::time::Instant::now();
-                    self.maintenance_stopped.store(false, Ordering::Release);
+                if self.active().is_some() || self.next.load(Ordering::Relaxed) != generation {
+                    continue;
                 }
-                if self.active().is_some()
-                    || (failures > 0 && tokio::time::Instant::now() < next_try)
-                {
-                    if failures > 0 {
-                        POLL.min(next_try.saturating_duration_since(tokio::time::Instant::now()))
-                    } else {
-                        POLL
+                self.set_retry(None);
+                match self.try_login_locked(address, source).await {
+                    Ok(()) => {
+                        eprintln!("hub login: connected after {failures} failed attempts");
+                        failures = 0;
                     }
-                } else {
-                    self.set_retry(None);
-                    match self.try_login_locked(address, source).await {
-                        Ok(()) => {
-                            self.maintenance_stopped.store(false, Ordering::Release);
-                            POLL
-                        }
-                        Err(Error::Disconnected | Error::Timeout(_)) => {
-                            let delay = RETRIES
-                                .get(failures)
-                                .copied()
-                                .unwrap_or(Duration::from_secs(900));
-                            next_try = tokio::time::Instant::now() + delay;
-                            failures = (failures + 1).min(RETRIES.len() + 1);
-                            self.set_retry(Some(next_try));
-                            delay.min(POLL)
-                        }
-                        Err(_) => {
-                            self.maintenance_stopped.store(true, Ordering::Release);
-                            if !source.replaceable() {
-                                return;
+                    Err((stage, err)) => {
+                        let cause = login_cause(&err);
+                        match (stage, err) {
+                            (
+                                _,
+                                Error::Disconnected
+                                | Error::Timeout(_)
+                                | Error::Busy(_)
+                                | Error::Protocol(_),
+                            )
+                            | ("connect-hub", Error::LoginRejected | Error::Rejected(_)) => {
+                                let delay = RETRIES[failures.min(RETRIES.len() - 1)];
+                                failures = failures.saturating_add(1);
+                                next_try = tokio::time::Instant::now() + delay;
+                                self.set_retry(Some(next_try));
+                                eprintln!(
+                                    "hub login: {stage} {cause}, attempt {failures}, retry in {}s",
+                                    delay.as_secs()
+                                );
                             }
-                            refused = Some(version);
-                            Duration::from_secs(2)
+                            _ => {
+                                self.maintenance_stopped.store(true, Ordering::Release);
+                                eprintln!(
+                                    "hub login: {stage} {cause}, waiting for updated authorization or manual login"
+                                );
+                                continue;
+                            }
                         }
                     }
                 }
-            };
-            sleep(delay).await;
+            }
+            sleep(POLL).await;
         }
     }
 
@@ -213,17 +241,26 @@ impl Sessions {
         }
     }
 
-    async fn try_login_locked(&self, address: &str, source: &dyn LoginProvider) -> Result<()> {
-        timeout(LOGIN_TIMEOUT, async {
-            let (code, on_connect) = source.prepare().await?;
-            if self.stop_maintenance.is_cancelled() {
-                return Ok(());
-            }
-            self.connect_locked(address.to_owned(), code, on_connect)
-                .await
-        })
+    async fn try_login_locked(
+        &self,
+        address: &str,
+        source: &dyn LoginProvider,
+    ) -> std::result::Result<(), (&'static str, Error)> {
+        let deadline = tokio::time::Instant::now() + LOGIN_TIMEOUT;
+        let (code, on_connect) = tokio::time::timeout_at(deadline, source.prepare())
+            .await
+            .unwrap_or(Err(Error::Timeout("automatic login")))
+            .map_err(|err| ("obtain-code", err))?;
+        if self.stop_maintenance.is_cancelled() {
+            return Err(("connect-hub", Error::Disconnected));
+        }
+        tokio::time::timeout_at(
+            deadline,
+            self.connect_locked(address.to_owned(), code, on_connect),
+        )
         .await
-        .map_err(|_| Error::Timeout("automatic login"))?
+        .unwrap_or(Err(Error::Timeout("automatic login")))
+        .map_err(|err| ("connect-hub", err))
     }
 
     async fn connect_locked(
@@ -257,6 +294,7 @@ impl Sessions {
             .write()
             .map_err(|_| Error::Disconnected)?
             .replace(Lease { generation, hub });
+        self.maintenance_stopped.store(false, Ordering::Release);
         if let Some(old) = previous {
             let _ = old.hub.close().await;
         }
@@ -472,7 +510,12 @@ mod tests {
             Box::pin(async move {
                 let sequence = self.issued.fetch_add(1, Ordering::Relaxed) + 1;
                 match self.scenario {
-                    "unavailable" => Err(Error::Unavailable("account")),
+                    "unavailable" if sequence == 1 => Err(Error::Unavailable("account")),
+                    "unavailable" => Self::input(sequence - 1),
+                    "cloud outage" if sequence <= 5 => Err(Error::Disconnected),
+                    "cloud outage" => Self::input(sequence - 5),
+                    "malformed" if sequence == 1 => Err(Error::Protocol("invalid response")),
+                    "malformed" => Self::input(sequence - 1),
                     "cloud offline" if sequence == 1 => Err(Error::Disconnected),
                     "cloud offline" => Self::input(sequence - 1),
                     "slow source" => std::future::pending().await,
@@ -490,7 +533,11 @@ mod tests {
                     assert!(*code.into_bytes() == *Self::input(sequence)?.into_bytes());
                     match self.scenario {
                         "offline" => return Err(Error::Disconnected),
-                        "rejected" => return Err(Error::LoginRejected),
+                        "recover" if sequence <= 4 => return Err(Error::Disconnected),
+                        "identity" if sequence == 1 => {
+                            return Err(Error::Conflict("identity mismatch"));
+                        }
+                        "rejected" if sequence == 1 => return Err(Error::LoginRejected),
                         "slow gateway" => return std::future::pending().await,
                         _ => {}
                     }
@@ -575,9 +622,10 @@ mod tests {
         assert_eq!(probe.calls(), (2, 2));
         advance(1).await;
         assert_eq!(probe.calls(), (3, 3));
-        advance(600).await;
-        assert_eq!(sessions.automatic_login(), Some("pending"));
         assert_eq!(sessions.retry_after_seconds(), Some(300));
+        advance(299).await;
+        assert_eq!(sessions.automatic_login(), Some("pending"));
+        assert_eq!(sessions.retry_after_seconds(), Some(1));
         assert_eq!(probe.calls(), (3, 3));
         sessions.login("manual".into(), dummy(), false).await?;
         let manual = sessions.active().unwrap();
@@ -594,18 +642,45 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn explicit_refusal_or_unavailable_account_stops_maintenance() {
-        for (scenario, expected) in [("unavailable", (1, 0)), ("rejected", (1, 1))] {
+    async fn temporary_outages_recover_without_a_manual_login() -> Result<()> {
+        for (scenario, failures) in [
+            ("recover", 4),
+            ("cloud outage", 5),
+            ("malformed", 1),
+            ("rejected", 1),
+        ] {
             let (sessions, probe, task) = start(scenario).await;
-            timeout(Duration::from_secs(1), task)
-                .await
-                .unwrap()
-                .unwrap();
+            for attempt in 1..=failures {
+                assert_eq!(sessions.automatic_login(), Some("pending"));
+                assert_eq!(probe.calls().0, attempt);
+                advance(if attempt == 1 { 60 } else { 300 }).await;
+            }
+            assert_eq!(sessions.automatic_login(), Some("active"));
+            assert_eq!(probe.calls().0, failures + 1);
+            sessions.disconnect().await?;
+            task.await.unwrap();
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_successful_manual_connection_unblocks_the_next_recovery() -> Result<()> {
+        for (scenario, expected) in [("unavailable", (1, 0)), ("identity", (1, 1))] {
+            let (sessions, probe, task) = start(scenario).await;
+            advance(1800).await;
             assert_eq!(probe.calls(), expected);
             assert_eq!(sessions.automatic_login(), Some("stopped"));
             assert_eq!(sessions.retry_after_seconds(), None);
-            assert!(sessions.active().is_none());
+            sessions.login("manual".into(), dummy(), false).await?;
+            assert_eq!(sessions.automatic_login(), Some("active"));
+            sessions.active().unwrap().hub.close().await?;
+            advance(15).await;
+            assert_eq!(probe.calls(), (2, expected.1 + 1));
+            assert_eq!(sessions.automatic_login(), Some("active"));
+            sessions.disconnect().await?;
+            task.await.unwrap();
         }
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]

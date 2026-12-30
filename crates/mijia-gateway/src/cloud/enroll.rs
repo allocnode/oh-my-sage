@@ -240,7 +240,7 @@ fn candidates(devices: &Devices) -> Vec<Hub> {
 
 pub async fn hubs(raw: &[u8]) -> Outcome<Vec<Hub>> {
     let (_, _, devices) = inventory(raw).await.map_err(|e| match e {
-        Error::Disconnected => RETRY,
+        Error::Disconnected | Error::Protocol(_) => RETRY,
         _ => LOGIN,
     })?;
     Ok(candidates(&devices))

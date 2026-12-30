@@ -238,12 +238,16 @@ impl WebSocketConnector {
         };
         if hubs.next().is_some()
             || did != expected.as_str()
-            || hub["online"] != true
             || hub
                 .get("did")
                 .is_some_and(|id| id != did && !id.as_u64().is_some_and(|n| n.to_string() == *did))
         {
             return Err(Error::Conflict("cannot verify configured hub identity"));
+        }
+        match hub["online"].as_bool() {
+            Some(true) => {}
+            Some(false) => return Err(Error::Disconnected),
+            None => return Err(Error::Protocol("invalid hub availability")),
         }
         Ok(Some(hub_identity(did)))
     }
@@ -354,6 +358,31 @@ mod tests {
             ] {
                 assert!(matches!(connector.target(other), Err(Error::Conflict(_))));
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_matching_offline_hub_is_a_transient_disconnect() {
+        let connector =
+            WebSocketConnector::new(Some("http://fixture.invalid"), Some("12345".into())).unwrap();
+        let offline = json!({"model":MODEL, "online":false});
+        let client = Simulated::new(json!({"devList":{"12345":offline}}));
+        assert!(matches!(
+            connector.bind(client.clone()).await,
+            Err(Error::Disconnected)
+        ));
+        assert!(!client.is_connected());
+        for wrong in [
+            json!({"devList":{"99999":offline}}),
+            json!({"devList":{"12345":offline,"99999":offline}}),
+            json!({"devList":{"12345":{"model":MODEL,"online":false,"did":"99999"}}}),
+        ] {
+            let client = Simulated::new(wrong);
+            assert!(matches!(
+                connector.bind(client.clone()).await,
+                Err(Error::Conflict(_))
+            ));
+            assert!(!client.is_connected());
         }
     }
 
