@@ -2567,7 +2567,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "mijia-mcp"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "argon2",
  "axum",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "mijia-rules"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "ryu-js",
  "serde",
@@ -2605,7 +2605,7 @@ dependencies = [
 
 [[package]]
 name = "mijia-service"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "futures-util",
  "jiff",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "oh-my-sage-desktop"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "jsonc-parser",
  "keyring",

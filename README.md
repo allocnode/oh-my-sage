@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md) · [安装细节](deploy/README.md) · [版本记录](https://github.com/allocnode/oh-my-sage/releases)
 
-**[下载 Oh My Sage 0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.0/Oh-My-Sage_0.8.0_macos-intel.dmg) · [Linux 和其他安装包](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0)
+**[下载 Oh My Sage 0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-intel.dmg) · [Linux 和其他安装包](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)
 
 发布页还提供 NAS 离线镜像（AMD64、ARM64）和 SHA256 校验文件。
 
@@ -101,7 +101,7 @@ AI 可以翻中枢留下的记录，查昨晚那段时间，哪条自动化发�
 
 Oh My Sage 免费。AI 助手按它自己的套餐收费。
 
-## Oh My Sage 0.8.0 的两种用法
+## Oh My Sage 0.8.1 的两种用法
 
 ![接入 AI 助手，可修改中枢里的自动化。桌面应用可预演并保存本地草稿](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@4463bef9f9336b8c14687778774611c004725b74/docs/images/11-two-ways-zh.png)
 
@@ -167,7 +167,7 @@ npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 
 ### 桌面应用，先预演再保存草稿
 
-1. 从 [GitHub Release v0.8.0](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.0) 下载适合你电脑的安装包。大多数 Windows 电脑选 x64 EXE。Mac 按芯片选 Apple silicon 或 Intel 版 DMG。
+1. 从 [GitHub Release v0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1) 下载适合你电脑的安装包。大多数 Windows 电脑选 x64 EXE。Mac 按芯片选 Apple silicon 或 Intel 版 DMG。
 2. [核对 SHA256](docs/desktop.md#签名与校验) 后打开安装包。系统可能会提示无法验证开发者。
 3. **先玩一个例子。** 打开后点右上角「先体验一下」，再点「试试走廊灯预演」。不用登录，也不用 AI 助手。
 
