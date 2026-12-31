@@ -90,7 +90,7 @@ class NasTests(unittest.TestCase):
             request = json.loads(json.loads(data.split("data = ", 1)[1]))
             op = request["op"]
             if op == "hello":
-                return json.dumps({"application": "oh-my-sage", "version": VERSION, "passwordSet": bool(password)}) + "\n200"
+                return json.dumps({"application": "oh-my-sage", "version": VERSION, "passwordSet": bool(password), "mobileScenes": True}) + "\n200"
             if op == "set_password":
                 if "Bearer " + token not in data:
                     return "401"
@@ -120,6 +120,14 @@ class NasTests(unittest.TestCase):
             self.assertNotIn(token, output.getvalue())
             if password:
                 self.assertNotIn(password, output.getvalue())
+
+    def test_setup_reports_mobile_automation_support_and_no_private_fields(self):
+        hello = {"application": "oh-my-sage", "version": VERSION, "passwordSet": False}
+        for extra, error in [({}, "missing mobile"), ({"mobileScenes": False}, "missing mobile"),
+                             ({"mobileScenes": True, "token": "fixture"}, "unexpected public fields")]:
+            with self.subTest(extra=extra), patch.object(NAS, "request", return_value=(200, hello | extra)):
+                with self.assertRaisesRegex(RuntimeError, error):
+                    NAS.ready("test", VERSION)
 
     def test_credentials_are_not_passed_in_argv_or_stdout(self):
         self.simulate()

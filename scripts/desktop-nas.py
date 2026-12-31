@@ -69,7 +69,11 @@ def ready(container, version, password_set=False):
     for _ in range(30):
         status, body = request(container, "hello")
         if status == 200:
-            check(body == {"application": "oh-my-sage", "version": version, "passwordSet": password_set}, "wrong application")
+            check(body.get("application") == "oh-my-sage", "wrong application")
+            check(body.get("version") == version, "wrong version")
+            check(body.get("passwordSet") is password_set, "wrong password state")
+            check(body.get("mobileScenes") is True, "missing mobile automation support")
+            check(set(body) == {"application", "version", "passwordSet", "mobileScenes"}, "unexpected public fields")
             return
         time.sleep(1)
     raise RuntimeError("desktop setup endpoint unavailable")
