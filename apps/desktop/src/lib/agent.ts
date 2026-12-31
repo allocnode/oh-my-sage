@@ -1,7 +1,18 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { LanguageModel } from 'ai'
 
-export type LocalAgent = 'codex' | 'opencode' | 'claude'
+export const localAgents = ['codex', 'opencode', 'claude', 'agy', 'qwen', 'doubao', 'dsh', 'copilot'] as const
+export type LocalAgent = (typeof localAgents)[number]
+export type AgentOptions = { effort?: string; summary?: string; verbosity?: string; fast?: boolean }
+export type ModelInfo = {
+  id: string
+  name: string
+  efforts?: string[]
+  defaultEffort?: string | null
+  verbosity?: boolean
+  summary?: boolean
+  fast?: boolean
+}
 type Options = Parameters<LanguageModel['doStream']>[0]
 type Response = Awaited<ReturnType<LanguageModel['doStream']>>
 type Part = Response['stream'] extends ReadableStream<infer T> ? T : never
@@ -44,7 +55,12 @@ function callFrom(text: string, permitted: Set<string>) {
 // A bare CLI result never carries the authority to execute tools by itself.
 // Tool packets go back through the same SDK schema checks, typed application
 // tools, rehearsal engine and native read allowlist as the API path.
-export function agentModel(agent: LocalAgent, model: string, signal: AbortSignal): LanguageModel {
+export function agentModel(
+  agent: LocalAgent,
+  model: string,
+  signal: AbortSignal,
+  settings?: AgentOptions,
+): LanguageModel {
   return {
     specificationVersion: 'v1',
     provider: 'local-agent',
@@ -69,7 +85,7 @@ export function agentModel(agent: LocalAgent, model: string, signal: AbortSignal
       })
       try {
         const text = await Promise.race([
-          invoke<string>('agent_stream', { id, agent, model, prompt }),
+          invoke<string>('agent_stream', { id, agent, model, prompt, options: settings }),
           cancelled,
         ])
         signal.throwIfAborted()

@@ -1,10 +1,13 @@
 import { useRef, useState, type ReactNode } from 'react'
+import { DeviceArt } from './DeviceArt'
+import { PropertyChoices } from './PropertyChoices'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { native } from '@/lib/native'
 import { errorLabel, type Device, type Text } from '@/lib/model'
 import {
   healthReasons,
+  isCamera3Pro,
   object,
   property,
   rows,
@@ -17,11 +20,21 @@ import {
 
 type ActionProps = { t: Text; preview: Intent }
 type Plan = { token: string; report: Data; summary: string; name: string }
+const calibrationPath = (t: Text) =>
+  t(
+    '手机米家 App → 打开这台摄像机 → 设置 → 摄像机设置 → 云台校准',
+    'Xiaomi Home → Open this camera → Settings → Camera settings → Pan/tilt calibration',
+  )
 
 function receipt(t: Text, name: string, result: Data) {
   if (name === 'device_preferences') return t('已保存服务端偏好。', 'Preferences saved on the service.')
   const row = rows(result.items ?? result.changes)[0] ?? object(result.change)
-  const status = text(result.status ?? row.status)
+  const status = text(row.status ?? result.status)
+  if (status === 'mismatch')
+    return (
+      t('设备读回的状态与设置不一致。', 'Device state differs from the requested value.') +
+      (row.actual == null ? '' : t('实际值：', 'Actual value: ') + value(row.actual, t))
+    )
   if (status === 'verified' || status === 'unchanged') return t('已核实设备状态。', 'Device state verified.')
   if (status === 'sent' || status === 'accepted')
     return t('已下发，尚未确认实际效果。请核对设备。', 'Sent. Check the device to verify the result.')
@@ -45,6 +58,7 @@ export function Review({
   const [reply, result] = useState('')
   const [busy, wait] = useState(false)
   const active = useRef(false)
+  const [revision, refresh] = useState(0)
   async function run(f: () => Promise<void>) {
     if (active.current) return
     active.current = true
@@ -65,71 +79,85 @@ export function Review({
         if (!data?.token) throw Error('preview_rejected')
         show({ ...data, name, summary })
       } catch (e) {
-        result(errorLabel(t, e))
+        result(name === 'calibrate_camera' ? errorLabel(t, e) + ' ' + calibrationPath(t) : errorLabel(t, e))
       }
     })
   const deliver = (request: Plan) =>
     void run(async () => {
       show(undefined)
       try {
-        result(receipt(t, request.name, await native.confirm(request.token)))
+        const outcome = await native.confirm(request.token)
+        result(receipt(t, request.name, outcome))
+        refresh((v) => v + 1)
       } catch (e) {
         const code = e instanceof Error ? e.message : String(e)
         result(
           errorLabel(
             t,
-            ['preview_expired', 'preference_unconfirmed'].includes(code) ? code : 'write_unknown',
+            ['preview_expired', 'preview_unauthorized', 'preference_unconfirmed'].includes(code)
+              ? code
+              : 'write_unknown',
           ),
         )
       }
     })
-  if (busy)
+  function response() {
+    if (busy)
+      return (
+        <p className="subtle" role="status">
+          {t('正在等待服务回复…', 'Waiting for a response…')}
+        </p>
+      )
+    if (reply)
+      return (
+        <div className="home-content">
+          <p role="status">{reply}</p>
+          <Button variant="outline" onClick={() => result('')}>
+            {t('返回', 'Back')}
+          </Button>
+        </div>
+      )
+    if (!plan) return null
+    const change = object(plan.report.change),
+      sync = object(rows(plan.report.items)[0]?.zoomSync)
     return (
-      <p className="subtle" role="status">
-        {t('正在等待服务回复…', 'Waiting for a response…')}
-      </p>
+      <section data-od-id="control-review" className="home-confirm">
+        <h3>{t('确认这次操作', 'Review this change')}</h3>
+        <p>{plan.summary}</p>
+        {change.before != null && (
+          <p>
+            {t('当前值', 'Current')} · {value(change.before, t)}
+          </p>
+        )}
+        {sync.value != null && (
+          <p>
+            {t('会先同步归位倍率', 'Home zoom will also change to')} · {value(sync.value, t)}
+          </p>
+        )}
+        <p className="subtle">
+          {plan.name === 'device_preferences'
+            ? t('只改服务端偏好。', 'Changes service preferences only.')
+            : t(
+                '确认后会操作真实设备。预览 60 秒内有效。',
+                'Confirmation operates a real device. This preview expires in 60 seconds.',
+              )}
+        </p>
+        <div className="home-menu">
+          <Button variant="outline" onClick={() => show(undefined)}>
+            {t('取消', 'Cancel')}
+          </Button>
+          <Button onClick={() => deliver(plan)}>{t('确认执行', 'Confirm action')}</Button>
+        </div>
+      </section>
     )
-  if (reply)
-    return (
-      <div className="home-content">
-        <p role="status">{reply}</p>
-        <Button variant="outline" onClick={() => result('')}>
-          {t('返回', 'Back')}
-        </Button>
-      </div>
-    )
-  if (!plan) return children(preview)
-  const change = object(plan.report.change),
-    sync = object(rows(plan.report.items)[0]?.zoomSync)
+  }
   return (
-    <section className="home-confirm">
-      <h3>{t('确认这次操作', 'Review this change')}</h3>
-      <p>{plan.summary}</p>
-      {change.before != null && (
-        <p>
-          {t('当前值', 'Current')} · {value(change.before, t)}
-        </p>
-      )}
-      {sync.value != null && (
-        <p>
-          {t('会先同步归位倍率', 'Home zoom will also change to')} · {value(sync.value, t)}
-        </p>
-      )}
-      <p className="subtle">
-        {plan.name === 'device_preferences'
-          ? t('只改服务端偏好。', 'Changes service preferences only.')
-          : t(
-              '确认后会操作真实设备。预览 60 秒内有效。',
-              'Confirmation operates a real device. This preview expires in 60 seconds.',
-            )}
-      </p>
-      <div className="home-menu">
-        <Button variant="outline" onClick={() => show(undefined)}>
-          {t('取消', 'Cancel')}
-        </Button>
-        <Button onClick={() => deliver(plan)}>{t('确认执行', 'Confirm action')}</Button>
+    <>
+      <div key={revision} hidden={busy || !!plan || !!reply}>
+        {children(preview)}
       </div>
-    </section>
+      {response()}
+    </>
   )
 }
 
@@ -152,36 +180,48 @@ function Target({ t, label, options, limits, submit }: FieldProps) {
         submit(options ? options[Number(raw)][1] : speech ? raw : Number(raw))
       }}
     >
-      <label>
-        {label}
-        {options ? (
-          <select required value={raw} onChange={(e) => change(e.target.value)}>
-            <option value="" disabled>
-              {t('请选择', 'Choose')}
-            </option>
-            {options.map(([label], i) => (
-              <option key={i} value={i}>
-                {label}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <Input
-            required
-            type={speech ? 'text' : 'number'}
-            value={raw}
-            maxLength={speech ? 256 : undefined}
-            placeholder={
-              speech
-                ? t('播报内容', 'Announcement')
-                : [text(limits?.min), text(limits?.max)].filter(Boolean).join(' – ')
-            }
-            min={text(limits?.min)}
-            max={text(limits?.max)}
-            onChange={(e) => change(e.target.value)}
+      {options && options.length <= 6 ? (
+        <div className="compact-choices">
+          <span>{label}</span>
+          <PropertyChoices
+            labels={options.map(([name]) => name)}
+            label={label}
+            selected={raw === '' ? -1 : Number(raw)}
+            change={(i) => change(String(i))}
           />
-        )}
-      </label>
+        </div>
+      ) : (
+        <label>
+          {label}
+          {options ? (
+            <select required value={raw} onChange={(e) => change(e.target.value)}>
+              <option value="" disabled>
+                {t('请选择', 'Choose')}
+              </option>
+              {options.map(([label], i) => (
+                <option key={i} value={i}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Input
+              required
+              type={speech ? 'text' : 'number'}
+              value={raw}
+              maxLength={speech ? 256 : undefined}
+              placeholder={
+                speech
+                  ? t('播报内容', 'Announcement')
+                  : [text(limits?.min), text(limits?.max)].filter(Boolean).join(' – ')
+              }
+              min={text(limits?.min)}
+              max={text(limits?.max)}
+              onChange={(e) => change(e.target.value)}
+            />
+          )}
+        </label>
+      )}
       <Button size="sm" type="submit" variant="outline" disabled={!raw.trim()}>
         {t('预览', 'Preview')}
       </Button>
@@ -306,6 +346,7 @@ export function Climate({ t, data, preview }: ActionProps & { data: Data }) {
         return (
           <details className="home-unit" key={unit}>
             <summary>
+              <DeviceArt name={unit} model="aircondition" size={42} />
               <b>{unit}</b>
               <span>
                 {d.online === false
@@ -358,7 +399,7 @@ export function Climate({ t, data, preview }: ActionProps & { data: Data }) {
 export function Preferences({ device, data, t, preview }: ActionProps & { device: Device; data: Data }) {
   const did = device.did,
     prefs = object(object(data.devices)[did])
-  const [aliases, set] = useState(Array.isArray(prefs.aliases) ? prefs.aliases.map(text).join(', ') : '')
+  const [aliases, set] = useState(Array.isArray(prefs.aliases) ? prefs.aliases.map(text).join('\n') : '')
   const options = healthReasons(t)
   const saved = Object.hasOwn(options, text(prefs.offlineReason)) ? text(prefs.offlineReason) : 'normal'
   const [reason, choose] = useState(saved)
@@ -396,14 +437,14 @@ export function Preferences({ device, data, t, preview }: ActionProps & { device
         {favorite}
       </Button>
       <label>
-        {t('别名，用逗号分隔', 'Aliases, separated by commas')}
-        <Input value={aliases} onChange={(e) => set(e.target.value)} />
+        {t('别名，每行一个', 'One alias per line')}
+        <textarea className="aliases" rows={3} value={aliases} onChange={(e) => set(e.target.value)} />
       </label>
       <Button
         variant="outline"
         onClick={() => {
           const list = aliases
-            .split(/[,，]/)
+            .split(/\r?\n/)
             .map((v) => v.trim())
             .filter(Boolean)
           preview(
@@ -468,7 +509,7 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
   const [name, rename] = useState('')
   const did = device.did,
     title = (device.name || did) + ' · ' + did + ' · '
-  const primary = device.model === 'chuangmi.camera.061a01'
+  const primary = isCamera3Pro(device.model)
   const pos = object(data?.position)
   async function read(op: 'position' | 'list') {
     wait(true)
@@ -484,12 +525,48 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
   }
   return (
     <fieldset className="home-content" disabled={busy}>
-      <p className="subtle">
-        {t(
-          '仅适用于已绑定的摄像机。读取云台位置、点动和校准可能需要小米云授权。移动后请核对实时画面。',
-          'Paired cameras only. Position, nudge and calibration may need Xiaomi authorization. Check the live feed after movement.',
-        )}
-      </p>
+      {primary && (
+        <section className="home-unit home-content">
+          <strong>{t('云台校准', 'Pan/tilt calibration')}</strong>
+          <p>
+            {t(
+              '云台转动后画面偏了，可以重新校准。要让镜头对准某个位置，请用「常看位」。',
+              'Recalibrate if the camera drifts. To aim at a saved view, use a preset.',
+            )}
+          </p>
+          {has('calibrate_camera') ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                preview(
+                  'calibrate_camera',
+                  { did },
+                  title + t('校准时摄像机会转动', 'Calibration rotates the camera'),
+                )
+              }
+            >
+              {t('预览云台校准', 'Preview calibration')}
+            </Button>
+          ) : (
+            <p>
+              {t(
+                '当前家庭服务没提供校准，可以直接在手机上操作。',
+                'Use the phone app to calibrate with this service.',
+              )}
+            </p>
+          )}
+          <p className="subtle">{calibrationPath(t)}</p>
+        </section>
+      )}
+      {(has('camera_ptz') || has('camera_presets')) && (
+        <p className="subtle">
+          {t(
+            '仅适用于已绑定的摄像机。读取云台位置、点动和校准可能需要小米云授权。移动后请核对实时画面。',
+            'Paired cameras only. Position, nudge and calibration may need Xiaomi authorization. Check the live feed after movement.',
+          )}
+        </p>
+      )}
       <div className="home-menu">
         {has('camera_ptz') && (
           <Button size="sm" variant="outline" onClick={() => read('position')}>
@@ -499,21 +576,6 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
         {has('camera_presets') && (
           <Button size="sm" variant="outline" onClick={() => read('list')}>
             {t('查看常看位', 'List presets')}
-          </Button>
-        )}
-        {primary && has('calibrate_camera') && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              preview(
-                'calibrate_camera',
-                { did },
-                title + t('校准将转动云台', 'Calibration rotates the camera'),
-              )
-            }
-          >
-            {t('预览校准', 'Preview calibration')}
           </Button>
         )}
       </div>
@@ -582,12 +644,21 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
                 <span>{item}</span>
                 <div className="home-menu">
                   <Button
+                    disabled={!baseHash}
+                    title={
+                      !baseHash
+                        ? t(
+                            '请刷新常看位列表，服务需提供版本信息。',
+                            'Refresh presets. A preset version is required.',
+                          )
+                        : undefined
+                    }
                     variant="outline"
                     size="sm"
                     onClick={() =>
                       preview(
                         'camera_presets',
-                        { did, op: 'goto', index },
+                        { did, op: 'goto', index, baseHash },
                         title + t('转至', 'Move to') + ' ' + item,
                       )
                     }

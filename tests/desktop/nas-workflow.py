@@ -4,8 +4,12 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -123,6 +127,113 @@ class NasTests(unittest.TestCase):
     def test_replay_after_restart_fails_and_cleans_up(self):
         with self.assertRaisesRegex(RuntimeError, "pairing code was reusable"):
             self.simulate(reopen=True)
+
+
+def posix_shell():
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_sh = Path(git).parents[1] / "bin/sh.exe"
+        if git_sh.is_file():
+            return str(git_sh)
+    return shutil.which("sh")
+
+
+@unittest.skipUnless(posix_shell(), "requires a POSIX shell")
+class ProbeTests(unittest.TestCase):
+    project = "oms-0123456789abcdef"
+    legacy = "0123456789ab|oh-my-sage-mcp|mijia-geek-mcp:1.2.3-local|oh-my-sage-mcp"
+    wizard = f"abcdef012345|nas-1|{IMAGE}|{project}"
+
+    # A shell function shadows Docker, including inside command substitutions.
+    docker = r"""
+HOME=$PWD
+PATH=/usr/bin:/bin
+exec 3>&2
+docker() {
+  case "$1 $2" in
+    'context show') echo default ;;
+    'context inspect') echo unix:///run/mock.sock ;;
+    'version --format') case "$3" in *Version*) echo 26.1.0 ;; *) echo linux/amd64 ;; esac ;;
+    'compose version'|'image inspect') : ;;
+    'ps --format')
+      case "$3" in *Ports*) echo "$PUBLISHED" ;; *) printf '%s\n' "$ROWS" ;; esac ;;
+    'inspect --format')
+      case "$3" in
+        *HostPort*)
+          if [ "$4" = 0123456789ab ]; then
+            case "$3" in *NetworkMode*MCP_HTTP_PORT*) echo 3790 ;; *) return 1 ;; esac
+          else echo 13790; fi ;;
+        *Config.Image*) echo "$CURRENT_IMAGE" ;;
+        *config_files*) echo "$PROJECT|$HOME/$PROJECT/compose.yml" ;;
+        *'len .Mounts'*) echo 2 ;;
+        *'range .Mounts'*)
+          echo "${PROJECT}_$PROJECT-state /var/lib/mijia-geek-mcp"
+          echo "${PROJECT}_$PROJECT-account /data/account" ;;
+        *HostIp*) echo 10.0.0.2 ;;
+        *) echo "Unexpected inspect: $3" >&3; return 1 ;;
+      esac ;;
+    *) echo "Unexpected Docker command: $1 $2" >&3; return 1 ;;
+  esac
+}
+"""
+
+    def probe(self, rows, *, blocked=None, change="", published=""):
+        code = str(uuid4())
+        template = (NAS.DEPLOY / "compose.yml").read_text("utf-8").rstrip()
+        script = (NAS.DEPLOY / "probe.sh").read_text("utf-8")
+        script = script.replace("@SAGE_TEMPLATE@", template).replace("/proc/net/tcp", "$HOME/tcp")
+        if blocked:
+            script += (NAS.DEPLOY / "install.sh").read_text("utf-8").replace(
+                "@PROJECT@", "oms-bbbbbbbbbbbbbbbb").replace("@PORT@", "13790")
+        with tempfile.TemporaryDirectory() as home:
+            for name in ("tcp", "tcp6"):
+                (Path(home) / name).touch()
+            if self.project in rows:
+                folder = Path(home) / self.project
+                folder.mkdir()
+                _, yaml = NAS.template(IMAGE, code, self.project)
+                yaml = yaml.replace(IMAGE, rows.split("|")[2])
+                (folder / "compose.yml").write_bytes((yaml + change).encode())
+            result = subprocess.run(
+                [posix_shell(), "-s"], cwd=home, input=(self.docker + script).encode(),
+                env={**os.environ, "PROJECT": self.project, "ROWS": rows, "PUBLISHED": published,
+                     "CURRENT_IMAGE": rows.split("|")[2]},
+                capture_output=True, timeout=10, check=False,
+            )
+            self.assertFalse((Path(home) / "oms-bbbbbbbbbbbbbbbb").exists())
+        self.assertNotIn(code.encode(), result.stdout + result.stderr)
+        self.assertEqual(result.stderr, b"")
+        lines = result.stdout.decode().splitlines()
+        self.assertEqual(result.returncode, 1 if blocked else 0, lines)
+        if blocked:
+            self.assertEqual(lines[-1], "SAGE_ERROR " + blocked)
+        return lines
+
+    def test_custom_host_network_prevents_a_second_install(self):
+        lines = self.probe(self.legacy, blocked="nas_existing")
+        self.assertIn("SAGE_INSTANCE custom 1.2.3-local 0123456789ab", lines)
+        self.assertIn("SAGE_PROBE amd64 plugin 26.1.0 1 3790", lines)
+
+    def test_mapped_port_and_original_template(self):
+        lines = self.probe(self.wizard)
+        self.assertIn(f"SAGE_EXISTING {self.project}", lines)
+        self.assertIn(f"SAGE_INSTANCE managed {VERSION} abcdef012345", lines)
+        self.assertIn("SAGE_PROBE amd64 plugin 26.1.0 1 13790", lines)
+
+    def test_running_version_is_distinct_from_the_cached_target(self):
+        lines = self.probe(self.wizard.replace(VERSION, "0.8.0-preview.5"))
+        self.assertIn("SAGE_INSTANCE managed 0.8.0-preview.5 abcdef012345", lines)
+
+    def test_edited_project_is_not_overwritten(self):
+        lines = self.probe(self.wizard, change="networks: {}\n")
+        self.assertIn(f"SAGE_INSTANCE external {VERSION} abcdef012345", lines)
+
+    def test_ambiguous_inventory_prevents_install(self):
+        self.probe(self.wizard + "\n" + self.legacy, blocked="nas_ambiguous")
+
+    def test_unrelated_service_does_not_look_like_an_existing_install(self):
+        lines = self.probe("aaaabbbbcccc|other|other:1.0.0|other", published="0.0.0.0:3790->80/tcp")
+        self.assertIn("SAGE_PROBE amd64 plugin 26.1.0 1 13790", lines)
+        self.assertFalse(any(line.startswith("SAGE_EXISTING") for line in lines))
 
 
 if __name__ == "__main__":

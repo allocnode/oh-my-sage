@@ -193,7 +193,7 @@ pub async fn capabilities(
     } else {
         inv.devices(&[]).await?.keys().cloned().collect()
     };
-    let details = inv.detail(&ids).await?;
+    let (details, models) = inv.catalog(&ids).await?;
     let routes = Routes::load(inv, reader).await;
     let mut devices = Vec::new();
     for device in details {
@@ -211,9 +211,10 @@ pub async fn capabilities(
         } else if device["found"] != true {
             row["error"] = json!("unknown_device");
         }
+        let spec = definition(&device, &models);
         for field in ["properties", "actions"] {
             let mut eligible = vec![];
-            for port in device[field].as_array().into_iter().flatten() {
+            for port in spec[field].as_array().into_iter().flatten() {
                 if field == "actions" && port.get("aiid").is_none() {
                     continue;
                 }
@@ -304,11 +305,19 @@ struct Plan {
     group: bool,
 }
 
+fn definition<'a>(device: &Value, models: &'a mijia_rules::validation::Definitions) -> &'a Value {
+    device["urn"]
+        .as_str()
+        .and_then(|u| models.get(u))
+        .map_or(&Value::Null, |spec| spec.as_ref())
+}
+
 impl Plan {
     fn prepare(
         &mut self,
         routes: &Routes<'_>,
         device: &Value,
+        spec: &Value,
         item: Item,
         batch: bool,
     ) -> std::result::Result<(), &'static str> {
@@ -328,15 +337,11 @@ impl Plan {
         if !valid_text(&token, 128) {
             return Err("invalid_capability");
         }
-        let mut matches = device[table]
-            .as_array()
-            .ok_or("no_spec")?
-            .iter()
-            .filter(|p| {
-                p.get(id).is_some()
-                    && (capability_matches(p, &token)
-                        || (id == "aiid" && token == format!("{}/{}", p["siid"], p["aiid"])))
-            });
+        let mut matches = spec[table].as_array().ok_or("no_spec")?.iter().filter(|p| {
+            p.get(id).is_some()
+                && (capability_matches(p, &token)
+                    || (id == "aiid" && token == format!("{}/{}", p["siid"], p["aiid"])))
+        });
         let port = matches.next().ok_or("unknown_capability")?;
         if matches.next().is_some() {
             return Err("ambiguous_capability");
@@ -419,7 +424,7 @@ pub async fn control(
         .collect();
     inv.refresh_devices().await?;
     let ids = resolve(inv, prefs, &tokens).await?;
-    let devices = inv.detail(&ids).await?;
+    let (devices, models) = inv.catalog(&ids).await?;
     if devices.len() != request.items.len() {
         return Err(Error::Protocol("control target count"));
     }
@@ -433,7 +438,9 @@ pub async fn control(
             row["transport"] = json!(t);
         }
         plan.rows.push(row);
-        if let Err(reason) = plan.prepare(&routes, &device, item, batch) {
+        if let Err(reason) =
+            plan.prepare(&routes, &device, definition(&device, &models), item, batch)
+        {
             valid = false;
             let row = plan.rows.last_mut().expect("added row");
             row["status"] = json!("denied");
@@ -505,20 +512,21 @@ mod tests {
         };
         for _ in 0..2 {
             plan.rows.push(json!({}));
-            plan.prepare(&routes, &device, item(), true).unwrap();
+            plan.prepare(&routes, &device, &device, item(), true)
+                .unwrap();
         }
         assert_eq!(plan.commands.len(), 1);
         assert_eq!(plan.commands[0].command.input, 14);
         assert_eq!(plan.rows[1]["status"], "duplicate");
         routes.reader = None;
         assert_eq!(
-            plan.prepare(&routes, &device, item(), false),
+            plan.prepare(&routes, &device, &device, item(), false),
             Err("not_authorized")
         );
         routes.reader = Some(&Grant);
         routes.local.insert("fixture".into(), "changed".into());
         assert_eq!(
-            plan.prepare(&routes, &device, item(), false),
+            plan.prepare(&routes, &device, &device, item(), false),
             Err("no_local_route")
         );
         assert_eq!(plan.commands.len(), 1);

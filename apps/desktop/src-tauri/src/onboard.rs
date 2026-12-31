@@ -10,13 +10,16 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::State;
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 use zeroize::Zeroizing;
 #[path = "discovery.rs"]
 mod discovery;
 use discovery::Configured;
+
+pub(crate) fn read_jsonc(path: &std::path::Path) -> Option<serde_json::Value> {
+    discovery::parse("JSONC", &discovery::read(path)?)
+}
 
 const STORE: &str = "credential_store";
 const BAD: &str = "invalid_request";
@@ -32,37 +35,111 @@ pub(crate) fn http(timeout: u64) -> Reply<reqwest::Client> {
         .map_err(|_| UNAVAILABLE)
 }
 pub(crate) async fn send(url: &str, token: Option<&str>, body: Value) -> Reply<Value> {
-    let wait = body["op"] == "wait";
-    let mut addr = service::trusted_url(&service::endpoint(url)?)?;
-    addr.set_path("/desktop/v1");
-    let mut req = http(if wait { 400 } else { 25 })?.post(addr).json(&body);
-    if let Some(t) = token {
-        req = req.bearer_auth(t);
-    }
-    let mut res = req.send().await.map_err(|_| UNAVAILABLE)?;
-    match res.status().as_u16() {
+    send_checked(url, token, &body, |status| match status {
         400 if matches!(
             body["op"].as_str(),
             Some("password" | "pair_password" | "set_password")
         ) =>
         {
-            return Err("invalid_password");
+            Err("invalid_password")
         }
-        401 | 403 => return Err("pair_rejected"),
-        409 => return Err("password_already_set"),
-        429 => return Err("password_locked"),
-        200 => (),
-        _ => return Err("setup_unsupported"),
+        401 | 403 => Err("pair_rejected"),
+        409 => Err("password_already_set"),
+        429 if matches!(body["op"].as_str(), Some("password" | "set_password")) => {
+            Err("password_locked")
+        }
+        429 => Err("busy"),
+        status => route_status(status),
+    })
+    .await
+}
+
+async fn send_checked(
+    url: &str,
+    token: Option<&str>,
+    body: &Value,
+    check: impl FnOnce(u16) -> Reply<()>,
+) -> Reply<Value> {
+    let wait = body["op"] == "wait";
+    let mut addr = service::trusted_url(&service::endpoint(url)?)?;
+    let scenes = body["op"] == "mobile_scenes";
+    let (path, payload, timeout, limit) = if scenes {
+        (
+            "/desktop/v1/mobile-scenes",
+            &body["input"],
+            90,
+            mijia_mcp::http::MAX_BODY,
+        )
+    } else {
+        ("/desktop/v1", body, if wait { 400 } else { 25 }, 65536)
+    };
+    addr.set_path(path);
+    let mut req = http(timeout)?.post(addr).json(payload);
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
     }
+    let mut res = req.send().await.map_err(|_| UNAVAILABLE)?;
+    check(res.status().as_u16())?;
     let mut bytes = Zeroizing::new(Vec::new());
     while let Some(c) = res.chunk().await.map_err(|_| UNAVAILABLE)? {
-        if c.len() + bytes.len() > 65536 {
+        if c.len() + bytes.len() > limit {
             return Err(BAD);
         }
         bytes.extend_from_slice(&c);
     }
     serde_json::from_slice(&bytes).map_err(|_| BAD)
 }
+
+// A legacy MCP endpoint can be healthy without the desktop pairing route.
+// Do not apply password login's legacy bearer fallback to invitations.
+fn route_status(status: u16) -> Reply<()> {
+    match status {
+        200 => Ok(()),
+        404 | 405 => Err("setup_unsupported"),
+        _ => Err(UNAVAILABLE),
+    }
+}
+
+fn invite_status(status: u16) -> Reply<()> {
+    match status {
+        401 => Err("invite_unauthorized"),
+        403 => Err("invite_disabled"),
+        429 | 503 => Err("invite_busy"),
+        other => route_status(other),
+    }
+}
+
+async fn request_invitation(
+    url: &str,
+    current: impl Future<Output = Reply<service::Access>>,
+) -> Reply<Value> {
+    let hello = send_checked(url, None, &json!({"op":"hello"}), invite_status).await?;
+    if hello["application"] != "oh-my-sage" {
+        return Err("setup_unsupported");
+    }
+    // Get the current credential only after checking the route and service identity.
+    let (endpoint, token, _, _) = current.await?;
+    if endpoint != url {
+        return Err("offline");
+    }
+    let token = token.as_ref().ok_or("invite_unauthorized")?.as_str();
+    let reply = send_checked(url, Some(token), &json!({"op":"invite"}), invite_status).await?;
+    invitation(reply, token)
+}
+
+fn invitation(data: Value, token: &str) -> Reply<Value> {
+    let code = data["code"].as_str().ok_or("invalid_response")?;
+    let id = uuid::Uuid::parse_str(code).map_err(|_| "invalid_response")?;
+    if code == token || id.is_nil() || id.to_string() != code {
+        return Err("invalid_response");
+    }
+    let ttl = data["expiresIn"]
+        .as_u64()
+        .filter(|n| (1..=300).contains(n))
+        .ok_or("invalid_response")?;
+    Ok(json!({"code":code, "expiresIn":ttl}))
+}
+
 fn official(raw: &str) -> Reply<Url> {
     mijia_service::gateway_url::xiaomi_display_url(raw).map_err(|_| BAD)
 }
@@ -77,38 +154,82 @@ pub fn open_xiaomi(app: tauri::AppHandle, link: String) -> Reply<()> {
 
 #[tauri::command]
 pub async fn account_step(
+    app: tauri::AppHandle,
     services: State<'_, Services>,
+    login: State<'_, crate::mobile::HubLogin>,
     op: String,
     attempt: Option<String>,
     did: Option<String>,
 ) -> Reply<Value> {
     if !matches!(
         op.as_str(),
-        "begin" | "wait" | "bind" | "cancel" | "status" | "invite"
+        "options" | "reuse" | "begin" | "wait" | "bind" | "cancel" | "status" | "invite"
     ) {
         return Err(BAD);
     }
-    let (url, token, local, managed) = services.access().await?;
+    let (session, (url, token, local, managed)) = services.session_access().await?;
+    if let Some(id) = attempt.as_deref().filter(|s| s.starts_with("desktop:")) {
+        return login
+            .step(&services, session, &op, id, did.as_deref())
+            .await;
+    }
+    if matches!(op.as_str(), "options" | "begin" | "reuse") {
+        let desktop = if (local && !managed) || token.is_none() {
+            true
+        } else {
+            match send(&url, None, json!({"op":"hello"})).await {
+                Ok(info) if info["application"] == "oh-my-sage" => false,
+                Err("setup_unsupported") => true,
+                Ok(_) => return Err("invalid_response"),
+                Err(e) => return Err(e),
+            }
+        };
+        if desktop {
+            services.supports_hub_login(session).await?;
+            return login.start(&app, session, &op).await;
+        }
+        if op == "options" {
+            return Ok(json!({"status":"ready","desktop":false,"reuse":false}));
+        }
+        if op == "reuse" {
+            return Err("source_changed");
+        }
+    }
     if local && !managed {
         return Err("setup_unsupported");
     }
-    let data = send(
-        &url,
-        Some(token.as_ref().ok_or("setup_unsupported")?.as_str()),
-        json!({"op":op,"attempt":attempt,"did":did}),
-    )
-    .await?;
+    let data = if op == "invite" {
+        request_invitation(&url, async {
+            let access = services.access().await?;
+            if access.1 != token {
+                return Err("offline");
+            }
+            Ok(access)
+        })
+        .await?
+    } else {
+        send(
+            &url,
+            Some(token.as_ref().ok_or("setup_unsupported")?.as_str()),
+            json!({"op":op,"attempt":attempt,"did":did}),
+        )
+        .await?
+    };
     if data["status"] == "pending" {
         official(data["qr"].as_str().ok_or(BAD)?)?;
     }
-    if services.access().await?.0 != url {
+    if services.access().await? != (url, token, local, managed) {
         return Err("offline");
     }
     Ok(data)
 }
 
+pub(crate) fn credential(name: &str) -> Reply<keyring::Entry> {
+    keyring::Entry::new("io.github.allocnode.ohmysage", name).map_err(|_| STORE)
+}
+
 fn entry() -> Reply<keyring::Entry> {
-    keyring::Entry::new("io.github.allocnode.ohmysage", "desktop-profile-v1").map_err(|_| STORE)
+    credential("desktop-profile-v1")
 }
 
 #[tauri::command]
@@ -177,13 +298,9 @@ impl PairRetry {
         {
             return Ok(stored);
         }
-        let mut reply = exchange.await?;
-        let Some(Value::String(token)) = reply.get_mut("token").map(Value::take) else {
-            return Err(BAD);
-        };
-        let token = Zeroizing::new(token);
-        let issued = uuid::Uuid::parse_str(&token).map_err(|_| BAD)?;
-        if issued.is_nil() || issued == invitation || token.as_str() != issued.to_string() {
+        let token =
+            Zeroizing::new(crate::password::issued_token(exchange.await?).map_err(|_| BAD)?);
+        if token.as_str() == invitation.to_string() {
             return Err(BAD);
         }
         Ok(Self {
@@ -254,20 +371,6 @@ pub async fn pair_service(
         }
     }
     result
-}
-
-#[tauri::command]
-pub fn manage_startup(app: tauri::AppHandle, enabled: Option<bool>) -> Reply<bool> {
-    let item = app.autolaunch();
-    if let Some(enabled) = enabled {
-        if enabled {
-            item.enable()
-        } else {
-            item.disable()
-        }
-        .map_err(|_| "startup_failed")?;
-    }
-    item.is_enabled().map_err(|_| "startup_failed")
 }
 
 // Only inspect local loopback, explicit configuration and services announced
@@ -360,6 +463,88 @@ pub async fn connect_configured(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn legacy_services_only_receive_unauthenticated_hello() {
+        use crate::password::tests::fixture;
+        for (status, body, expected) in [
+            ("404 Not Found", json!({}), "setup_unsupported"),
+            (
+                "200 OK",
+                json!({"application":"other"}),
+                "setup_unsupported",
+            ),
+            ("503 Service Unavailable", json!({}), "invite_busy"),
+        ] {
+            let (url, requests) = fixture(vec![(status, body)]);
+            let result =
+                request_invitation(&url, async { panic!("unexpected credential lookup") }).await;
+            assert_eq!(result, Err(expected));
+            assert_eq!(requests.join().unwrap(), [json!({"op":"hello"})]);
+        }
+        let hello = json!({"application":"oh-my-sage"});
+        let (url, requests) = fixture(vec![("200 OK", hello.clone())]);
+        let changed = async { Ok(("other".into(), None, false, false)) };
+        assert_eq!(request_invitation(&url, changed).await, Err("offline"));
+        assert_eq!(requests.join().unwrap(), [json!({"op":"hello"})]);
+
+        let invite = json!({"code":uuid::Uuid::new_v4().to_string(),"expiresIn":300});
+        let (url, requests) = fixture(vec![("200 OK", hello), ("200 OK", invite.clone())]);
+        let current = async {
+            Ok((
+                url.clone(),
+                Some(Zeroizing::new("fixture-only".into())),
+                false,
+                false,
+            ))
+        };
+        assert_eq!(request_invitation(&url, current).await, Ok(invite));
+        assert_eq!(
+            requests.join().unwrap(),
+            [json!({"op":"hello"}), json!({"op":"invite"})]
+        );
+    }
+
+    #[test]
+    fn invite_errors_distinguish_legacy_services_from_transient_failures() {
+        assert_eq!(invite_status(200), Ok(()));
+        for (status, error) in [
+            (404, "setup_unsupported"),
+            (405, "setup_unsupported"),
+            (401, "invite_unauthorized"),
+            (403, "invite_disabled"),
+            (429, "invite_busy"),
+            (503, "invite_busy"),
+            (500, UNAVAILABLE),
+            (502, UNAVAILABLE),
+            (504, UNAVAILABLE),
+        ] {
+            assert_eq!(invite_status(status), Err(error));
+        }
+    }
+
+    #[test]
+    fn invitation_only_exposes_a_distinct_short_lived_code() {
+        let code = uuid::Uuid::new_v4().to_string();
+        let token = uuid::Uuid::new_v4().to_string();
+        for ttl in [1, 90, 300] {
+            let reply = json!({"code":code, "expiresIn":ttl, "token":token});
+            assert_eq!(
+                invitation(reply, &token),
+                Ok(json!({"code":code, "expiresIn":ttl}))
+            );
+        }
+        for reply in [
+            json!({"code":token, "expiresIn":300}),
+            json!({"code":"malformed", "expiresIn":300}),
+            json!({"code":uuid::Uuid::nil().to_string(), "expiresIn":30}),
+            json!({"code":code}),
+            json!({"code":code, "expiresIn":0}),
+            json!({"code":code, "expiresIn":301}),
+        ] {
+            assert_eq!(invitation(reply, &token), Err("invalid_response"));
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn retry_is_scoped_to_one_verified_exchange_and_never_extends_it() {
         let code = uuid::Uuid::new_v4().to_string();

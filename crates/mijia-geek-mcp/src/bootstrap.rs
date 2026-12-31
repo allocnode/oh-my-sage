@@ -43,6 +43,33 @@ async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+// HTTP workers launched by the desktop inherit a pipe. If the launcher is
+// killed, EOF closes this helper too. A detached reader allows binding or a
+// signal to exit while the parent still holds the pipe (Tokio stdin would
+// keep its blocking pool alive).
+fn http_shutdown() -> std::io::Result<impl Future<Output = ()>> {
+    let owner = if std::env::var_os("OH_MY_SAGE_DESKTOP_STDIN").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        let (send, closed) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("desktop-parent".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                let _ = send.send(());
+            })?;
+        Some(closed)
+    } else {
+        None
+    };
+    Ok(async move {
+        match owner {
+            Some(closed) => tokio::select! { _ = closed => (), _ = shutdown() => () },
+            None => shutdown().await,
+        }
+    })
+}
+
 pub async fn run(command: Command) -> std::io::Result<()> {
     let (gateway, options) = match command {
         Command::Files(files) => {
@@ -105,7 +132,7 @@ pub async fn run(command: Command) -> std::io::Result<()> {
             http::serve_managed(
                 handler,
                 options,
-                shutdown(),
+                http_shutdown()?,
                 startup,
                 Some(|op, input| Box::pin(crate::account::setup(op, input))),
             )

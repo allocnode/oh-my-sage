@@ -82,6 +82,59 @@ fn previews_are_pure_and_keep_the_validated_candidate() {
 }
 
 #[test]
+fn editor_keeps_explicit_positions_tags_and_viewport() {
+    let original = sample();
+    let ctx = Context::empty("Rdemo".parse().unwrap());
+    let mut nodes = original.nodes().to_vec();
+    nodes[0]["cfg"]["pos"] = json!({"x":-42.5,"y":66,"width":156,"height":72});
+    let transform = json!({"x":27,"y":100,"scale":0.61,"rotate":0});
+    let mut cfg = original.raw()["cfg"].clone();
+    cfg["userData"]["transform"] = transform.clone();
+    cfg["userData"]["tags"] = json!(["Bathroom"]);
+    let saved = original.revisions().unwrap();
+    let intent = Intent::Canvas {
+        id: "demo".parse().unwrap(),
+        base: Some(Base {
+            base_hash: saved.hash,
+            base_layout_hash: Some(saved.layout_hash),
+        }),
+        cfg,
+        nodes: Some(nodes.clone()),
+        variables: vec![],
+    };
+    let candidate = plan::candidate(&intent, Some(original), &ctx, 2).unwrap();
+    let plan = plan::validate(candidate, &ctx, Variables::new()).unwrap();
+    let graph = plan.graph().unwrap();
+    assert_eq!(graph.nodes(), nodes.as_slice());
+    assert_eq!(graph.raw()["cfg"]["userData"]["transform"], transform);
+    assert_eq!(graph.raw()["cfg"]["userData"]["tags"], json!(["Bathroom"]));
+    assert_eq!(plan.preview()["placed"], json!([]));
+    assert_eq!(plan.action(), Action::Save);
+}
+
+#[test]
+fn editor_accepts_the_native_new_drawing_config_and_checks_identity() {
+    let id = "1000000000002";
+    let ctx = Context::empty(format!("R{id}").parse().unwrap());
+    let create = |target: &str| Intent::Canvas {
+        id: id.parse().unwrap(),
+        base: None,
+        cfg: json!({"id":target,"uiType":"test","enable":false,"userData":{"name":"Night","tags":["Room"]}}),
+        nodes: Some(sample().nodes().to_vec()),
+        variables: vec![],
+    };
+    assert!(plan::candidate(&create("wrong"), None, &ctx, 1).is_err());
+    let candidate = plan::candidate(&create(id), None, &ctx, 1).unwrap();
+    let plan = plan::validate(candidate, &ctx, Variables::new()).unwrap();
+    let graph = plan.graph().unwrap();
+    assert_eq!(graph.id(), id);
+    assert_eq!(graph.name(), "Night");
+    assert!(!graph.enabled());
+    assert_eq!(graph.raw()["cfg"]["uiType"], "test");
+    assert_eq!(plan.action(), Action::Create);
+}
+
+#[test]
 fn creation_validates_new_durations_and_rejects_unrecognized_cards() {
     let ctx = Context::empty("R1000000000001".parse().unwrap());
     for (kind, message) in [

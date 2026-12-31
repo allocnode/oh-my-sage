@@ -1,5 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { experimental_wrapLanguageModel, tool, type LanguageModel } from 'ai'
+import { tool, type LanguageModel } from 'ai'
 import { z } from 'zod'
 import {
   AgentEngine,
@@ -12,9 +12,17 @@ import { nativeAgentTools } from '../../../../src/server/ai/native-tools'
 import { delay, parseGraph, parseScenario, type Draft } from './model'
 import { native } from './native'
 import { guideTools } from './guide'
-import { agentModel, type LocalAgent } from './agent'
+import { agentModel, type AgentOptions, type LocalAgent, type ModelInfo } from './agent'
 
-export type ChatConfig = ModelConfig & { contextTokens?: number; agent?: LocalAgent }
+export type ChatConfig = ModelConfig & {
+  contextTokens?: number
+  agent?: LocalAgent
+  options?: AgentOptions
+  selected?: ModelInfo
+  topP?: number
+  maxTokens?: number
+  reasoningEffort?: string
+}
 export type ChatMessage = SessionMessage
 export type ChatEvent = AgentOutput
 
@@ -62,11 +70,21 @@ function session({ messages, onMessages, allowReads, signal }: ChatOptions): Age
 
 // The model never selects a URL or HTTP headers. Keep credentials out of the
 // SDK, traces and persisted messages. Rust owns HTTP and sends ordered blocks.
-function transport({ baseURL, apiKey }: ChatConfig, signal: AbortSignal): typeof fetch {
+function transport(
+  { baseURL, apiKey, temperature, topP, maxTokens, reasoningEffort }: ChatConfig,
+  signal: AbortSignal,
+): typeof fetch {
   return async (_url, init) => {
     signal.throwIfAborted()
     if (typeof init?.body !== 'string') throw Error('invalid_request')
-    const body = init.body
+    // Omit unset sampling options even when the shared SDK supplies defaults.
+    const body = JSON.stringify({
+      ...JSON.parse(init.body),
+      temperature,
+      top_p: topP,
+      max_tokens: maxTokens,
+      reasoning_effort: reasoningEffort,
+    })
     const id = crypto.randomUUID()
     const channel = new Channel<number[]>()
     let closed = false
@@ -96,49 +114,17 @@ function transport({ baseURL, apiKey }: ChatConfig, signal: AbortSignal): typeof
             c.close()
           }
         }
-        void invoke('model_stream', { id, baseUrl: baseURL, apiKey, body, channel }).catch(() => {
+        void invoke('model_stream', { id, baseUrl: baseURL, apiKey, body, channel }).catch((err) => {
           if (closed) return
           closed = true
           signal.removeEventListener('abort', abort)
-          c.error(Error('model_unavailable'))
+          c.error(Error(err === 'stream_limit' ? err : 'model_unavailable'))
         })
       },
       cancel,
     })
     return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
   }
-}
-
-// The SDK also emits "finish" for a truncated response, with reason "unknown".
-// Stream visible text immediately, but release tool calls only once the SDK
-// confirms the entire step. No transport-specific SSE parsing in the app.
-function checkedModel(model: LanguageModel) {
-  return experimental_wrapLanguageModel({
-    model,
-    middleware: {
-      async wrapStream({ doStream }) {
-        const response = await doStream()
-        type Part = typeof response.stream extends ReadableStream<infer T> ? T : never
-        const pending: Part[] = []
-        const check = new TransformStream<Part, Part>({
-          transform(part, controller) {
-            if (part.type === 'tool-call') {
-              pending.push(part)
-              return
-            }
-            if (part.type === 'finish') {
-              if (part.finishReason !== 'stop' && !(part.finishReason === 'tool-calls' && pending.length)) {
-                throw Error('incomplete_response')
-              }
-              for (const call of pending) controller.enqueue(call)
-            }
-            controller.enqueue(part)
-          },
-        })
-        return { ...response, stream: response.stream.pipeThrough(check) }
-      },
-    },
-  })
 }
 
 // Describe enough of the Geek card format for the model to construct a
@@ -319,18 +305,16 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatEven
     const agent = new AgentEngine({
       locale,
       model: () =>
-        checkedModel(
-          config.agent
-            ? agentModel(config.agent, config.model, turn.signal)
-            : createModel(
-                {
-                  baseURL: 'https://desktop.invalid/v1',
-                  apiKey: 'desktop',
-                  model: config.model,
-                },
-                transport(config, turn.signal),
-              ),
-        ),
+        config.agent
+          ? agentModel(config.agent, config.model, turn.signal, config.options)
+          : createModel(
+              {
+                baseURL: 'https://desktop.invalid/v1',
+                apiKey: 'desktop',
+                model: config.model,
+              },
+              transport(config, turn.signal),
+            ),
       temperature: config.temperature,
       contextTokens: config.contextTokens,
       sessionStore: session({ ...options, signal: turn.signal }),
@@ -348,14 +332,18 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatEven
         'Never infer real home state from examples or incomplete simulations. If data is unavailable, say what is missing.',
         locale === 'zh' ? '用中文回答，保留设备名称和 ID。' : 'Reply in English, preserving names and IDs.',
       ].join('\n'),
-      formatError: () =>
-        config.agent
+      formatError: (e) =>
+        (e instanceof Error ? e.message : e) === 'stream_limit'
           ? locale === 'zh'
-            ? '本机助手未完成回复。请确认命令行已安装、已登录并支持受限模式，或选择其他助手。'
-            : 'The local agent could not complete this turn. Check the CLI version, sign-in and restricted mode, or choose a different agent.'
-          : locale === 'zh'
-            ? '模型请求失败，请检查模型地址、密钥和工具调用支持。'
-            : 'Check the model endpoint, API key and tool calling support.',
+            ? '内容太长，请新建对话或缩小查询范围。'
+            : 'Too much data. Start a new chat or narrow the request.'
+          : config.agent
+            ? locale === 'zh'
+              ? '本机助手未完成回复。请确认命令行已安装、已登录并支持受限模式，或选择其他助手。'
+              : 'The local agent could not complete this turn. Check the CLI version, sign-in and restricted mode, or choose a different agent.'
+            : locale === 'zh'
+              ? '模型请求失败，请检查模型地址、密钥和工具调用支持。'
+              : 'Check the model endpoint, API key and tool calling support.',
     })
     agent.setSession('desktop')
     for await (const event of agent.run(message, { abortSignal: turn.signal })) {

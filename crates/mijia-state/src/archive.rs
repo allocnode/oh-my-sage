@@ -264,8 +264,15 @@ impl Archive for Database {
     fn load(&self, hub: HubIdentity, q: &HistoryQuery) -> Result<ArchivedHistory> {
         let cutoff = self.cutoff(q.now);
         self.run(|db| {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            self.prune(&tx, cutoff)?;
+            // Data normally expires on append. An idle archive needs pruning
+            // only when an indexed seek finds expired data. Release the writer
+            // before decoding the requested window.
+            if db.query_row("SELECT EXISTS(SELECT 1 FROM samples WHERE stamp<?1)", [stamp_sql(cutoff)?], |row| row.get::<_,bool>(0))? {
+                let cleanup = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                self.prune(&cleanup, cutoff)?;
+                cleanup.commit()?;
+            }
+            let tx = db.transaction()?;
             let evicted = tx
                 .query_row(
                     "SELECT evicted FROM cutoffs WHERE hub=?1",
@@ -273,6 +280,11 @@ impl Archive for Database {
                     |r| from_sql(r.get(0)?),
                 )
                 .optional()?;
+            let event_gap_at = tx.query_row(
+                "SELECT stamp FROM gap_details WHERE hub=?1 AND stamp BETWEEN ?2 AND ?3 AND source IN ('all','properties') ORDER BY stamp DESC LIMIT 1",
+                params![&hub.0[..], stamp_sql(q.since.max(cutoff))?,stamp_sql(q.now)?],
+                |row| from_sql(row.get(0)?),
+            ).optional()?;
             let mut points = Vec::new();
             {
                 let mut stmt = tx.prepare_cached(
@@ -327,6 +339,7 @@ impl Archive for Database {
             Ok(ArchivedHistory {
                 points,
                 retention_limited,
+                event_gap_at,
                 days: self.days,
                 max_rows: self.max_rows,
             })
@@ -355,6 +368,24 @@ mod tests {
 
     fn query(now: u64) -> HistoryQuery {
         HistoryQuery::parse(&json!({"did":"lamp","minutes":10080}), now).unwrap()
+    }
+
+    #[test]
+    fn property_queue_gap_survives_reopen_and_is_scoped_to_hub_and_window() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("private");
+        let db = Database::new(root.clone(), 30, 200_000);
+        db.record_events(
+            HUB,
+            vec![json!({"kind":"gap","at":DAY,"from":DAY,"source":"properties"})],
+            DAY,
+        )
+        .unwrap();
+        drop(db);
+        let db = Database::new(root, 30, 200_000);
+        assert_eq!(db.load(HUB, &query(DAY)).unwrap().event_gap_at, Some(DAY));
+        assert_eq!(db.load(OTHER, &query(DAY)).unwrap().event_gap_at, None);
+        assert_eq!(db.load(HUB, &query(10 * DAY)).unwrap().event_gap_at, None);
     }
 
     #[test]

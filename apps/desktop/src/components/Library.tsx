@@ -1,11 +1,31 @@
-import { useEffect, useState } from 'react'
-import { Cable, Server, Blocks, Search, RefreshCw, ArrowUpRight, ChevronRight, PlugZap } from 'lucide-react'
+import { hubDraft } from '@/lib/rehearsal'
+import { GeekStudio } from './GeekStudio'
+import { Startup } from './Startup'
+import { Table } from './Fields'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
+import { AppScenes, type SceneFile } from './AppScenes'
+import { AgentIcon, agentName } from './AgentChooser'
+import { useRef, useEffect, useState } from 'react'
+import {
+  Cable,
+  Blocks,
+  RotateCw,
+  RefreshCw,
+  ArrowUpRight,
+  ChevronRight,
+  PlugZap,
+  Smartphone,
+  Workflow,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Switch } from './ui/switch'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
+import { DeviceGrid } from './DeviceGrid'
+import { AutomationRow } from './RuleMark'
+import { LibrarySearch } from './LibrarySearch'
 import { HomeMenu, HomeSheet, type Panel } from './Home'
 import { autoLoginRunning, savedKey, setupKey } from './Welcome'
+import { PairComputer } from './ServiceAccess'
 import { native } from '@/lib/native'
 import {
   draftFrom,
@@ -20,6 +40,9 @@ import {
 } from '@/lib/model'
 
 export function serviceName(t: Text, s: Service) {
+  if (s.restoring) return t('正在恢复连接', 'Restoring connection')
+  if (s.recovery === 'recovering') return t('本机服务正在恢复', 'Restarting local service')
+  if (s.recovery === 'failed') return t('本机服务已停止', 'Local service stopped')
   if (s.mode === 'offline') return t('开始连接米家', 'Connect Xiaomi Home')
   if (s.unavailable) return t('暂时无法连接', 'Connection lost')
   if (!s.connected)
@@ -46,21 +69,23 @@ export function Connections({
 }) {
   const [agents, show] = useState<Agents>()
   const [busy, wait] = useState(false)
-  const [startup, boot] = useState(false)
-  const [code, setCode] = useState('')
   const [saved, remember] = useState(localStorage.getItem(setupKey) === 'nas')
+  const detection = useRef(0)
+  const [detectFailed, setDetectFailed] = useState(false)
   const detect = () => {
+    const request = ++detection.current
+    setDetectFailed(false)
     native
       .agents()
-      .then(show)
-      .catch(() => {})
+      .then((v) => {
+        if (request === detection.current) show(v)
+      })
+      .catch(() => {
+        if (request === detection.current) setDetectFailed(true)
+      })
   }
   useEffect(() => {
     detect()
-    void native
-      .startup()
-      .then(boot)
-      .catch(() => {})
   }, [])
   const local = s.mode === 'local'
   async function action(f: () => Promise<void>) {
@@ -74,14 +99,23 @@ export function Connections({
     }
   }
   return (
-    <div className="page slim">
+    <div className="page connections">
       <h1>{t('服务与 Agent', 'Services & agents')}</h1>
       <fieldset className="settings stack" disabled={locked || busy}>
-        <h2>
-          <PlugZap />
+        <h2 className="connection-heading" data-ready={s.connected && s.responsive}>
+          <i>
+            <PlugZap />
+          </i>
           {serviceName(t, s)}
         </h2>
-        {s.mode === 'offline' ? (
+        {s.restoring ? (
+          <p role="status" className="subtle">
+            {t(
+              '正在后台连接，完成后会自动更新。',
+              'Connecting in the background. This page will update automatically.',
+            )}
+          </p>
+        ) : s.mode === 'offline' ? (
           <>
             <div className="subtle">
               {t(
@@ -93,18 +127,33 @@ export function Connections({
           </>
         ) : (
           <>
-            <div className="subtle">
-              {local
-                ? t(
-                    '在本机运行。关闭窗口后可从系统托盘重新打开，退出应用将停止本机服务。',
-                    'Running on this computer. Use the tray to reopen or quit the local service.',
-                  )
-                : t(
-                    '服务在另一台设备上运行。断开此电脑不会退出共享账号。',
-                    'Disconnecting this computer leaves the other device signed in.',
-                  )}
-            </div>
-            {s.autoLogin === 'pending' && s.retryAfterSeconds != null && (
+            {!s.recovery && (
+              <div className="subtle">
+                {local
+                  ? t(
+                      '在本机运行。关闭窗口后可从系统托盘重新打开，退出应用将停止本机服务。',
+                      'Running on this computer. Use the tray to reopen or quit the local service.',
+                    )
+                  : t(
+                      '服务在另一台设备上运行。断开此电脑不会退出共享账号。',
+                      'Disconnecting this computer leaves the other device signed in.',
+                    )}
+              </div>
+            )}
+            {s.recovery && (
+              <div role="status" className={s.recovery === 'failed' ? 'warning' : 'subtle'}>
+                {s.recovery === 'failed'
+                  ? t(
+                      '自动恢复未成功。请点「重新启动」再试一次。',
+                      'Automatic recovery failed. Choose Restart to try again.',
+                    )
+                  : t(
+                      '本机服务意外退出，正在尝试第 ' + s.attempt + ' 次恢复。',
+                      'Local service stopped unexpectedly. Recovery attempt ' + s.attempt + '.',
+                    )}
+              </div>
+            )}
+            {!s.recovery && s.autoLogin === 'pending' && s.retryAfterSeconds != null && (
               <p>
                 {t(
                   '预计 ' + s.retryAfterSeconds + ' 秒后重试',
@@ -113,13 +162,7 @@ export function Connections({
               </p>
             )}
             {local ? (
-              <label className="toggle">
-                {t('登录电脑后自动启动', 'Launch at sign-in')}
-                <Switch
-                  checked={startup}
-                  onCheckedChange={(enabled) => action(async () => boot(await native.startup(enabled)))}
-                />
-              </label>
+              <Startup t={t} />
             ) : (
               <>
                 <label className="toggle">
@@ -138,25 +181,8 @@ export function Connections({
                     }
                   />
                 </label>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    action(async () => {
-                      const invite = await native.login('invite')
-                      if (!invite.code) throw Error()
-                      setCode(invite.code)
-                      setTimeout(() => setCode(''), 300000)
-                    })
-                  }
-                >
-                  {t('配对新电脑', 'Pair another computer')}
-                </Button>
-                {code && (
-                  <div className="details">
-                    {s.endpoint}
-                    <code>{code}</code>
-                    <small>{t('5 分钟内有效，只能使用一次。', 'Valid once for five minutes.')}</small>
-                  </div>
+                {s.endpoint && s.connected && s.responsive && !s.unavailable && (
+                  <PairComputer key={s.endpoint} endpoint={s.endpoint} t={t} />
                 )}
               </>
             )}
@@ -174,36 +200,55 @@ export function Connections({
                     const next = await native.disconnect()
                     localStorage.setItem(setupKey, 'later')
                     update(next)
-                    setCode('')
                   })
                 }
               >
-                {local ? t('停止本机服务', 'Stop local service') : t('断开此电脑', 'Disconnect')}
+                {s.recovery === 'failed'
+                  ? t('断开连接', 'Disconnect')
+                  : local
+                    ? t('停止本机服务', 'Stop local service')
+                    : t('断开此电脑', 'Disconnect')}
               </Button>
-              <Button
-                variant="outline"
-                onClick={() =>
-                  action(async () => {
-                    try {
-                      update(await native.status())
-                    } catch (e) {
-                      update({ ...s, unavailable: true, responsive: false })
-                      throw e
-                    }
-                  })
-                }
-              >
-                <RefreshCw />
-                {t('检查连接', 'Check status')}
-              </Button>
-              {(!s.connected || !s.responsive) && !autoLoginRunning(s) && (
+              {local && s.managed && (
+                <Button
+                  variant={s.recovery === 'failed' ? 'default' : 'outline'}
+                  disabled={s.recovery === 'recovering'}
+                  onClick={() =>
+                    action(async () => {
+                      update(await native.restart())
+                    })
+                  }
+                >
+                  <RotateCw />
+                  {t('重新启动', 'Restart')}
+                </Button>
+              )}
+              {!s.recovery && (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    action(async () => {
+                      try {
+                        update(await native.status())
+                      } catch (e) {
+                        update({ ...s, unavailable: true, responsive: false })
+                        throw e
+                      }
+                    })
+                  }
+                >
+                  <RefreshCw />
+                  {t('检查连接', 'Check status')}
+                </Button>
+              )}
+              {!s.recovery && (!s.connected || !s.responsive) && !autoLoginRunning(s) && (
                 <Button onClick={setup}>{t('登录米家', 'Sign in')}</Button>
               )}
             </div>
           </>
         )}
       </fieldset>
-      <section className="settings stack">
+      <section data-od-id="desktop-assistants" className="settings stack">
         <h2>
           <Blocks />
           {t('这台电脑上的助手', 'Assistants on this computer')}
@@ -213,9 +258,13 @@ export function Connections({
             {t('重新检测', 'Check again')}
           </Button>
         </h2>
+        {detectFailed && (
+          <p role="alert">{t('未能检测助手，请重新检测。', 'Agent detection failed. Retry scanning.')}</p>
+        )}
         {agents?.agents.map((a) => (
-          <div key={a.id} className="tool-row">
-            <b>{{ codex: 'Codex', opencode: 'OpenCode', claude: 'Claude Code' }[a.id] ?? a.id}</b>
+          <div key={a.id} className="tool-row" data-ready={a.callable}>
+            <AgentIcon id={a.id} />
+            <b>{agentName(a.id)}</b>
             <span>
               {a.callable
                 ? t('可以调用', 'Available')
@@ -223,7 +272,7 @@ export function Connections({
                   ? t('已安装，未找到兼容入口', 'No compatible entry point')
                   : t('未发现', 'Not found')}
             </span>
-            {a.skill && <span className="tag">Skill</span>}
+            {a.installed && a.skill && <span className="tag">Skill</span>}
           </div>
         ))}
         <p className="subtle">
@@ -240,19 +289,83 @@ export function Connections({
   )
 }
 
-export function Library({
-  devices,
-  t,
-  connected,
-  connect,
-  open,
-}: {
+type LibraryProps = {
+  session?: string
+  checkService?: () => void
+  active?: boolean
+  scenes?: React.RefObject<SceneFile | undefined>
   devices: boolean
   t: Text
   connected: boolean
   connect: () => void
   open: (d: Draft) => void
-}) {
+}
+
+export function Library(props: LibraryProps) {
+  const { t, devices, session } = props
+  const [source, change] = useState('geek')
+  // Keep unsaved canvas work during a missed heartbeat. A disconnected
+  // profile clears its session and unmounts the editor.
+  const studio = !!session && !devices
+  const [file, store] = useState<SceneFile | undefined>(props.scenes?.current)
+  function setFile(next?: SceneFile) {
+    if (props.scenes) props.scenes.current = next
+    store(next)
+  }
+  return (
+    <div className={studio ? 'studio-library library-page' : 'page library-page'}>
+      {!studio && <h1>{devices ? t('设备', 'Devices') : t('自动化', 'Automations')}</h1>}
+      {devices ? (
+        <HubList {...props} />
+      ) : (
+        <Tabs value={source} onValueChange={change} className="library-tabs">
+          <TabsList aria-label={t('自动化来源', 'Automation source')}>
+            <TabsTrigger value="geek">
+              <Workflow />
+              {t('米家极客版', 'Geek mode')}
+            </TabsTrigger>
+            <TabsTrigger value="app">
+              <Smartphone />
+              {t('手机米家 App', 'Xiaomi Home app')}
+            </TabsTrigger>
+            {studio && <TabsTrigger value="index">{t('规则清单', 'Rule list')}</TabsTrigger>}
+          </TabsList>
+          {studio ? (
+            <>
+              <TabsContent value="geek" forceMount className="studio-stage">
+                <GeekStudio
+                  session={session}
+                  online={props.connected}
+                  checkService={props.checkService}
+                  t={t}
+                  open={props.open}
+                  fallback={() => change('index')}
+                  visible={source === 'geek' && props.active !== false}
+                />
+              </TabsContent>
+              <TabsContent value="index">
+                <div className="page">
+                  <HubList {...props} />
+                </div>
+              </TabsContent>
+            </>
+          ) : (
+            <TabsContent value="geek">
+              <HubList {...props} />
+            </TabsContent>
+          )}
+          <TabsContent value="app">
+            <div className={studio ? 'page' : undefined}>
+              <AppScenes t={t} file={file} setFile={setFile} />
+            </div>
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  )
+}
+
+function HubList({ devices, t, connected, connect, open }: LibraryProps) {
   const [rows, setRows] = useState<(Rule | Device)[]>([])
   const [error, fail] = useState('')
   const [query, search] = useState('')
@@ -261,12 +374,20 @@ export function Library({
   const [selected, select] = useState<{ d: Device; error?: string } & ReturnType<typeof evidenceFrom>>()
   const [panel, show] = useState<Panel>()
   const [rule, trace] = useState<Rule>()
+  const [state, setState] = useState<'all' | 'on' | 'off'>('all')
   const [scope, filter] = useState<{ label: string; ids?: string[] }>()
   const [features, enable] = useState<string[]>([])
   const has = (name: string) => features.includes('mijia_' + name)
   const roomName = (d: Device) => d.roomName || '未分组'
   useEffect(() => {
-    if (!connected || document.hidden) return
+    if (!connected) return
+    if (document.hidden) {
+      const resume = () => {
+        if (!document.hidden) set((v) => v + 1)
+      }
+      document.addEventListener('visibilitychange', resume)
+      return () => document.removeEventListener('visibilitychange', resume)
+    }
     let active = true
     wait(true)
     fail('')
@@ -296,43 +417,50 @@ export function Library({
   const matches = rows.filter(
     (r) =>
       (!scope || ('did' in r && (scope.ids ? scope.ids.includes(r.did) : roomName(r) === scope.label))) &&
+      (devices || state === 'all' || ('enable' in r && !!r.enable === (state === 'on'))) &&
       Object.values(r).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   const [pending, setPending] = useState(false)
-  const [guard] = useState(() => ({ active: true }))
+  const inspection = useRef(0)
   useEffect(() => {
-    guard.active = true
+    setPending(false)
     return () => {
-      guard.active = false
+      inspection.current++
     }
-  }, [guard])
+  }, [connected, devices])
   async function inspect(row: Rule | Device) {
+    const request = ++inspection.current
     setPending(true)
     try {
       if ('did' in row) {
         select({ d: row, items: [], complete: true })
         const data = evidenceFrom(await native.device(row.did))
-        if (guard.active) select((v) => (v?.d.did === row.did ? { d: row, ...data } : v))
+        if (request === inspection.current) select((v) => (v?.d.did === row.did ? { d: row, ...data } : v))
       } else {
         const d = draftFrom(await native.graph(row.id), row.name)
-        if (guard.active) open(d)
+        if (request === inspection.current) open(hubDraft(d))
       }
     } catch (e) {
+      if (request !== inspection.current) return
       if ('did' in row) select((v) => (v?.d.did === row.did ? { ...v, error: errorLabel(t, e) } : v))
       else toast.error(errorLabel(t, e))
     } finally {
-      setPending(false)
+      if (request === inspection.current) setPending(false)
     }
   }
-  const title = devices ? t('设备', 'Devices') : t('自动化', 'Automations')
+  const refresh = (
+    <Button disabled={busy} variant="outline" size="sm" onClick={() => set(tick + 1)}>
+      <RefreshCw className={busy ? 'animate-spin' : ''} />
+      {t('刷新', 'Refresh')}
+    </Button>
+  )
+  const filters = [
+    ['all', t('全部', 'All')],
+    ['on', t('已启用', 'Enabled')],
+    ['off', t('已停用', 'Disabled')],
+  ] as const
   return (
-    <div className="page">
-      <h1>{title}</h1>
-      <p className="subtle">
-        {devices
-          ? t('查看设备支持的属性、事件和原生卡片。', 'Inspect device properties, events and native cards.')
-          : t('选择一条规则，在本机预演修改效果。', 'Select a rule to test changes locally.')}
-      </p>
+    <>
       {!connected ? (
         <div className="empty-state">
           <Cable />
@@ -344,71 +472,83 @@ export function Library({
         </div>
       ) : (
         <>
-          {devices && <HomeMenu t={t} has={has} show={show} />}
-          <div className="controls">
-            <Search size={17} />
-            <Input
-              aria-label={t('搜索', 'Search')}
-              placeholder={t('按名称或编号查找', 'Find by name or ID')}
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
-            <span className="subtle">
-              {matches.length} / {rows.length}
-            </span>
-            <Button disabled={busy} variant="outline" size="sm" onClick={() => set(tick + 1)}>
-              <RefreshCw />
-              {t('刷新', 'Refresh')}
-            </Button>
-            {scope && (
-              <Button size="sm" variant="secondary" onClick={() => filter(undefined)}>
-                {scope.label} ×
-              </Button>
-            )}
-          </div>
-          {error ? (
-            <p role="alert" className="warning">
-              {error}
-            </p>
-          ) : busy ? (
-            <div className="empty">{t('读取中…', 'Loading…')}</div>
-          ) : matches.length === 0 ? (
-            <div className="empty">{t('没有找到匹配项', 'No matches')}</div>
+          {devices ? (
+            <>
+              <HomeMenu t={t} has={has} show={show} />
+              <DeviceGrid
+                t={t}
+                devices={matches.filter((r): r is Device => 'did' in r)}
+                choose={inspect}
+                disabled={pending || busy}
+                empty={busy ? t('读取中…', 'Loading…') : t('没有找到匹配项', 'No matches')}
+                tools={
+                  <>
+                    {scope && (
+                      <Button size="sm" variant="secondary" onClick={() => filter(undefined)}>
+                        {scope.label} ×
+                      </Button>
+                    )}
+                    {refresh}
+                  </>
+                }
+              />
+              {error && (
+                <p role="alert" className="warning">
+                  {error}
+                </p>
+              )}
+            </>
           ) : (
-            matches.map((row) => {
-              const dev = 'did' in row
-              const label = dev
-                ? row.online == null
-                  ? ''
-                  : row.online
-                    ? t('在线', 'Online')
-                    : t('中枢不可达', 'Unreachable via hub')
-                : row.enable
-                  ? t('已启用', 'Enabled')
-                  : t('已停用', 'Disabled')
-              return (
-                <div className="home-library-row" key={dev ? row.did : row.id}>
-                  <button className="row-link" disabled={pending} onClick={() => inspect(row)}>
-                    <span>
-                      {row.name || t('未命名', 'Untitled')}
-                      <small>
-                        {dev
-                          ? [row.roomName, row.modelName ?? row.model, row.did].filter(Boolean).join(' · ')
-                          : row.id}
-                      </small>
-                    </span>
-                    <span className="spacer" />
-                    <span className="subtle">{label}</span>
-                    <ChevronRight size={16} />
+            <>
+              <LibrarySearch t={t} query={query} search={search} matches={matches.length} total={rows.length}>
+                <span className="spacer" />
+                {refresh}
+              </LibrarySearch>
+              <div className="home-tabs mb-3" role="group" aria-label={t('启用状态', 'Rule status')}>
+                {filters.map(([key, label]) => (
+                  <button key={key} aria-pressed={state === key} onClick={() => setState(key)}>
+                    {label}
                   </button>
-                  {!dev && (has('trace') || (has('snapshot') && has('compare_snapshot'))) && (
-                    <Button variant="outline" size="sm" onClick={() => trace(row)}>
-                      {has('trace') ? t('执行追踪', 'Trace') : t('状态对比', 'Compare')}
-                    </Button>
-                  )}
-                </div>
-              )
-            })
+                ))}
+              </div>
+              {error ? (
+                <p role="alert" className="warning">
+                  {error}
+                </p>
+              ) : busy ? (
+                <div className="empty">{t('读取中…', 'Loading…')}</div>
+              ) : matches.length === 0 ? (
+                <div className="empty">{t('没有找到匹配项', 'No matches')}</div>
+              ) : (
+                matches.map((row) => {
+                  if ('did' in row) return null
+                  const name = row.name || t('未命名', 'Untitled')
+                  return (
+                    <AutomationRow
+                      key={row.id}
+                      name={name}
+                      hint={name + ' · ' + row.id}
+                      disabled={pending}
+                      onOpen={() => inspect(row)}
+                      status={
+                        <>
+                          <span className="rule-state" data-enabled={row.enable}>
+                            {row.enable ? t('已启用', 'Enabled') : t('已停用', 'Disabled')}
+                          </span>
+                          <ChevronRight size={16} />
+                        </>
+                      }
+                    >
+                      {(has('trace') || (has('snapshot') && has('compare_snapshot'))) && (
+                        <Button variant="outline" size="sm" disabled={pending} onClick={() => trace(row)}>
+                          {has('trace') ? t('执行追踪', 'Trace') : t('状态对比', 'Compare')}
+                        </Button>
+                      )}
+                    </AutomationRow>
+                  )
+                })
+              )}
+            </>
           )}
         </>
       )}
@@ -420,6 +560,8 @@ export function Library({
           rule={rule}
           panel={panel}
           close={() => {
+            inspection.current++
+            setPending(false)
             select(undefined)
             trace(undefined)
             show(undefined)
@@ -453,55 +595,47 @@ export function Library({
                     )}
                   </p>
                 )}
-                {selected.items.length === 0 ? (
-                  <p className="subtle">
-                    {t('服务没有返回此设备的接口信息。', 'No capabilities were returned for this device.')}
-                  </p>
-                ) : (
-                  <div className="scroll">
-                    <table>
-                      <thead className="whitespace-nowrap">
-                        <tr>
-                          <th>ID</th>
-                          <th>{t('接口', 'Capability')}</th>
-                          <th>{t('原生卡片', 'Cards')}</th>
-                          <th>{t('待核对', 'Unconfirmed')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selected.items.map((e, i) => (
-                          <tr key={i}>
-                            <td className="whitespace-nowrap">
-                              {e.piid != null
-                                ? t('属性', 'Property')
-                                : e.eiid != null
-                                  ? t('事件', 'Event')
-                                  : t('动作', 'Action')}{' '}
-                              {e.siid}/{e.piid ?? e.eiid ?? e.aiid}
-                            </td>
-                            <td>
-                              {e.desc ?? e.visibility}
-                              {!!e.stored?.length && (
-                                <div className="subtle">
-                                  {t(
-                                    '已保存 ' + e.stored.length + ' 张卡片',
-                                    e.stored.length + ' saved card' + (e.stored.length === 1 ? '' : 's'),
-                                  )}
-                                </div>
-                              )}
-                            </td>
-                            <td>{e.cards?.join(', ') || '—'}</td>
-                            <td>{e.unconfirmedCards?.join(', ') || '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <Table
+                  t={t}
+                  headers={[
+                    'ID',
+                    t('接口', 'Capability'),
+                    t('原生卡片', 'Cards'),
+                    t('待核对', 'Unconfirmed'),
+                  ]}
+                  empty={
+                    <p className="subtle">
+                      {t('服务没有返回此设备的接口信息。', 'No capabilities were returned for this device.')}
+                    </p>
+                  }
+                  items={selected.items.map((e) => [
+                    <span className="whitespace-nowrap">
+                      {e.piid != null
+                        ? t('属性', 'Property')
+                        : e.eiid != null
+                          ? t('事件', 'Event')
+                          : t('动作', 'Action')}{' '}
+                      {e.siid}/{e.piid ?? e.eiid ?? e.aiid}
+                    </span>,
+                    <>
+                      {e.desc ?? e.visibility}
+                      {!!e.stored?.length && (
+                        <div className="subtle">
+                          {t(
+                            '已保存 ' + e.stored.length + ' 张卡片',
+                            e.stored.length + ' saved card' + (e.stored.length === 1 ? '' : 's'),
+                          )}
+                        </div>
+                      )}
+                    </>,
+                    e.cards?.join(', '),
+                    e.unconfirmedCards?.join(', '),
+                  ])}
+                />
               </>
             ))}
         </HomeSheet>
       )}
-    </div>
+    </>
   )
 }

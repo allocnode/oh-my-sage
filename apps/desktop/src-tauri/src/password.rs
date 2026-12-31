@@ -82,7 +82,7 @@ pub async fn connect_with_password(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         io::{Read, Write},
@@ -92,7 +92,9 @@ mod tests {
 
     // A pair-only server and a password-enabled NAS have the same MCP address.
     // Exercise their HTTP handshakes without starting a gateway or using a keychain.
-    fn fixture(replies: Vec<(&'static str, Value)>) -> (String, thread::JoinHandle<Vec<Value>>) {
+    pub(crate) fn fixture(
+        replies: Vec<(&'static str, Value)>,
+    ) -> (String, thread::JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let task = thread::spawn(move || {
@@ -107,10 +109,15 @@ mod tests {
                     let Some(end) = request.windows(4).position(|w|w==b"\r\n\r\n") else {continue;};
                     let headers=String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
                     assert!(headers.starts_with("post /desktop/v1 "));
-                    assert!(!headers.contains("authorization:"));
                     let len:usize=headers.lines().find_map(|s|s.strip_prefix("content-length: ")).unwrap().parse().unwrap();
                     if request.len()>=end+4+len{
-                        break serde_json::from_slice(&request[end+4..end+4+len]).unwrap();
+                        let op: Value = serde_json::from_slice(&request[end+4..end+4+len]).unwrap();
+                        if op["op"] == "invite" {
+                            assert!(headers.lines().any(|line| line == "authorization: bearer fixture-only"));
+                        } else {
+                            assert!(!headers.contains("authorization:"));
+                        }
+                        break op;
                     }
                 };
                 let body=reply.to_string();
@@ -145,6 +152,20 @@ mod tests {
                     json!({"op":"password","password":pass})
                 ]
             );
+        }
+        // A transient outage never downgrades a password to a legacy bearer.
+        for (status, expected) in [
+            ("500 Internal Server Error", crate::UNAVAILABLE),
+            ("502 Bad Gateway", crate::UNAVAILABLE),
+            ("503 Service Unavailable", crate::UNAVAILABLE),
+            ("429 Too Many Requests", "busy"),
+        ] {
+            let (url, requests) = fixture(vec![(status, json!({}))]);
+            assert_eq!(
+                credential(&url, Some("local-password".into())).await,
+                Err(expected)
+            );
+            assert_eq!(requests.join().unwrap(), [json!({"op":"hello"})]);
         }
         let (url, requests) = fixture(vec![("404 Not Found", json!({}))]);
         assert_eq!(credential(&url, Some(token.clone())).await, Ok(Some(token)));

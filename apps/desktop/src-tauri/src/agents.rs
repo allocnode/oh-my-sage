@@ -39,6 +39,40 @@ fn present(paths: &[PathBuf], name: &str) -> bool {
 // Windows npm shims would require a shell. Resolve the vendor binary instead.
 #[cfg(windows)]
 fn npm_binary(dir: &Path, name: &str) -> Option<PathBuf> {
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    if name == "copilot" {
+        let suffix = format!("node_modules/@github/copilot-win32-{arch}/copilot.exe");
+        return [
+            dir.join("node_modules/@github/copilot").join(&suffix),
+            dir.join(&suffix),
+        ]
+        .into_iter()
+        .find(|p| executable(p));
+    }
+    if name == "claude" {
+        let bin = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        if executable(&bin) {
+            return Some(bin);
+        }
+    }
+    let entry = match name {
+        "qwen" => Some("@qwen-code/qwen-code/cli-entry.js"),
+        "claude" => Some("@anthropic-ai/claude-code/cli.js"),
+        "dsh" => Some("@deepseek-ai/dsh/lib/bin.js"),
+        _ => None,
+    };
+    if let Some(entry) = entry {
+        let file = if dir.ends_with("node_modules/.bin") {
+            dir.parent()?.join(entry)
+        } else {
+            dir.join("node_modules").join(entry)
+        };
+        return file.is_file().then_some(file);
+    }
     if name == "opencode" {
         let file = dir.join("node_modules/@opencode/cli/bin/opencode.exe");
         return executable(&file).then_some(file);
@@ -46,11 +80,6 @@ fn npm_binary(dir: &Path, name: &str) -> Option<PathBuf> {
     if name != "codex" || !dir.join("codex.cmd").is_file() {
         return None;
     }
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
-    };
     let vendor = format!("vendor/{}-pc-windows-msvc", env::consts::ARCH);
     let module = dir.join("node_modules/@openai/codex");
     let package = format!("node_modules/@openai/codex-win32-{arch}");
@@ -65,8 +94,20 @@ fn npm_binary(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(windows)]
+fn node(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths
+        .iter()
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("node.exe"))
+        .find(|p| executable(p))
+}
+
 fn locate(paths: &[PathBuf], name: &str) -> Option<PathBuf> {
-    if !matches!(name, "codex" | "opencode" | "claude") {
+    if !matches!(
+        name,
+        "codex" | "opencode" | "claude" | "agy" | "qwen" | "dsh" | "doubao" | "copilot"
+    ) {
         return None;
     }
     let filename = format!("{name}{}", env::consts::EXE_SUFFIX);
@@ -76,7 +117,9 @@ fn locate(paths: &[PathBuf], name: &str) -> Option<PathBuf> {
             return Some(primary);
         }
         #[cfg(windows)]
-        if let Some(native) = npm_binary(dir, name) {
+        if let Some(native) = npm_binary(dir, name)
+            && (native.extension().is_none_or(|x| x != "js") || node(paths).is_some())
+        {
             return Some(native);
         }
     }
@@ -148,6 +191,25 @@ fn search_paths() -> Vec<PathBuf> {
     if let Some(home) = &home {
         paths.push(home.join(".local/bin"));
         paths.push(home.join(".opencode/bin"));
+        paths.push(home.join(".agy/bin"));
+        #[cfg(target_os = "macos")]
+        paths.push(home.join("Library/Application Support/doubao_cli/app/current"));
+        #[cfg(target_os = "linux")]
+        paths.push(
+            env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("doubao_cli/app/current"),
+        );
+    }
+    #[cfg(windows)]
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        paths.push(PathBuf::from(&local).join("doubao_cli/app/current"));
+        paths.push(PathBuf::from(local).join("agy/bin"));
+    }
+    #[cfg(windows)]
+    if let Some(programs) = env::var_os("ProgramFiles") {
+        paths.push(PathBuf::from(programs).join("nodejs"));
     }
     #[cfg(windows)]
     if let Some(roaming) = env::var_os("APPDATA") {
@@ -185,8 +247,17 @@ pub async fn detect_agents() -> Value {
             .or_else(|| relative("XDG_CONFIG_HOME", ".config").map(|p| p.join("opencode")));
         inspect(
             &paths,
-            home.map(|p| p.join(".agents")).as_deref(),
-            [("codex", codex), ("opencode", opencode), ("claude", claude)],
+            home.as_ref().map(|p| p.join(".agents")).as_deref(),
+            [
+                ("codex", codex),
+                ("opencode", opencode),
+                ("claude", claude),
+                ("agy", relative("AGY_HOME", ".gemini/antigravity-cli")),
+                ("qwen", relative("QWEN_HOME", ".qwen")),
+                ("dsh", None),
+                ("doubao", None),
+                ("copilot", None),
+            ],
         )
     })
     .await
@@ -194,19 +265,25 @@ pub async fn detect_agents() -> Value {
         inspect(
             &[],
             None,
-            [("codex", None), ("opencode", None), ("claude", None)],
+            [
+                ("codex", None),
+                ("opencode", None),
+                ("claude", None),
+                ("agy", None),
+                ("qwen", None),
+                ("dsh", None),
+                ("doubao", None),
+                ("copilot", None),
+            ],
         )
     })
 }
 
 #[tauri::command]
-pub async fn agent_models(agent: String) -> Reply<Vec<String>> {
-    if agent != "opencode" {
-        return Ok(Vec::new());
-    }
+pub async fn agent_models(agent: String, refresh: Option<bool>) -> Reply<Vec<run::ModelInfo>> {
     let binary = locate(&search_paths(), &agent).ok_or("agent_missing")?;
     let dir = tempfile::tempdir().map_err(|_| "agent_unavailable")?;
-    let request = run::list_models(&binary, dir.path());
+    let request = run::list_models(&binary, dir.path(), &agent, refresh.unwrap_or_default());
     tokio::time::timeout(std::time::Duration::from_secs(25), request)
         .await
         .map_err(|_| "agent_timeout")?
@@ -219,11 +296,19 @@ pub async fn agent_stream(
     agent: String,
     model: String,
     prompt: String,
+    options: Option<run::AgentOptions>,
 ) -> Reply<String> {
     let (_lease, mut cancel) = streams.register(id)?;
     let binary = locate(&search_paths(), &agent).ok_or("agent_missing")?;
     let dir = tempfile::tempdir().map_err(|_| "agent_unavailable")?;
-    let work = run::answer(&binary, dir.path(), &agent, &model, &prompt);
+    let work = run::answer(
+        &binary,
+        dir.path(),
+        &agent,
+        &model,
+        &prompt,
+        options.unwrap_or_default(),
+    );
     tokio::select! {
         biased;
         _ = cancel.changed() => Err("stream_cancelled"),
@@ -266,6 +351,52 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "binary").unwrap();
         assert_eq!(npm_binary(dir, "codex"), Some(file));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installed_agents_resolve_the_package_instead_of_a_shell_shim() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = [temp.path().to_path_buf()];
+        std::fs::write(temp.path().join("node.exe"), "fixture").unwrap();
+        for (name, relative) in [
+            ("qwen", "node_modules/@qwen-code/qwen-code/cli-entry.js"),
+            ("dsh", "node_modules/@deepseek-ai/dsh/lib/bin.js"),
+            (
+                "claude",
+                "node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+            ),
+            ("agy", "agy.exe"),
+            ("doubao", "doubao.exe"),
+        ] {
+            let file = temp.path().join(relative);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "fixture").unwrap();
+            assert_eq!(locate(&paths, name), Some(file));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "manual check with installed assistant CLIs"]
+    async fn installed_model_catalogs() {
+        let mut found = 0;
+        for name in ["codex", "opencode", "agy"] {
+            if locate(&search_paths(), name).is_none() {
+                continue;
+            }
+            let rows = agent_models(name.to_string(), Some(false)).await.unwrap();
+            let info = serde_json::to_value(&rows).unwrap();
+            let adjustable = info
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["efforts"].as_array().is_some_and(|v| !v.is_empty()))
+                .count();
+            println!("{name}: {} models, {adjustable} with levels", rows.len());
+            assert!(!rows.is_empty());
+            found += 1;
+        }
+        assert!(found > 0);
     }
 
     #[test]

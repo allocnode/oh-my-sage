@@ -11,7 +11,6 @@
   margin-top: 5px;
 }
 .agent-label,
-.agent-options,
 .agent-options button,
 .agent-picker,
 .agent-results button,
@@ -29,8 +28,132 @@
   font-weight: 500;
 }
 .agent-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+  gap: 8px;
+}
+.agent-options button {
+  min-height: 50px;
+  gap: 8px;
+}
+.agent-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--rail);
+  flex-shrink: 0;
+}
+.agent-options button[aria-pressed='true'] .agent-icon {
+  background: var(--paper);
+}
+.agent-options button > svg {
+  margin-left: auto;
+}
+.agent-options button:only-child {
+  min-height: 40px;
+}
+
+.app-sheet:has(.agent-form) {
+  scroll-padding-bottom: 80px;
+}
+.agent-form .model-more {
+  scroll-margin-bottom: 8px;
+}
+@media (min-width: 680px) {
+  .app-sheet:has(.agent-form) {
+    max-width: 650px;
+  }
+}
+.agent-options button {
+  line-height: 1.25;
+}
+@media (max-height: 645px) {
+  .agent-options button {
+    min-height: 38px;
+  }
+  .agent-options .agent-icon {
+    width: 19px;
+    height: 19px;
+  }
+  .agent-form .agent-model {
+    gap: 7px;
+  }
+}
+
+.agent-api > :is(.agent-model, .endpoint-presets, .model-more) {
+  grid-column: 1/-1;
+}
+.endpoint-presets {
+  display: flex;
+  gap: 5px;
   flex-wrap: wrap;
 }
+.endpoint-presets button {
+  font-size: 13px;
+  background: var(--rail);
+  border-radius: 8px;
+  padding: 5px 9px;
+}
+.endpoint-presets [aria-pressed='true'] {
+  background: var(--mint);
+  color: var(--green);
+}
+.model-option {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.model-option select {
+  width: 100%;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.model-more summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--green);
+  padding: 4px 0;
+}
+.model-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
+  gap: 10px 14px;
+  align-items: end;
+  margin-top: 8px;
+}
+.model-fast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+.model-fast input {
+  accent-color: var(--green);
+}
+.agent-search input {
+  min-width: 0;
+  flex: 1;
+}
+.agent-search button {
+  padding: 6px;
+}
+.agent-options button {
+  overflow-wrap: anywhere;
+}
+.agent-model .agent-label {
+  font-size: 13px;
+}
+.agent-model > .model-option {
+  grid-template-columns: auto minmax(100px, 55%);
+  justify-content: space-between;
+  align-items: center;
+}
+
 .agent-options button,
 .agent-picker,
 .agent-pop {
@@ -41,10 +164,10 @@
 .agent-options button,
 .agent-picker,
 .agent-results button {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   text-align: left;
-  padding: 8px 11px;
+  padding: 7px 10px;
   min-width: 0;
   transition:
     background-color 0.14s,
@@ -105,9 +228,6 @@
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-.agent-options button {
-  padding: 7px 9px;
-}
 .agent-form.stack {
   gap: 13px;
 }
@@ -119,4 +239,31 @@
   padding: 10px 1px 1.5rem;
   background: var(--paper);
   box-shadow: 0 -8px 12px -4px var(--paper);
+}
+
+@media (min-width: 620px) {
+  .app-sheet:has(.agent-form) {
+    max-width: 570px;
+  }
+  .agent-form .agent-api {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 14px;
+  }
+  .agent-form .agent-api > :is(p, label:first-of-type) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-height: 645px) {
+  .app-sheet:has(.agent-form) {
+    gap: 9px;
+    padding-block: 18px;
+  }
+  .agent-form > .end {
+    bottom: -18px;
+    margin-bottom: -18px;
+    padding-bottom: 18px;
+  }
+  .agent-form .agent-chooser {
+    gap: 8px;
+  }
 }

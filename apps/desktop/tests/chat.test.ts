@@ -89,7 +89,7 @@ test('the default chat sends no private draft, previous tool payload or key to t
   const events = await send({ messages, draft })
   expect(events).toEqual([
     { type: 'thinking', content: '你好' },
-    { type: 'complete', message: '你好' },
+    { type: 'complete', message: '你好', userSeq: 2 },
   ])
   expect(invoke).toHaveBeenCalledTimes(1)
   const payload = invoke.mock.calls[0][1]
@@ -178,7 +178,7 @@ test('the delay preview runs locally and never mutates the original or calls a g
   const onDraft = vi.fn()
   mock(tool('preview_delay', { node: 'wait', timeoutMs: 420000 }), '预演完毕')
   const events = await send({ draft, onDraft })
-  expect(events.at(-1)).toEqual({ type: 'complete', message: '预演完毕' })
+  expect(events.at(-1)).toEqual({ type: 'complete', message: '预演完毕', userSeq: 0 })
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     'model_stream',
     'compare_rules',
@@ -193,7 +193,7 @@ test('new automations are marked as local, with a distinct initial snapshot and 
   const onDraft = vi.fn()
   mock(tool('create_draft', { title: 'New hallway', graph, scenario }), 'New preview')
   const events = await send({ onDraft })
-  expect(events.at(-1)).toEqual({ type: 'complete', message: 'New preview' })
+  expect(events.at(-1)).toEqual({ type: 'complete', message: 'New preview', userSeq: 0 })
   expect(invoke.mock.calls.map(([name]) => name)).toEqual(['model_stream', 'compare_rules', 'model_stream'])
   const [draft] = onDraft.mock.calls[0]
   expect(draft).toMatchObject({
@@ -380,7 +380,7 @@ test('provider rejection is never reported or persisted verbatim', async () => {
 })
 
 const local = { agent: 'codex' as const, model: '', apiKey: '', baseURL: '' }
-test.each(['codex', 'opencode', 'claude'] as const)(
+test.each(['codex', 'opencode', 'claude', 'agy', 'doubao', 'qwen', 'dsh', 'copilot'] as const)(
   'routes %s through the CLI without carrying API keys or hidden tool history',
   async (agent) => {
     invoke.mockResolvedValue('Hello')
@@ -398,7 +398,7 @@ test.each(['codex', 'opencode', 'claude'] as const)(
         { seq: 3, timestamp: '', role: 'compressed', content: 'private-summary' },
       ],
     })
-    expect(events.at(-1)).toEqual({ type: 'complete', message: 'Hello' })
+    expect(events.at(-1)).toEqual({ type: 'complete', message: 'Hello', userSeq: 4 })
     expect(invoke).toHaveBeenCalledTimes(1)
     const [[cmd, args]] = invoke.mock.calls
     expect(cmd).toEqual('agent_stream')
@@ -475,4 +475,26 @@ test('a local CLI error neither exposes stderr nor silently falls back to the ke
   expect(events.at(-1)).toMatchObject({ type: 'error', error: expect.stringContaining('本机助手') })
   expect(JSON.stringify(events)).not.toContain('private')
   expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['agent_stream'])
+})
+
+test('local options reach the CLI and API defaults remain unset', async () => {
+  invoke.mockResolvedValueOnce('ok')
+  await send({ config: { ...config, agent: 'opencode', model: 'demo/test', options: { effort: 'max' } } })
+  expect(invoke.mock.calls[0][1]).toMatchObject({
+    agent: 'opencode',
+    model: 'demo/test',
+    options: { effort: 'max' },
+  })
+  mock('ok', 'test')
+  await send()
+  const body = JSON.parse(invoke.mock.calls[1][1].body)
+  for (const key of ['temperature', 'max_tokens', 'top_p', 'reasoning_effort'])
+    expect(body).not.toHaveProperty(key)
+  await send({ config: { ...config, temperature: 0, topP: 0.5, maxTokens: 512, reasoningEffort: 'low' } })
+  expect(JSON.parse(invoke.mock.calls[2][1].body)).toMatchObject({
+    temperature: 0,
+    top_p: 0.5,
+    max_tokens: 512,
+    reasoning_effort: 'low',
+  })
 })

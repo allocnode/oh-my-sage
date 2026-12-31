@@ -10,11 +10,14 @@ import {
   Star,
 } from 'lucide-react'
 import { Button } from './ui/button'
-import { Sheet } from './Fields'
+import { deviceType, productLabel, useProducts } from '@/lib/products'
+import { DeviceArt } from './DeviceArt'
+import { Sheet, Table } from './Fields'
 import { native } from '@/lib/native'
 import { errorLabel, type Text, type Device, type Rule } from '@/lib/model'
 import {
   healthReasons,
+  isCamera3Pro,
   object,
   property,
   reading,
@@ -116,32 +119,6 @@ function Read({
   )
 }
 
-function Table({ t, headers, items }: { t: Text; headers: string[]; items: ReactNode[][] }) {
-  return items.length ? (
-    <div className="scroll home-table">
-      <table>
-        <thead>
-          <tr>
-            {headers.map((h) => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((r, i) => (
-            <tr key={i}>
-              {r.map((cell, j) => (
-                <td key={j}>{cell || cell === 0 ? cell : '—'}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  ) : (
-    <p className="subtle">{t('没有记录', 'No records')}</p>
-  )
-}
 function Values({ t, data, history = false }: { t: Text; data: Data; history?: boolean }) {
   const devices = rows(data.devices)
   const points = history ? rows(data.readings).reverse() : devices.flatMap((d) => rows(d.properties))
@@ -504,7 +481,11 @@ export function HomeSheet({ t, has, close, device: d, rule, panel, children, fil
   const [tab, select] = useState(panel ?? (d ? 'cards' : has('trace') ? 'trace' : 'compare'))
   const [locked, lock] = useState(false)
   const did = d?.did ?? ''
-  const camera = !!d && /camera|摄像/.test([d.model, d.modelName, d.name].join(' ').toLowerCase())
+  const model = d?.model || ''
+  const product = useProducts([model]).get(model)
+  const calibration = isCamera3Pro(d?.model)
+  const camera =
+    !!d && /camera|摄像/i.test([deviceType(d.urn, product), d.model, d.modelName, d.name].join(' '))
   const compare = has('snapshot') && has('compare_snapshot')
   const tabs = d
     ? [
@@ -514,7 +495,7 @@ export function HomeSheet({ t, has, close, device: d, rule, panel, children, fil
         ['compare', t('状态对比', 'Compare')],
         ['query_rules', t('关联规则', 'Rules')],
         ['control_capabilities', t('控制', 'Controls')],
-        ['camera', t('云台', 'Camera')],
+        ['camera', calibration ? t('云台与校准', 'Camera') : t('云台', 'Camera')],
         ['device_preferences', t('偏好', 'Preferences')],
       ]
     : [
@@ -532,12 +513,15 @@ export function HomeSheet({ t, has, close, device: d, rule, panel, children, fil
   return (
     <Sheet
       wide
+      icon={d && <DeviceArt name={d.name} model={d.model} urn={d.urn} icon={d.icon} size={60} />}
       title={title}
       description={
         panel
-          ? t('按需读取，不在后台轮询。', 'On demand only. No background polling.')
+          ? t('打开时读取最新状态。', 'Loaded when you open this view.')
           : d
-            ? [d.roomName, d.model, did].filter(Boolean).join(' · ')
+            ? [d.roomName, productLabel(product, t, d.urn) || d.modelName, d.model, did]
+                .filter(Boolean)
+                .join(' · ')
             : (rule?.id ?? '')
       }
       close={() => {
@@ -551,7 +535,7 @@ export function HomeSheet({ t, has, close, device: d, rule, panel, children, fil
               ([id]) =>
                 id === 'cards' ||
                 (id === 'camera'
-                  ? camera && ['camera_ptz', 'camera_presets', 'calibrate_camera'].some(has)
+                  ? calibration || (camera && ['camera_ptz', 'camera_presets'].some(has))
                   : id === 'compare'
                     ? compare
                     : has(id)),

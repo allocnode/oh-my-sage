@@ -360,6 +360,15 @@ fn bound(did: &str, ip: Ipv4Addr) -> Value {
 
 async fn run(path: &Path, op: &str, input: Value) -> Reply<Value> {
     path_check(path)?;
+    if op == "mobile_scenes" {
+        // A .pending grant belongs to the next hub connection. The current
+        // desktop session only uses a grant already promoted by Automatic.
+        let path = path.to_owned();
+        let Ok(Ok(raw)) = tokio::task::spawn_blocking(move || read(&path)).await else {
+            return Err("login_required");
+        };
+        return Ok(mijia_gateway::cloud::scenes::execute(&raw, input).await);
+    }
     let paths = Paths::new(path);
     if op == "status" {
         {
@@ -403,7 +412,11 @@ fn error(reason: &'static str) -> Value {
 
 pub async fn setup(op: &str, input: Value) -> Value {
     let Some(path) = std::env::var_os("MIJIA_ACCOUNT_FILE") else {
-        return error(STORAGE);
+        return error(if op == "mobile_scenes" {
+            "login_required"
+        } else {
+            STORAGE
+        });
     };
     run(Path::new(&path), op, input).await.unwrap_or_else(error)
 }
@@ -424,6 +437,21 @@ mod tests {
             "poll":"private-lookup"}))
             .unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn scenes_never_consume_or_promote_an_unverified_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = create(&dir);
+        let candidate = pending(&path);
+        private_file::replace(&candidate, &json!({"account":"pending"})).unwrap();
+        let result = run(&path, "mobile_scenes", json!({"op":"list"})).await;
+        assert_eq!(result, Err("login_required"));
+        assert!(!path.exists());
+        assert_eq!(
+            private_file::load(&candidate).unwrap()["account"],
+            "pending"
+        );
     }
 
     async fn accept(poll: &str, timeout: Duration) -> Reply<Zeroizing<Vec<u8>>> {

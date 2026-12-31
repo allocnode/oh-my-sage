@@ -144,6 +144,17 @@ impl HubReader for PhysicalHub {
 }
 
 impl Hub for PhysicalHub {
+    fn editor(
+        &self,
+        method: mijia_service::ports::EditorMethod,
+        params: Value,
+        timeout: Duration,
+    ) -> Operation<'_, Value> {
+        if self.identity.is_some() {
+            return self.client.editor(method, params, timeout);
+        }
+        Box::pin(async { Err(Error::NotSent("unverified hub")) })
+    }
     fn identity(&self) -> Option<HubIdentity> {
         self.identity
     }

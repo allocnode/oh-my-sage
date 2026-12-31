@@ -1,0 +1,22 @@
+[
+  [
+    "let i=\"\";try{i=await this.#Ee.callAPI(\"getLog\",{num:r},5e3)}catch(e){}",
+    "const i=await this.#Ee.callAPI(\"getLog\",{num:r},5e3);if(typeof i!==\"string\")throw new Error(\"invalid log page\");"
+  ],
+  [
+    "#ve(e){let t=Math.ceil(this.#me.length/2),r=t",
+    "#ve(e){if(!this.#me.length)return-1;let t=Math.ceil(this.#me.length/2),r=Math.min(t,this.#me.length-1)"
+  ],
+  [
+    "#be(e){let t=Math.ceil(this.#me.length/2),r=t",
+    "#be(e){if(!this.#me.length)return-1;let t=Math.ceil(this.#me.length/2),r=Math.min(t,this.#me.length-1)"
+  ],
+  [
+    "#we(e){let t=Math.ceil(this.#me.length/2),r=t",
+    "#we(e){if(!this.#me.length)return-1;let t=Math.ceil(this.#me.length/2),r=Math.min(t,this.#me.length-1)"
+  ],
+  [
+    "e.graphId===t.id&&s.push(e)",
+    "e.graphId===window.sageGraphId(t.id)&&s.push(e)"
+  ]
+]

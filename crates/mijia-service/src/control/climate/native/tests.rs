@@ -100,6 +100,9 @@ impl Reader for Mock {
             if self.trap == "lost" {
                 return Err(Error::Timeout("fixture"));
             }
+            if self.trap == "changed_cycle" {
+                values[1]["2/2"] = json!(1);
+            }
             if self.trap == "manual" {
                 values[idx]["3/2"] = json!(2);
             }
@@ -109,6 +112,30 @@ impl Reader for Mock {
             Ok(json!({"status":"accepted","transport":"native_miio"}))
         })
     }
+}
+
+#[tokio::test]
+async fn unknown_sibling_mode_cannot_be_reported_as_clear() {
+    let report = Mock::new("offline").call(json!({})).await.unwrap();
+    assert_eq!(report["complete"], false);
+    assert_eq!(report.get("observedModeConflict"), Some(&Value::Null));
+}
+
+#[tokio::test]
+async fn a_later_start_rechecks_the_shared_outdoor_unit_before_dispatch() {
+    let peer = Mock::new("changed_cycle");
+    peer.values.lock().unwrap()[1]["2/2"] = json!(0);
+    let output = peer
+        .call(json!({"steps":[
+        {"device":"One","property":"temperature","value":25},
+        {"device":"Two","property":"power","value":true}
+    ],"execute":true}))
+        .await
+        .unwrap();
+    assert_eq!(output["complete"], false);
+    assert_eq!(output["changes"][1]["reason"], "heating_cooling_conflict");
+    assert_eq!(output["observedModeConflict"], false);
+    assert_eq!(peer.sent.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

@@ -2,8 +2,9 @@
 //! and carries the exact operation that was previewed. Never expose this
 //! command path to the model, even when the user permits home queries.
 use super::{Services, check_request};
-use crate::{Reply, UNAVAILABLE};
+use crate::Reply;
 use mijia_mcp::client::Tools;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tauri::State;
@@ -62,7 +63,13 @@ fn read_allowed(name: &str, args: &Value) -> bool {
 // The UI only offers one operation at a time. Reject batches and alternate
 // command shapes here, before the service validates its full input schema.
 fn intent(name: &str, v: &Value) -> bool {
-    if v.to_string().len() > 8192 || v.get("execute").is_some() {
+    // Leave room for 32 aliases of 64 four-byte Unicode characters.
+    let limit = if name == "mijia_device_preferences" {
+        16384
+    } else {
+        8192
+    };
+    if v.to_string().len() > limit || v.get("execute").is_some() {
         return false;
     }
     match name {
@@ -92,7 +99,11 @@ fn intent(name: &str, v: &Value) -> bool {
         "mijia_camera_presets" => {
             valid_id(&v["did"])
                 && match v["op"].as_str() {
-                    Some("goto") => only(v, &["did", "op", "index"]) && v["index"].is_u64(),
+                    Some("goto") => {
+                        only(v, &["did", "op", "index", "baseHash"])
+                            && v["index"].is_u64()
+                            && valid_id(&v["baseHash"])
+                    }
                     Some("add") => {
                         only(v, &["did", "op", "name", "angle", "elevation"])
                             && valid_id(&v["name"])
@@ -115,15 +126,22 @@ fn intent(name: &str, v: &Value) -> bool {
                             Some("normal" | "removable" | "local_unreachable" | "event_only")
                         ))
                     || (only(v, &["action", "did", "aliases"])
-                        && v["aliases"]
-                            .as_array()
-                            .is_some_and(|a| a.len() <= 16 && a.iter().all(valid_id))))
+                        && Vec::<String>::deserialize(&v["aliases"]).is_ok_and(|names| {
+                            mijia_service::preferences::validate_aliases(
+                                &names,
+                                &mut Default::default(),
+                            )
+                            .is_ok()
+                        })))
         }
         _ => false,
     }
 }
 
 fn confirmed_args(name: &str, v: &Value, report: &Value) -> Reply<Value> {
+    if report["authorized"] == false {
+        return Err("preview_unauthorized");
+    }
     let mut args = v.clone();
     match name {
         "mijia_control" => {
@@ -165,6 +183,16 @@ fn confirmed_args(name: &str, v: &Value, report: &Value) -> Reply<Value> {
         }
         "mijia_device_preferences" => return Ok(args),
         "mijia_calibrate_camera" if report["status"] == "ready" => {}
+        "mijia_camera_presets" if v["op"] == "goto" => {
+            // Pin the exact list shown when the user selected the position.
+            if report["status"] != "preview"
+                || !valid_id(&report["baseHash"])
+                || report["baseHash"] != v["baseHash"]
+                || report["preset"]["index"] != v["index"]
+            {
+                return Err(REJECTED);
+            }
+        }
         "mijia_camera_presets" | "mijia_camera_ptz" if report["status"] == "preview" => {}
         _ => return Err(REJECTED),
     }
@@ -173,8 +201,9 @@ fn confirmed_args(name: &str, v: &Value, report: &Value) -> Reply<Value> {
 }
 
 fn take(slot: &mut Option<Pending>, token: &str) -> Reply<Pending> {
-    let request = slot.take().ok_or(EXPIRED)?;
-    if request.token != token || request.created.elapsed() >= TTL {
+    // A late confirmation for a replaced preview must not consume the new one.
+    let request = slot.take_if(|entry| entry.token == token).ok_or(EXPIRED)?;
+    if request.created.elapsed() >= TTL {
         return Err(EXPIRED);
     }
     Ok(request)
@@ -204,7 +233,7 @@ fn preference_applied(args: &Value, response: &Value) -> bool {
 pub async fn home_tools(services: State<'_, Services>) -> Reply<Vec<String>> {
     let active = services.active.read().await;
     let session = active.as_ref().ok_or("offline")?;
-    let mut names = session.client.tool_names().await.map_err(|_| UNAVAILABLE)?;
+    let mut names = session.capabilities().await?.0.clone();
     names.retain(|s| {
         OBSERVATIONS.contains(&s.as_str())
             || INTERACTIVE.contains(&s.as_str())
@@ -367,6 +396,40 @@ mod tests {
         );
     }
     #[test]
+    fn camera_requires_grant_and_recall_pins_the_selected_preset_table() {
+        let name = "mijia_camera_presets";
+        let mut args = json!({"did":"1","op":"goto","index":3});
+        assert!(!intent(name, &args));
+        args["baseHash"] = json!("a".repeat(64));
+        assert!(intent(name, &args));
+        let mut reply = json!({"status":"preview","preset":{"index":3}});
+        assert_eq!(confirmed_args(name, &args, &reply), Err(REJECTED));
+        reply["baseHash"] = json!("b".repeat(64));
+        assert_eq!(confirmed_args(name, &args, &reply), Err(REJECTED));
+        reply["baseHash"] = args["baseHash"].clone();
+        let pinned = confirmed_args(name, &args, &reply).unwrap();
+        assert_eq!(pinned["baseHash"], args["baseHash"]);
+        assert_eq!(pinned["execute"], true);
+        reply["preset"]["index"] = json!(4);
+        assert_eq!(confirmed_args(name, &args, &reply), Err(REJECTED));
+        reply["authorized"] = json!(false);
+        assert_eq!(
+            confirmed_args(name, &args, &reply),
+            Err("preview_unauthorized")
+        );
+    }
+
+    #[test]
+    fn alias_limit_matches_the_service() {
+        let aliases = |n| json!({"action":"set_device","did":"1","aliases":(0..n).map(|i|format!("别名{i}")).collect::<Vec<_>>()});
+        assert!(intent("mijia_device_preferences", &aliases(32)));
+        assert!(!intent("mijia_device_preferences", &aliases(33)));
+        let mut duplicates = aliases(2);
+        duplicates["aliases"] = json!(["lamp", "Lamp"]);
+        assert!(!intent("mijia_device_preferences", &duplicates));
+    }
+
+    #[test]
     fn direct_vrf_pins_the_selected_unit_and_prior_state() {
         let args = json!({"device":"study","property":"temperature","value":24});
         let report = json!({"complete":true,"execute":false,"localOnly":true,"change":{
@@ -394,5 +457,6 @@ mod tests {
         assert!(take(&mut old, "nonce").is_err());
         let mut mismatch = pending();
         assert!(take(&mut mismatch, "other").is_err());
+        assert!(take(&mut mismatch, "nonce").is_ok());
     }
 }

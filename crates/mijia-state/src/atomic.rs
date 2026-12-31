@@ -119,6 +119,31 @@ impl<'de> Visitor<'de> for Records {
     }
 }
 
+/// Read a private Xiaomi authorization document, without following an account-file symlink.
+pub fn read_grant(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    let fail = || Error::Storage("private Xiaomi credentials unavailable");
+    let meta = path.symlink_metadata().map_err(|_| fail())?;
+    if !meta.is_file() || meta.len() > 8192 {
+        return Err(fail());
+    }
+    check_access(&meta)?;
+    let f = File::open(path).map_err(|_| fail())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let file = f.metadata().map_err(|_| fail())?;
+        if file.mode() & 0o077 != 0 || file.dev() != meta.dev() || file.ino() != meta.ino() {
+            return Err(fail());
+        }
+    }
+    let mut data = zeroize::Zeroizing::new(Vec::with_capacity(8193));
+    f.take(8193).read_to_end(&mut data).map_err(|_| fail())?;
+    if data.is_empty() || data.len() > 8192 {
+        return Err(fail());
+    }
+    Ok(data)
+}
+
 pub fn load(path: &Path) -> Result<Value> {
     if !regular_file(path)? {
         return Ok(json!({}));

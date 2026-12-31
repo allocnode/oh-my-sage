@@ -224,3 +224,37 @@ test('LLM_CONTEXT_TOKENS 解析：缺省或非法时用默认值', () => {
         else process.env.LLM_CONTEXT_TOKENS = saved;
     }
 });
+
+for (const parallel of [false, true]) {
+    test('a question stops the turn before ' + (parallel ? 'sibling tools' : 'the next step'), () => withDir(async dir => {
+        let requests = 0;
+        let reads = 0;
+        const ask = {question: 'Continue?', options: ['Yes', 'No'], needConfirm: true};
+        const mock = await startMock([res => {
+            requests++;
+            res.writeHead(200, {'Content-Type': 'text/event-stream'});
+            if (parallel) sse(res, {tool_calls: [{index: 0, id: 'read', type: 'function',
+                function: {name: 'get_graphs', arguments: '{}'}}]});
+            sse(res, {tool_calls: [{index: parallel ? 1 : 0, id: 'question', type: 'function',
+                function: {name: 'ask_user', arguments: JSON.stringify(ask)}}]});
+            sse(res, {}, 'tool_calls');
+            res.end('data: [DONE]\n\n');
+        }, res => {
+            requests++;
+            res.writeHead(200, {'Content-Type': 'text/event-stream'});
+            sse(res, {content: 'unexpected'}, 'stop');
+            res.end('data: [DONE]\n\n');
+        }]);
+        try {
+            const {agent, store, sessionId} = await setup(dir, mock.port);
+            const tools = (agent as any).runtime.tools;
+            tools.get_graphs.execute = async () => { reads++; return {success: true}; };
+            const out: AgentOutput[] = [];
+            for await (const event of agent.run('test')) out.push(event);
+            assert.equal(out.at(-1)?.type, 'waiting_input', JSON.stringify(out));
+            assert.equal(requests, 1);
+            assert.equal(reads, 0);
+            assert.deepEqual((await store.getMessages(sessionId)).at(-1)?.toolCalls?.map(call => call.tool), ['ask_user']);
+        } finally { mock.close(); }
+    }));
+}

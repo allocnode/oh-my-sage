@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Library } from '../src/components/Library'
 import { native } from '../src/lib/native'
@@ -123,7 +123,7 @@ test('a denied control has no button, an allowed target previews before a one-us
   })
   await inspect('Controls')
   await screen.findByText('Unavailable or not authorized')
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '0' } })
+  click('On')
   click('Preview')
   await confirm()
   expect(api.preview).toHaveBeenCalledWith('control', {
@@ -131,9 +131,10 @@ test('a denied control has no button, an allowed target previews before a one-us
   })
   expect(api.confirm).not.toHaveBeenCalled()
   click('Cancel')
-  await screen.findByRole('combobox')
+  expect((await screen.findByRole('button', { name: 'On' })).getAttribute('aria-pressed')).toBe('true')
+  expect(api.read).toHaveBeenCalledTimes(1)
   expect(api.confirm).not.toHaveBeenCalled()
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } })
+  click('Off')
   click('Preview')
   fireEvent.click(await confirm())
   await screen.findByText('Device state verified.')
@@ -147,7 +148,7 @@ test('VRF preview shows the old target and failure to receive a reply never rese
   api.confirm.mockRejectedValue(Error('unavailable'))
   open()
   fireEvent.click(await find('Central AC'))
-  fireEvent.click(await screen.findByText('Office'))
+  fireEvent.click(await within(await screen.findByRole('dialog')).findByText('Office'))
   fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '25' } })
   click('Preview')
   await screen.findByText('Current · 26')
@@ -171,6 +172,14 @@ test('camera tools do not open a camera on selection and rejected previews never
   await screen.findByText(/Preview refused/)
   expect(api.preview).toHaveBeenCalledWith('calibrate_camera', { did: camera.did })
   expect(api.confirm).not.toHaveBeenCalled()
+})
+test('3 Pro shows the phone calibration route even without a calibration tool', async () => {
+  api.features.mockResolvedValue([])
+  await inspect('Camera', /Desk camera/)
+  expect(screen.getByText(/Camera settings → Pan\/tilt calibration/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Preview calibration' })).toBeNull()
+  expect(api.preview).not.toHaveBeenCalled()
+  expect(api.read).not.toHaveBeenCalled()
 })
 test('camera presets preserve the exact table revision and keep protected positions undeletable', async () => {
   const baseHash = 'a'.repeat(64)
@@ -263,5 +272,48 @@ test('preference changes are separate from device controls and require confirmat
   api.confirm.mockRejectedValueOnce('preference_unconfirmed')
   click('Confirm action')
   await screen.findByText(/Preference not confirmed/)
+  expect(api.confirm).toHaveBeenCalledOnce()
+})
+
+test('moving to a preset submits the same listed revision', async () => {
+  const baseHash = 'a'.repeat(64)
+  api.read.mockResolvedValue({ baseHash, presets: [{ index: 3, name: 'Shelf' }] })
+  await inspect('Camera', /Desk camera/)
+  click('List presets')
+  fireEvent.click(await find('Preview move'))
+  await confirm()
+  expect(api.preview).toHaveBeenCalledWith('camera_presets', {
+    did: camera.did,
+    op: 'goto',
+    index: 3,
+    baseHash,
+  })
+  expect(api.confirm).not.toHaveBeenCalled()
+})
+
+test('a failed preview preserves edits, punctuation and separate aliases', async () => {
+  api.read.mockResolvedValue({ devices: { [lamp.did]: { aliases: ['Lamp, left'] } }, groups: {} })
+  api.preview.mockRejectedValue('preview_rejected')
+  await inspect('Preferences')
+  fireEvent.change(await screen.findByDisplayValue('Lamp, left'), { target: { value: 'Lamp, left\n东，侧' } })
+  click('Preview aliases')
+  await screen.findByText(/Preview refused/)
+  expect(api.preview).toHaveBeenCalledWith('device_preferences', {
+    action: 'set_device',
+    did: lamp.did,
+    aliases: ['Lamp, left', '东，侧'],
+  })
+  click('Back')
+  expect(await screen.findByLabelText('One alias per line')).toHaveProperty('value', 'Lamp, left\n东，侧')
+  expect(api.confirm).not.toHaveBeenCalled()
+})
+test('reports an actual false readback as Off when a requested change did not take effect', async () => {
+  api.read.mockResolvedValue({ devices: [{ ...lamp, properties: [info] }] })
+  api.confirm.mockResolvedValue({ items: [{ status: 'mismatch', actual: false }] })
+  await inspect('Controls')
+  fireEvent.click(await find('On'))
+  click('Preview')
+  fireEvent.click(await confirm())
+  await screen.findByText(/Actual value: Off/)
   expect(api.confirm).toHaveBeenCalledOnce()
 })

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{Operations, array, decode, string};
 
-fn variable(name: &str, mut args: Value) -> Result<Intent> {
+pub(super) fn variable(name: &str, mut args: Value) -> Result<Intent> {
     let scope = string(&args, "scope")?.parse::<Scope>()?;
     let id = string(&args, "id")?.parse::<VariableId>()?;
     let edit = match name {

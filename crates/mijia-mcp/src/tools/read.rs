@@ -114,7 +114,12 @@ impl Operations {
                 .await?;
                 if args["withReadings"] == true {
                     let mut options = args.clone();
-                    options["refresh"] = json!(false);
+                    // The health pass already refreshed the roster. Also bypass the
+                    // measurement cache when the caller asked for fresh readings.
+                    if options["refresh"] == true {
+                        options["maxAgeSeconds"] = json!(0);
+                        options["refresh"] = json!(false);
+                    }
                     let data = active
                         .telemetry
                         .snapshot(inventory, &preferences, &options, false)

@@ -2,6 +2,7 @@ import type { Text } from './model'
 export type Data = Record<string, unknown>
 export type Supports = (name: string) => boolean
 export type Intent = (name: string, args: Data, summary: string) => void
+export const isCamera3Pro = (model?: string) => model === 'chuangmi.camera.061a01'
 export function healthReasons(t: Text): Record<string, string> {
   return {
     normal: t('正常检查', 'Standard checks'),

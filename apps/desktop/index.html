@@ -4,9 +4,22 @@
     <meta charset="UTF-8" />
     <link rel="icon" href="/mark.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/src/launch.css" />
     <title>Oh My Sage</title>
   </head>
   <body>
+    <div id="launch">
+      <div class="launch-lockup">
+        <img src="/mark.svg" alt="" />Oh My Sage<canvas aria-hidden="true"></canvas>
+      </div>
+      <div class="launch-detail">
+        <div class="boot-progress" aria-hidden="true"><div class="boot-progress-fill"></div></div>
+        <span role="status"></span
+        ><span class="boot-dots" aria-hidden="true"
+          ><span class="dot">.</span><span class="dot">.</span><span class="dot">.</span></span
+        >
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

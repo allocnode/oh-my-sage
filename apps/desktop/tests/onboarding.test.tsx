@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../src/App'
+import { Connections } from '../src/components/Library'
+import { version } from '../package.json'
 import { assistantKey, setupKey } from '../src/components/Welcome'
 import { native } from '../src/lib/native'
-import { offline, type Login, type Service } from '../src/lib/model'
+import { offline, type Login, type Probe, type Service } from '../src/lib/model'
 
 vi.mock('../src/lib/native')
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
@@ -36,6 +38,11 @@ const input = (name: string, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } })
 const heading = (name: string) => screen.findByRole('heading', { name })
 const signIn = () => heading('Sign in to Xiaomi Home')
+const ready = { status: 'ready', desktop: false, reuse: false }
+const desktop = { ...ready, desktop: true, reuse: true }
+const desktopSignIn = () => heading('NAS connected. Sign in to your hub again.')
+const reuse = 'Use the Xiaomi account on this computer'
+const authorized = { status: 'authorized', desktop: true, attempt: 'local-account', hubs: [hub] }
 const assistant = () => screen.findByRole('button', { name: 'Codex' })
 
 function open(saved?: 'local' | 'nas') {
@@ -72,7 +79,7 @@ beforeEach(() => {
   api.connectConfigured.mockResolvedValue(shared)
   api.pair.mockResolvedValue(shared)
   api.status.mockResolvedValue(offline)
-  api.login.mockResolvedValue({ status: 'cancelled' })
+  api.login.mockImplementation(async (op) => (op === 'options' ? ready : { status: 'cancelled' }))
   api.xiaomi.mockResolvedValue()
   api.agents.mockResolvedValue({
     cli: true,
@@ -121,39 +128,37 @@ test('local setup can defer sign-in and only persists the selected assistant, ne
   await signIn()
   expect(api.setupLocal).toHaveBeenCalledOnce()
   expect(localStorage.getItem(setupKey)).toBe('local')
+  await waitFor(() =>
+    expect(screen.getByRole('switch', { name: 'Launch at sign-in' })).toHaveProperty('disabled', false),
+  )
   fireEvent.click(screen.getByRole('switch', { name: 'Launch at sign-in' }))
   expect(api.startup).toHaveBeenLastCalledWith(true)
   await screen.findByRole('switch', { name: 'Launch at sign-in', checked: true })
   click('Sign in later')
   expect(await assistant()).toHaveProperty('ariaPressed', 'true')
-  const allow = screen.getByRole('switch', { name: 'Allow home data queries' })
-  expect(allow.getAttribute('aria-checked')).toBe('false')
-  fireEvent.click(allow)
+  expect(screen.queryByRole('switch')).toBeNull()
   click('Get started')
   await screen.findByLabelText('Message')
   expect(JSON.parse(localStorage.getItem(assistantKey)!)).toEqual({
     agent: 'codex',
     model: '',
   })
-  expect(api.login).not.toHaveBeenCalled()
+  expect(api.login.mock.calls).toEqual([['options']])
 })
 
-test('starting a new connection requires fresh consent even if the assistant was already authorized', async () => {
-  localStorage.setItem(setupKey, 'later')
+test('setup and model editing ask only for the assistant, without a home query switch', async () => {
+  api.setupLocal.mockResolvedValue({ ...local, connected: true })
   open()
-  click('Set up model')
-  await assistant()
-  fireEvent.click(screen.getByRole('switch', { name: 'Allow home data queries' }))
-  click('Apply')
-  click('Connect Xiaomi Home')
   await heading('Where should Oh My Sage run?')
   click(/Run locally/)
-  await signIn()
-  click('Sign in later')
   await assistant()
-  expect(screen.getByRole('switch', { name: 'Allow home data queries' }).getAttribute('aria-checked')).toBe(
-    'false',
-  )
+  expect(screen.queryByRole('switch')).toBeNull()
+  click('Get started')
+  await screen.findByLabelText('Message')
+  click('Codex')
+  await screen.findByRole('dialog', { name: 'Chat model' })
+  await screen.findByRole('button', { name: 'Codex', pressed: true })
+  expect(screen.queryByRole('switch')).toBeNull()
 })
 
 test('an expired QR attempt can switch to SMS, and a cancelled wait cannot select or bind a hub', async () => {
@@ -163,6 +168,7 @@ test('an expired QR attempt can switch to SMS, and a cancelled wait cannot selec
   })
   const second = { ...challenge, attempt: 'login-two', qr: challenge.qr + '2' }
   api.login.mockImplementation(async (op, attempt) => {
+    if (op === 'options') return ready
     if (op === 'cancel') return { status: 'cancelled' }
     if (op === 'wait') return attempt === challenge.attempt ? { status: 'expired' } : stale
     return api.login.mock.calls.some(([action]) => action === 'wait') ? second : challenge
@@ -189,6 +195,7 @@ test('an expired QR attempt can switch to SMS, and a cancelled wait cannot selec
 
 test('only an explicit confirmation binds the selected online hub, then reconnects and checks status', async () => {
   api.login
+    .mockResolvedValueOnce(ready)
     .mockResolvedValueOnce(challenge)
     .mockResolvedValueOnce({
       status: 'choose',
@@ -204,7 +211,7 @@ test('only an explicit confirmation binds the selected online hub, then reconnec
   expect(button(/Bedroom/)).toHaveProperty('disabled', true)
   expect(button('Connect hub')).toHaveProperty('disabled', true)
   click(/Kitchen/)
-  expect(api.login.mock.calls).toEqual([['begin'], ['wait', challenge.attempt]])
+  expect(api.login.mock.calls).toEqual([['options'], ['begin'], ['wait', challenge.attempt]])
   vi.useFakeTimers()
   await act(async () => {
     click('Connect hub')
@@ -218,15 +225,142 @@ test('only an explicit confirmation binds the selected online hub, then reconnec
 })
 
 test('a single available hub is never bound on sign-in alone', async () => {
-  api.login.mockResolvedValueOnce(challenge).mockResolvedValueOnce({ status: 'choose', hubs: [hub] })
+  api.login
+    .mockResolvedValueOnce(ready)
+    .mockResolvedValueOnce(challenge)
+    .mockResolvedValueOnce({ status: 'choose', hubs: [hub] })
   open('local')
   await signIn()
   click('Scan with Xiaomi Home')
   await heading('Choose your hub')
   click('Cancel')
   await signIn()
-  expect(api.login).toHaveBeenLastCalledWith('cancel', challenge.attempt)
+  expect(api.login.mock.calls.slice(-2)).toEqual([['cancel', challenge.attempt], ['options']])
   expect(api.login.mock.calls.map(([op]) => op)).not.toContain('bind')
+  expect(api.reopen).not.toHaveBeenCalled()
+})
+
+test('an older NAS can use the desktop account, but only after the user picks Connect hub', async () => {
+  api.restore.mockResolvedValue({ ...shared, connected: false })
+  api.login.mockResolvedValueOnce(desktop).mockResolvedValueOnce(authorized).mockResolvedValueOnce({
+    status: 'bound',
+    desktop: true,
+  })
+  api.status.mockResolvedValue(shared)
+  open('nas')
+  await desktopSignIn()
+  expect(api.login.mock.calls).toEqual([['options']])
+  expect(screen.queryByText(/Sign-in stays/)).toBeNull()
+  expect(screen.getByText(/one-time hub code/)).toBeTruthy()
+  click(reuse)
+  await heading('Choose your hub')
+  expect(api.login.mock.calls).toEqual([['options'], ['reuse']])
+  expect(api.status).not.toHaveBeenCalled()
+  click('Connect hub')
+  await assistant()
+  expect(api.login).toHaveBeenLastCalledWith('bind', authorized.attempt, hub.did)
+  expect(api.status).toHaveBeenCalledOnce()
+  expect(api.reopen).not.toHaveBeenCalled()
+  expect(api.xiaomi).not.toHaveBeenCalled()
+})
+
+test.each(['Scan with Xiaomi Home', 'Sign in by SMS'])(
+  'older NAS supports %s without restarting',
+  async (label) => {
+    api.restore.mockResolvedValue({ ...shared, connected: false })
+    api.login
+      .mockResolvedValueOnce({ ...desktop, reuse: false })
+      .mockResolvedValueOnce({ ...challenge, desktop: true })
+      .mockResolvedValueOnce({ ...authorized, attempt: challenge.attempt })
+      .mockResolvedValueOnce({ status: 'bound', desktop: true })
+    api.status.mockResolvedValue(shared)
+    open('nas')
+    await desktopSignIn()
+    expect(screen.queryByRole('button', { name: reuse })).toBeNull()
+    click(label)
+    await heading('Choose your hub')
+    expect(api.login.mock.calls).toEqual([['options'], ['begin'], ['wait', challenge.attempt]])
+    expect(api.xiaomi.mock.calls).toEqual(label.includes('SMS') ? [[challenge.qr]] : [])
+    click('Connect hub')
+    await assistant()
+    expect(api.login).toHaveBeenLastCalledWith('bind', challenge.attempt, hub.did)
+    expect(api.reopen).not.toHaveBeenCalled()
+  },
+)
+
+test.each(['hub_busy', 'legacy_signin_failed'])(
+  'a %s result lets the user recheck instead of sending another code',
+  async (code) => {
+    api.restore.mockResolvedValue({ ...shared, connected: false, responsive: false })
+    api.login.mockResolvedValueOnce(desktop).mockResolvedValueOnce(authorized).mockRejectedValueOnce(code)
+    api.status.mockResolvedValue(shared)
+    open('nas')
+    await desktopSignIn()
+    click(reuse)
+    await heading('Choose your hub')
+    click('Connect hub')
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Check again/i)
+    click('Check again')
+    await assistant()
+    expect(api.login.mock.calls.filter(([op]) => op === 'bind')).toHaveLength(1)
+    expect(api.reopen).not.toHaveBeenCalled()
+  },
+)
+
+test('a stale hub choice returns to a fresh sign-in instead of repeating an expired attempt', async () => {
+  api.restore.mockResolvedValue({ ...shared, connected: false, responsive: false })
+  api.login.mockImplementation(async (op) => {
+    if (op === 'options') return desktop
+    if (op === 'reuse') return authorized
+    if (op === 'bind') throw Error('expired')
+    return { status: 'cancelled' }
+  })
+  open('nas')
+  await desktopSignIn()
+  click(reuse)
+  await heading('Choose your hub')
+  click('Connect hub')
+  await desktopSignIn()
+  expect((await screen.findByRole('alert')).textContent).toContain('expired')
+  expect(api.login.mock.calls.slice(-2)).toEqual([['cancel', authorized.attempt], ['options']])
+  expect(api.reopen).not.toHaveBeenCalled()
+})
+
+test('an expired desktop account offers fresh sign-in without automatic retries', async () => {
+  api.restore.mockResolvedValue({ ...shared, connected: false })
+  api.login.mockResolvedValueOnce(desktop).mockRejectedValueOnce('expired')
+  open('nas')
+  await desktopSignIn()
+  click(reuse)
+  expect((await screen.findByRole('alert')).textContent).toContain('has expired')
+  expect(screen.queryByRole('button', { name: reuse })).toBeNull()
+  expect(button('Scan with Xiaomi Home')).toBeTruthy()
+  expect(button('Sign in by SMS')).toBeTruthy()
+  expect(api.login.mock.calls).toEqual([['options'], ['reuse']])
+})
+
+test('no hubs closes the temporary authorization and keeps other sign-in methods', async () => {
+  api.restore.mockResolvedValue({ ...shared, connected: false })
+  api.login.mockResolvedValueOnce(desktop).mockResolvedValueOnce({ ...authorized, hubs: [] })
+  open('nas')
+  await desktopSignIn()
+  click(reuse)
+  expect((await screen.findByRole('alert')).textContent).toContain('No supported hub')
+  expect(api.login).toHaveBeenLastCalledWith('cancel', authorized.attempt)
+  expect(button('Scan with Xiaomi Home')).toBeTruthy()
+})
+
+test('server-only sign-in can recheck the connection without opening an unsupported prompt', async () => {
+  api.restore.mockResolvedValue({ ...shared, connected: false })
+  api.login.mockRejectedValueOnce('setup_unsupported')
+  api.status.mockResolvedValue(shared)
+  open('nas')
+  expect((await screen.findByRole('alert')).textContent).toContain('sign-in on the server')
+  expect(screen.queryByRole('button', { name: 'Scan with Xiaomi Home' })).toBeNull()
+  expect(button('Sign in later')).toBeTruthy()
+  click('Check again')
+  await assistant()
+  expect(api.login.mock.calls).toEqual([['options']])
   expect(api.reopen).not.toHaveBeenCalled()
 })
 
@@ -480,6 +614,7 @@ test('manual Compose export can be cancelled and waits for a separate confirmati
   api.compose.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   await nasSetup()
   await method('Import Compose file')
+  expect(screen.getByText(/Import only for a new installation/)).toBeTruthy()
   expect(screen.queryByLabelText('NAS user with Docker access')).toBeNull()
   click('Save Compose file')
   await screen.findByRole('button', { name: 'Save Compose file' })
@@ -580,7 +715,7 @@ test.each(['stopped', 'paused'])('a %s login stops checking and leaves login to 
   vi.useRealTimers()
   await signIn()
   expect(api.status).toHaveBeenCalledOnce()
-  expect(api.login).not.toHaveBeenCalled()
+  expect(api.login.mock.calls).toEqual([['options']])
 })
 
 test('a slow hub can finish after the initial connection check times out', async () => {
@@ -612,23 +747,23 @@ test('a saved NAS recovers in the main window and a later disconnect cancels in-
   await act(async () => {
     open('nas')
   })
-  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  await act(async () => vi.advanceTimersByTimeAsync(20000))
   expect(button('Connection lost')).toBeTruthy()
-  await act(async () => vi.advanceTimersByTimeAsync(15000))
+  await act(async () => vi.advanceTimersByTimeAsync(8000))
   click('Home · Connected')
   api.status.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve
     }),
   )
-  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  await act(async () => vi.advanceTimersByTimeAsync(20000))
   await act(async () => {
     click('Disconnect')
   })
   await act(async () => {
     finish(ready)
   })
-  await act(async () => vi.advanceTimersByTimeAsync(60000))
+  await act(async () => vi.advanceTimersByTimeAsync(20000))
   vi.useRealTimers()
   expect(button('Start setup')).toBeTruthy()
   expect(api.status).toHaveBeenCalledTimes(3)
@@ -696,4 +831,280 @@ test('host verification failure stops before deploy and going back discards the 
   await heading('Verify this NAS')
   expect(api.fingerprint).toHaveBeenLastCalledWith('192.168.1.15', 22)
   expect(screen.getByLabelText('NAS password')).toHaveProperty('value', '')
+})
+
+async function openServices() {
+  open('nas')
+  await screen.findByLabelText('Message')
+  click('Services & agents')
+  await heading('Services & agents')
+  expect(api.login).not.toHaveBeenCalled()
+}
+
+test('an older shared service gives the exact password route and copies just its address', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  api.login.mockRejectedValue('setup_unsupported')
+  await openServices()
+  expect(document.querySelector('.build')?.textContent).toBe(version)
+  click('Pair another computer')
+  await screen.findByText('This service does not support pairing codes.')
+  expect(screen.getByText(/Connect manually or Use another service/).textContent).toContain('access password')
+  expect(screen.queryByText(/Check connection and permissions/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  click('Copy address')
+  expect(writeText.mock.calls).toEqual([[host + ':13790']])
+  expect(api.login.mock.calls).toEqual([['invite']])
+  expect(api.disconnect).not.toHaveBeenCalled()
+  expect(localStorage.getItem(setupKey)).toBe('nas')
+})
+
+test.each([
+  ['invite_disabled', 'Pairing is turned off', false],
+  ['invite_unauthorized', 'cannot issue pairing codes', false],
+  ['invite_busy', 'service is busy', true],
+  ['unavailable', 'Could not get a code', true],
+  ['invalid_response', 'Could not get a code', true],
+] as const)(
+  'pairing %s gives specific guidance without losing the saved connection',
+  async (reason, text, retry) => {
+    api.login.mockRejectedValueOnce(Error(reason))
+    await openServices()
+    click('Pair another computer')
+    await screen.findByText(new RegExp(text))
+    expect(!!screen.queryByRole('button', { name: 'Retry' })).toBe(retry)
+    if (retry) {
+      api.login.mockResolvedValueOnce({ status: 'ok', code: 'next-code', expiresIn: 300 })
+      click('Retry')
+      await screen.findByText('next-code')
+    }
+    expect(api.disconnect).not.toHaveBeenCalled()
+    expect(localStorage.getItem(setupKey)).toBe('nas')
+  },
+)
+
+test('new codes replace earlier timers, expire on time and clear even if regeneration fails', async () => {
+  api.login
+    .mockResolvedValueOnce({ status: 'ok', code: 'first-code', expiresIn: 300 })
+    .mockResolvedValueOnce({ status: 'ok', code: 'second-code', expiresIn: 90 })
+    .mockResolvedValueOnce({ status: 'ok', code: 'third-code', expiresIn: 300 })
+    .mockRejectedValueOnce('invite_busy')
+  await openServices()
+  vi.useFakeTimers()
+  const issue = async (label = 'Get a new code') => {
+    await act(async () => {
+      click(label)
+    })
+  }
+  await issue('Pair another computer')
+  screen.getByText('first-code')
+  act(() => vi.advanceTimersByTime(295000))
+  await issue()
+  expect(screen.queryByText('first-code')).toBeNull()
+  act(() => vi.advanceTimersByTime(5000))
+  screen.getByText('second-code')
+  act(() => vi.advanceTimersByTime(85000))
+  expect(screen.queryByText('second-code')).toBeNull()
+  screen.getByText('This pairing code has expired.')
+  await issue()
+  screen.getByText('third-code')
+  await issue()
+  expect(screen.queryByText('third-code')).toBeNull()
+  screen.getByText(/service is busy/)
+})
+
+test('loopback is not shared, and switching services discards a pending invitation', async () => {
+  const view = (url: string) => (
+    <Connections
+      t={(_, en) => en}
+      s={{ ...shared, endpoint: url }}
+      update={vi.fn()}
+      setup={vi.fn()}
+      model={vi.fn()}
+      locked={false}
+    />
+  )
+  const page = render(view('http://127.0.0.1:3790/mcp'))
+  await screen.findByText(/only works on this computer/)
+  expect(screen.queryByRole('button', { name: 'Pair another computer' })).toBeNull()
+  let resolve!: (r: Login) => void
+  api.login.mockReturnValueOnce(
+    new Promise<Login>((done) => {
+      resolve = done
+    }),
+  )
+  page.rerender(view(endpoint))
+  click('Pair another computer')
+  expect(screen.queryByRole('button', { name: 'Pair another computer' })).toBeNull()
+  page.rerender(view('https://nas.example/mcp'))
+  await act(async () => {
+    resolve({ status: 'ok', code: 'stale-code', expiresIn: 300 })
+  })
+  expect(screen.queryByText('stale-code')).toBeNull()
+  api.login.mockRejectedValueOnce('setup_unsupported')
+  click('Pair another computer')
+  await screen.findByText('https://nas.example')
+})
+
+const installed: Probe = {
+  arch: 'amd64',
+  docker: '27',
+  compose: '2',
+  port: 15432,
+  imageReady: true,
+  project: 'oms-123456789abcdef0',
+  existing: true,
+  kind: 'managed',
+  version: '0.8.0',
+  targetVersion: '0.8.0',
+}
+
+async function inspectNas() {
+  await nasSetup()
+  input('NAS user with Docker access', 'installer')
+  click('Check connection')
+  await heading('Verify this NAS')
+  input('NAS password', 'fixture-password')
+  click('Trust and check')
+}
+
+test.each([
+  ['custom', '1.1.0-custom-amd64', /custom build/],
+  ['external', '0.7.0', /original installation method/],
+  ['managed', '0.9.0', /newer version/],
+] as const)('a %s NAS service (%s) offers only a password connection', async (kind, current, hint) => {
+  api.probe.mockResolvedValueOnce({ ...installed, kind, version: current })
+  await inspectNas()
+  await heading('Existing service found')
+  expect(screen.getByText(hint)).toBeTruthy()
+  expect(screen.getByText('Oh My Sage ' + current)).toBeTruthy()
+  expect(screen.getByText(host + ':15432')).toBeTruthy()
+  expect(screen.queryByText(/oms-|Will download the service image/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /Upgrade|Reinstall|Install service/ })).toBeNull()
+  click('Connect to this service')
+  expect(await screen.findByLabelText(addressLabel)).toHaveProperty('value', host + ':15432')
+  expect(screen.getByLabelText(access)).toHaveProperty('value', '')
+  expect(api.install).not.toHaveBeenCalled()
+  expect(api.maintain).not.toHaveBeenCalled()
+  expect(api.connect).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['repair', '0.8.0', 'Reinstall'],
+  ['upgrade', '0.7.0', 'Upgrade'],
+] as const)('%s only runs when selected and returns to password entry', async (action, current, label) => {
+  api.probe.mockResolvedValueOnce({ ...installed, version: current, action })
+  const updated = 'http://' + host + ':15432/mcp'
+  api.maintain.mockResolvedValueOnce({ endpoint: updated })
+  await inspectNas()
+  await heading('Existing service found')
+  expect(screen.getByText('Oh My Sage ' + current)).toBeTruthy()
+  if (action === 'upgrade') expect(screen.getByText(/Available update 0.8.0/)).toBeTruthy()
+  expect(button('Connect to this service')).toBeTruthy()
+  expect(button(label)).toHaveProperty('type', 'button')
+  expect(screen.queryByRole('button', { name: 'Install service' })).toBeNull()
+  expect(api.maintain).not.toHaveBeenCalled()
+  click(label)
+  expect(await screen.findByLabelText(addressLabel)).toHaveProperty('value', updated)
+  expect(api.maintain.mock.calls).toEqual([
+    [{ ...api.probe.mock.calls[0][0], project: installed.project, expectedPort: installed.port }],
+  ])
+  expect(screen.getByLabelText(access)).toHaveProperty('value', '')
+  expect(api.connect).not.toHaveBeenCalled()
+  expect(api.install).not.toHaveBeenCalled()
+  expect(api.pair).not.toHaveBeenCalled()
+  expect(api.remember).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['nas_rollback', /original version has been restored/],
+  ['nas_recovery', /container manager/],
+  ['nas_plan_changed', /service on your NAS changed/],
+  ['nas_maintenance', /Could not confirm installation/],
+] as const)('%s discards the stale plan and rechecks before any retry', async (reason, hint) => {
+  api.probe
+    .mockResolvedValueOnce({ ...installed, action: 'repair' })
+    .mockResolvedValueOnce({ ...installed, kind: 'external' })
+  api.maintain.mockRejectedValueOnce(reason)
+  await inspectNas()
+  await heading('Existing service found')
+  click('Reinstall')
+  expect((await screen.findByRole('alert')).textContent).toMatch(hint)
+  expect(screen.queryByRole('button', { name: 'Reinstall' })).toBeNull()
+  click('Trust and check')
+  await heading('Existing service found')
+  expect(screen.queryByRole('alert')).toBeNull()
+  click('Connect to this service')
+  expect(await screen.findByLabelText(addressLabel)).toHaveProperty('value', host + ':15432')
+  expect(api.maintain).toHaveBeenCalledOnce()
+  expect(api.probe.mock.calls[1][0]).not.toHaveProperty('project')
+  expect(api.install).not.toHaveBeenCalled()
+})
+
+test('multiple services return to address selection without installing or connecting', async () => {
+  api.probe.mockRejectedValueOnce('nas_ambiguous')
+  await inspectNas()
+  expect((await screen.findByRole('alert')).textContent).toContain('Multiple Oh My Sage services')
+  await heading('Where should Oh My Sage run?')
+  expect(api.install).not.toHaveBeenCalled()
+  expect(api.maintain).not.toHaveBeenCalled()
+  expect(api.connect).not.toHaveBeenCalled()
+})
+
+test('slow saved restoration can finish after opening the workspace without a duplicate login', async () => {
+  vi.useFakeTimers()
+  let finish!: (v: Service) => void
+  api.restore.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  open('nas')
+  await act(() => vi.advanceTimersByTimeAsync(5600))
+  click('Open workspace')
+  expect(screen.getByLabelText('Message')).toBeTruthy()
+  expect(button('Restoring connection')).toBeTruthy()
+  await act(async () => {
+    finish(shared)
+  })
+  expect(button('Home · Connected')).toBeTruthy()
+  expect(api.restore).toHaveBeenCalledOnce()
+  expect(api.login).not.toHaveBeenCalled()
+  expect(localStorage.getItem(setupKey)).toBe('nas')
+})
+
+test('managed service recovery has a retry, and intentional stop takes precedence over old updates', async () => {
+  const online = { ...local, managed: true, connected: true, endpoint: 'http://127.0.0.1:31981/mcp' }
+  api.setupLocal.mockResolvedValue(online)
+  api.restart.mockResolvedValue(online)
+  api.disconnect.mockResolvedValue(offline)
+  open('local')
+  await screen.findByLabelText('Message')
+  const publish = api.watchWorker.mock.calls[0][0]
+  click('Services & agents')
+  await act(async () => publish({ state: 'recovering', attempt: 1 }))
+  expect(button('Restart')).toHaveProperty('disabled', true)
+  expect(screen.getByText(/Recovery attempt 1/)).toBeTruthy()
+  await act(async () => publish({ state: 'running', attempt: 1, service: online }))
+  expect(button('Local · Connected')).toBeTruthy()
+  await act(async () => publish({ state: 'failed', attempt: 3 }))
+  click('Restart')
+  await screen.findByRole('button', { name: 'Local · Connected' })
+  expect(api.restart).toHaveBeenCalledOnce()
+  click('Stop local service')
+  await screen.findByRole('button', { name: 'Start setup' })
+  await act(async () => publish({ state: 'running', attempt: 2, service: online }))
+  expect(button('Start setup')).toBeTruthy()
+  expect(localStorage.getItem(setupKey)).toBe('later')
+})
+
+test('the NAS connection ignores local worker events and has no restart action', async () => {
+  open('nas')
+  await screen.findByLabelText('Message')
+  click('Services & agents')
+  await act(async () => api.watchWorker.mock.calls[0][0]({ state: 'failed', attempt: 3 }))
+  expect(button('Home · Connected')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+  expect(api.restart).not.toHaveBeenCalled()
 })

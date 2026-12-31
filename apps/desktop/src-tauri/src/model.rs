@@ -76,6 +76,16 @@ fn valid_name(model: &str) -> bool {
     !model.trim().is_empty() && model.len() <= 512 && !model.chars().any(char::is_control)
 }
 
+#[tauri::command]
+pub fn validate_model(base_url: String, model: String, api_key: String) -> Reply<()> {
+    if !valid_name(&model) {
+        return Err("invalid_model");
+    }
+    endpoint(&base_url, &["chat", "completions"])?;
+    service::validate_token(Some(api_key))?;
+    Ok(())
+}
+
 fn valid_parameters(data: &Value) -> bool {
     let in_range = |key: &str, max: f64| {
         data.get(key)

@@ -558,7 +558,7 @@ impl<'a> Engine<'a> {
         self.settle(true)
     }
 
-    fn change_property(&mut self, event: &Value) -> Result<()> {
+    fn change_property(&mut self, event: &Value, validate_only: bool) -> Result<()> {
         let key = address(event, "piid").ok_or(msg("属性地址无效", "invalid property address"))?;
         let value = &event["value"];
         if !scalar(value) && !value.is_null() {
@@ -571,7 +571,7 @@ impl<'a> Engine<'a> {
             .get("baseline")
             .map_or(Some(false), Value::as_bool)
             .ok_or(msg("baseline 必须为布尔值", "baseline must be boolean"))?;
-        if self.devices.get(&key).is_some_and(|v| same_value(v, value)) {
+        if validate_only || self.devices.get(&key).is_some_and(|v| same_value(v, value)) {
             return Ok(());
         }
         if value.is_null() {
@@ -604,7 +604,7 @@ impl<'a> Engine<'a> {
         self.settle(!report_only)
     }
 
-    fn device_event(&mut self, event: &Value) -> Result<()> {
+    fn device_event(&mut self, event: &Value, validate_only: bool) -> Result<()> {
         let address_key =
             address(event, "eiid").ok_or(msg("设备事件地址无效", "invalid event address"))?;
         let mut values = BTreeMap::new();
@@ -621,6 +621,9 @@ impl<'a> Engine<'a> {
                     );
                 }
             }
+        }
+        if validate_only {
+            return Ok(());
         }
         self.charge(self.net.cards.len())?;
         for (i, n) in self.net.cards.iter().enumerate() {
@@ -685,7 +688,7 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn input(&mut self, event: &Value) -> Result<()> {
+    fn input(&mut self, event: &Value, validate_only: bool) -> Result<()> {
         if let Some(v) = event.get("online") {
             if event
                 .as_object()
@@ -699,9 +702,13 @@ impl<'a> Engine<'a> {
                 "请指定设备 did，或用 * 表示中枢",
                 "missing did or * for hub",
             ))?;
-            if v.as_bool()
-                .ok_or(msg("online 必须为布尔值", "online must be boolean"))?
-            {
+            let online = v
+                .as_bool()
+                .ok_or(msg("online 必须为布尔值", "online must be boolean"))?;
+            if validate_only {
+                return Ok(());
+            }
+            if online {
                 self.offline.remove(did);
             } else {
                 self.offline.insert(did.into());
@@ -731,11 +738,10 @@ impl<'a> Engine<'a> {
             )
             .into());
         }
-        if let Some(did) = short(&event["did"])
-            && (self.offline.contains(did) || self.offline.contains("*"))
-        {
-            return Ok(());
-        }
+        // Skipped events still need a valid address, payload and source.
+        let validate_only = validate_only
+            || short(&event["did"])
+                .is_some_and(|did| self.offline.contains(did) || self.offline.contains("*"));
         if let Some(v) = event.get("node") {
             let name = v.as_str().ok_or(msg(
                 "请提供事件来源卡片 ID",
@@ -755,6 +761,9 @@ impl<'a> Engine<'a> {
                 )
                 .into());
             }
+            if validate_only {
+                return Ok(());
+            }
             if let Some(d) = short(&node["props"]["did"])
                 && (self.offline.contains(d) || self.offline.contains("*"))
             {
@@ -770,14 +779,17 @@ impl<'a> Engine<'a> {
             if !scalar(v) {
                 return Err(msg("变量值无效", "invalid variable value").into());
             }
+            if validate_only {
+                return Ok(());
+            }
             let old = self.vars.insert(key.clone(), v.clone());
             self.pending.insert(key, old);
             return Ok(());
         }
         if event.get("eiid").is_some() {
-            self.device_event(event)
+            self.device_event(event, validate_only)
         } else {
-            self.change_property(event)
+            self.change_property(event, validate_only)
         }
     }
 
@@ -999,6 +1011,9 @@ impl<'a> Engine<'a> {
 
     fn run(mut self, disabled: bool) -> Result<Value> {
         if disabled {
+            for event in self.events {
+                self.input(event, true)?;
+            }
             self.jobs.clear();
         } else {
             self.bootstrap()?
@@ -1011,7 +1026,7 @@ impl<'a> Engine<'a> {
             self.at = at;
             self.charge(1)?;
             match job {
-                Source::Event(k) => self.input(&self.events[k])?,
+                Source::Event(k) => self.input(&self.events[k], false)?,
                 Source::Range(i) => {
                     let state = self.clock.range(&self.net.cards[i]["props"], at);
                     if state.is_none() {

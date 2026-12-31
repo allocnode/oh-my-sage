@@ -162,6 +162,7 @@ impl HistoryQuery {
 pub struct ArchivedHistory {
     pub points: Vec<ArchivedPoint>,
     pub retention_limited: bool,
+    pub event_gap_at: Option<u64>,
     pub days: u32,
     pub max_rows: u32,
 }
@@ -190,6 +191,9 @@ struct Store {
     evicted: Option<u64>,
     invalidated: BTreeMap<Port, u64>,
     revision: u64,
+    // A concurrent write affects only observations for its own device.
+    writes: BTreeMap<String, (u64, u64)>,
+    revision_floor: u64,
     online: BTreeMap<String, VecDeque<(u64, bool)>>,
     snapshots: VecDeque<(String, Arc<Snapshot>)>,
 }
@@ -506,12 +510,10 @@ impl Samples {
         let Ok(mut db) = self.inner.lock() else {
             return false;
         };
-        if db.revision != revision
-            || (point.observed.is_some()
-                && db
-                    .invalidated
-                    .get(&port)
-                    .is_some_and(|at| point.time() <= *at))
+        if revision < db.revision_floor
+            || db.writes.get(did).is_some_and(|&(changed, at)| {
+                revision < changed || (point.observed.is_some() && point.time() <= at)
+            })
         {
             return false;
         }
@@ -549,7 +551,14 @@ impl Samples {
     /// Controls invalidate cached state without erasing historical observations.
     pub(crate) fn invalidate_device(&self, did: &str, now: u64) {
         if let Ok(mut db) = self.inner.lock() {
-            db.revision = db.revision.wrapping_add(1);
+            let revision = db.revision.saturating_add(1);
+            db.revision = revision;
+            if db.writes.len() >= MAX_DEVICES && !db.writes.contains_key(did) {
+                // Keep memory bounded and conservatively retire old in-flight reads.
+                db.revision_floor = revision;
+                db.writes.clear();
+            }
+            db.writes.insert(did.to_owned(), (revision, now));
             let Store {
                 series,
                 invalidated,
@@ -764,6 +773,7 @@ impl Samples {
             "session_observations"
         };
         let mut retention = Value::Null;
+        let gap = archived.as_ref().and_then(|a| a.event_gap_at);
         if let Some(archived) = archived {
             retention_limited |= archived.retention_limited;
             retention = json!({"days":archived.days,"maxRows":archived.max_rows,
@@ -859,6 +869,10 @@ impl Samples {
             "complete":!points.is_empty() && !truncated && !retention_limited && failures==0,
             "truncated":truncated,"readings":readings,"properties":properties
         });
+        if let Some(at) = gap {
+            result["eventGapAt"] = json!(at);
+            result["complete"] = json!(false);
+        }
         if let Some(v) = grouped {
             result["buckets"] = v;
         }
@@ -1239,6 +1253,7 @@ mod persistence_tests {
                 .map(|n| ArchivedPoint::from_reading(&reading(80 * DAY + n * MINUTE)).unwrap())
                 .collect(),
             retention_limited: false,
+            event_gap_at: None,
             days: 90,
             max_rows: 10000,
         };
@@ -1280,6 +1295,7 @@ mod persistence_tests {
                 ArchivedPoint::from_reading(&reading(20)).unwrap(),
             ],
             retention_limited: false,
+            event_gap_at: None,
             days: 30,
             max_rows: 12_000,
         };
@@ -1288,6 +1304,10 @@ mod persistence_tests {
         assert!(db.latest("lamp", 2, 1).is_some());
         db.invalidate_device("lamp", 25);
         assert!(!db.observe_at(&reading(26), old_revision));
+        let mut other = reading(26);
+        other["did"] = json!("sensor");
+        assert!(db.observe_at(&other, old_revision));
+        assert!(db.latest("sensor", 2, 1).is_some());
         assert!(db.latest("lamp", 2, 1).is_none());
         let report = db.with_archive(&q, Some(archived)).unwrap();
         assert_eq!(report["total"], 2);

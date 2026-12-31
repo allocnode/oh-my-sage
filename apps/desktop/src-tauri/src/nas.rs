@@ -1,10 +1,11 @@
 //! The compose template is shared by manual export and the SSH installer.
 //! Neither path sends SSH credentials, a reusable bearer token or a host
-//! directory into Docker. All resources belong to a fresh random project.
+//! directory into Docker. Existing installations retain their own volumes.
 #[path = "nas_ssh.rs"]
 mod ssh;
 
 use crate::Reply;
+use semver::Version;
 use serde_json::{Value, json};
 use std::{net::Ipv4Addr, time::Duration};
 use uuid::Uuid;
@@ -16,8 +17,27 @@ pub use ssh::askpass;
 const TEMPLATE: &str = include_str!("../../../../deploy/desktop/compose.yml");
 const PROBE: &str = include_str!("../../../../deploy/desktop/probe.sh");
 const INSTALL: &str = include_str!("../../../../deploy/desktop/install.sh");
+const COMPOSE: &str = include_str!("../../../../deploy/desktop/compose.sh");
+const MAINTAIN: &str = include_str!("../../../../deploy/desktop/maintain.sh");
 const INVALID: &str = "nas_invalid";
+const CHANGED: &str = "nas_plan_changed";
+const RESUME: &str = "nas_resume";
 const BAD_REPLY: &str = "nas_invalid_response";
+
+fn probe_script() -> String {
+    PROBE
+        .replace("@SAGE_TEMPLATE@", TEMPLATE.trim_end())
+        .replace('\r', "")
+}
+
+fn mutation(body: &str) -> String {
+    // Serialize the inventory check and change across two desktop clients.
+    let lock = r#"if command -v flock >/dev/null 2>&1; then
+  exec 9<"$HOME" || exit 1
+  flock -n 9 || { echo SAGE_ERROR nas_busy; exit 1; }
+fi"#;
+    format!("{lock}\n{}\n{COMPOSE}\n{body}", probe_script()).replace('\r', "")
+}
 
 fn address(host: &str) -> Reply<Ipv4Addr> {
     host.parse::<Ipv4Addr>()
@@ -50,11 +70,27 @@ impl Plan {
             .replace("@PAIR@", &self.pair.to_string())
     }
 
-    fn script(&self) -> Zeroizing<String> {
-        let body = INSTALL
-            .replace("@PROJECT@", &self.project)
-            .replace("@YAML@", self.yaml("$port").trim_end());
-        Zeroizing::new(format!("{PROBE}\n{body}").replace('\r', ""))
+    fn script(&self, port: u16, resume: bool) -> Zeroizing<String> {
+        let body = if resume {
+            // A failed transport may have left a running project behind.
+            // Never send YAML or any mutating command on this path.
+            format!(
+                r#"project='{}'
+[ "$existing" = "$project" ] && [ "$port" = '{port}' ] || fail nas_resume
+check_health"#,
+                self.project
+            )
+        } else {
+            INSTALL
+                .replace("@PROJECT@", &self.project)
+                .replace("@PORT@", &port.to_string())
+                .replace("@YAML@", self.yaml(&port.to_string()).trim_end())
+        };
+        Zeroizing::new(if resume {
+            format!("{}\n{body}", probe_script())
+        } else {
+            mutation(&body)
+        })
     }
 
     fn receipt(&self, port: u16) -> Value {
@@ -65,9 +101,10 @@ impl Plan {
         })
     }
 
-    fn installed(&self, stdout: &str) -> Reply<Value> {
-        let status = probe(stdout)?;
-        let port = status["port"].as_u64().ok_or(BAD_REPLY)? as u16;
+    fn installed(&self, stdout: &str, port: u16) -> Reply<Value> {
+        if probe(stdout)?["port"] != port {
+            return Err(BAD_REPLY);
+        }
         let expected = format!("SAGE_READY {} {port}", self.project);
         if stdout.lines().last() != Some(&expected) {
             return Err(BAD_REPLY);
@@ -101,9 +138,18 @@ fn failure(stdout: &str) -> &'static str {
         Some("nas_ports") => "nas_ports",
         Some("nas_conflict") => "nas_conflict",
         Some("nas_pull") => "nas_pull",
+        Some("nas_existing") => "nas_existing",
+        Some("nas_ambiguous") => "nas_ambiguous",
+        Some("nas_busy") => "nas_busy",
+        Some("nas_rollback") => "nas_rollback",
+        Some("nas_recovery") => "nas_recovery",
+        Some("nas_maintenance") => "nas_maintenance",
+        Some(CHANGED) => CHANGED,
+        Some(RESUME) => RESUME,
         Some("nas_compose") => "nas_compose",
         Some("nas_start") => "nas_start",
         Some("nas_health") => "nas_health",
+        _ if stdout.lines().any(|s| s.starts_with("SAGE_PROBE ")) => RESUME,
         _ => "nas_ssh",
     }
 }
@@ -131,12 +177,220 @@ fn probe(stdout: &str) -> Reply<Value> {
     {
         return Err(BAD_REPLY);
     }
+    let mut projects = stdout
+        .lines()
+        .filter_map(|s| s.strip_prefix("SAGE_EXISTING "));
+    let project = projects.next();
+    if projects.next().is_some()
+        || project.is_some_and(|s| {
+            s != "oh-my-sage-mcp"
+                && !s
+                    .strip_prefix("oms-")
+                    .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+    {
+        return Err(BAD_REPLY);
+    }
     let port = port
         .parse::<u16>()
         .ok()
-        .filter(|v| matches!(v, 3790 | 13790..=13853))
+        .filter(|v| matches!(v, 3790 | 13790..=13853) || project.is_some() && *v >= 1024)
         .ok_or(BAD_REPLY)?;
-    Ok(json!({"arch":arch,"compose":compose,"docker":docker,"imageReady":*cached=="1","port":port}))
+    let mut data = json!({"arch":arch,"compose":compose,"docker":docker,"imageReady":*cached=="1","port":port,
+        "project":project,"existing":project.is_some(), "targetVersion":env!("CARGO_PKG_VERSION")});
+    let mut records = stdout
+        .lines()
+        .filter_map(|v| v.strip_prefix("SAGE_INSTANCE "));
+    let Some(line) = records.next() else {
+        return if project.is_some() {
+            Err(BAD_REPLY)
+        } else {
+            Ok(data)
+        };
+    };
+    let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
+    let [kind, version, id] = fields.as_slice() else {
+        return Err(BAD_REPLY);
+    };
+    if records.next().is_some()
+        || project.is_none()
+        || !matches!(*kind, "custom" | "external" | "managed")
+        || id.len() != 12
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        || version.len() > 100
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+    {
+        return Err(BAD_REPLY);
+    }
+    data["kind"] = json!(kind);
+    if *version != "-" {
+        data["version"] = json!(version);
+    }
+    if *kind == "managed" {
+        if project == Some("oh-my-sage-mcp") {
+            return Err(BAD_REPLY);
+        }
+        let from = Version::parse(version).map_err(|_| BAD_REPLY)?;
+        let to = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| BAD_REPLY)?;
+        if from <= to {
+            data["action"] = json!(if from == to { "repair" } else { "upgrade" });
+            data["instance"] = json!(id);
+        }
+    }
+    Ok(data)
+}
+
+enum Operation {
+    Install {
+        plan: Plan,
+        submitted: bool,
+    },
+    Maintain {
+        project: String,
+        version: String,
+        instance: String,
+    },
+}
+
+struct Pending {
+    identity: (String, u16, String, String),
+    operation: Operation,
+    port: u16,
+}
+static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
+
+impl Pending {
+    fn stage(slot: &mut Option<Self>, target: &Target, mut info: Value) -> Reply<Value> {
+        let identity = target.identity();
+        let port = info["port"].as_u64().ok_or(BAD_REPLY)? as u16;
+        if let Some(prior) = slot.as_ref().filter(|v| v.identity == identity)
+            && let Operation::Install {
+                plan,
+                submitted: true,
+            } = &prior.operation
+            && (info["project"].is_null()
+                || (info["project"] == plan.project && port == prior.port))
+        {
+            info["project"] = json!(plan.project);
+            info["port"] = json!(prior.port);
+            info["existing"] = json!(false);
+            info["resume"] = json!(true);
+            let record = info.as_object_mut().ok_or(BAD_REPLY)?;
+            record.remove("action");
+            record.remove("instance");
+            return Ok(info);
+        }
+        let operation = if info["existing"] == true {
+            let Some(instance) = info.as_object_mut().and_then(|obj| obj.remove("instance")) else {
+                *slot = None;
+                return Ok(info);
+            };
+            Operation::Maintain {
+                project: info["project"].as_str().ok_or(BAD_REPLY)?.to_owned(),
+                version: info["version"].as_str().ok_or(BAD_REPLY)?.to_owned(),
+                instance: instance.as_str().ok_or(BAD_REPLY)?.to_owned(),
+            }
+        } else {
+            let plan = Plan::new(address(&target.host)?);
+            info["project"] = json!(plan.project);
+            Operation::Install {
+                plan,
+                submitted: false,
+            }
+        };
+        *slot = Some(Self {
+            identity,
+            operation,
+            port,
+        });
+        Ok(info)
+    }
+
+    fn verify(&self, target: &Target, project: &str) -> Reply<()> {
+        if target.project.as_deref() != Some(project)
+            || target.expected_port != Some(self.port)
+            || target.identity() != self.identity
+        {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+
+    fn maintain(
+        self,
+        target: Target,
+        send: impl FnOnce(&Target, &[u8], Duration) -> Reply<String>,
+    ) -> Reply<Value> {
+        let Operation::Maintain {
+            project,
+            version,
+            instance,
+        } = &self.operation
+        else {
+            return Err(CHANGED);
+        };
+        self.verify(&target, project)?;
+        let script = mutation(
+            &MAINTAIN
+                .replace("@PROJECT@", project)
+                .replace("@VERSION@", version)
+                .replace("@ID@", instance)
+                .replace("@PORT@", &self.port.to_string()),
+        );
+        let output =
+            send(&target, script.as_bytes(), Duration::from_secs(540)).map_err(|error| {
+                if error == RESUME {
+                    "nas_maintenance"
+                } else {
+                    error
+                }
+            })?;
+        let expected = format!("SAGE_MAINTAINED {project} {}", self.port);
+        let before = probe(&output)?;
+        if output.lines().last() != Some(expected.as_str())
+            || before["instance"] != *instance
+            || before["version"] != *version
+            || before["project"] != *project
+            || before["port"] != self.port
+        {
+            return Err("nas_maintenance");
+        }
+        let host = address(&target.host)?;
+        Ok(json!({"endpoint":format!("http://{host}:{}/mcp",self.port)}))
+    }
+
+    fn run(
+        &mut self,
+        target: Target,
+        send: impl FnOnce(&Target, &[u8], Duration) -> Reply<String>,
+    ) -> Reply<Value> {
+        let Operation::Install { plan, .. } = &self.operation else {
+            return Err(CHANGED);
+        };
+        self.verify(&target, &plan.project)?;
+        let Operation::Install { plan, submitted } = &mut self.operation else {
+            return Err(CHANGED);
+        };
+        let script = plan.script(self.port, *submitted);
+        let result = send(
+            &target,
+            script.as_bytes(),
+            Duration::from_secs(if *submitted { 100 } else { 420 }),
+        );
+        match result {
+            Err("nas_health" | "nas_start" | RESUME) => {
+                *submitted = true;
+                Err(RESUME)
+            }
+            Err(error) => Err(error),
+            Ok(stdout) => {
+                *submitted = true;
+                plan.installed(&stdout, self.port).map_err(|_| RESUME)
+            }
+        }
+    }
 }
 
 async fn task(f: impl FnOnce() -> Reply<Value> + Send + 'static) -> Reply<Value> {
@@ -158,12 +412,9 @@ pub async fn nas_fingerprint(host: String, port: u16) -> Reply<Value> {
 #[tauri::command]
 pub async fn nas_probe(target: Target) -> Reply<Value> {
     task(move || {
-        let stdout = ssh::execute(
-            target,
-            PROBE.replace('\r', "").as_bytes(),
-            Duration::from_secs(35),
-        )?;
-        probe(&stdout)
+        let stdout = ssh::execute(&target, probe_script().as_bytes(), Duration::from_secs(35))?;
+        let mut pending = PENDING.lock().map_err(|_| "nas_busy")?;
+        Pending::stage(&mut pending, &target, probe(&stdout)?)
     })
     .await
 }
@@ -171,9 +422,21 @@ pub async fn nas_probe(target: Target) -> Reply<Value> {
 #[tauri::command]
 pub async fn nas_install(target: Target) -> Reply<Value> {
     task(move || {
-        let plan = Plan::new(address(&target.host)?);
-        let stdout = ssh::execute(target, plan.script().as_bytes(), Duration::from_secs(420))?;
-        plan.installed(&stdout)
+        let mut pending = PENDING.lock().map_err(|_| "nas_busy")?;
+        pending.as_mut().ok_or(CHANGED)?.run(target, ssh::execute)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn nas_maintain(target: Target) -> Reply<Value> {
+    task(move || {
+        let pending = PENDING
+            .lock()
+            .map_err(|_| "nas_busy")?
+            .take()
+            .ok_or(CHANGED)?;
+        pending.maintain(target, ssh::execute)
     })
     .await
 }
@@ -225,7 +488,7 @@ mod tests {
     #[test]
     fn ssh_and_export_have_identical_settings() {
         let plan = Plan::new(Ipv4Addr::new(172, 16, 3, 4));
-        let script = plan.script();
+        let script = plan.script(13792, false);
         assert!(!script.contains('\r'));
         assert!(script.contains("up -d --no-build --no-recreate"));
         assert!(script.contains("docker image inspect"));
@@ -233,11 +496,7 @@ mod tests {
             "image='ghcr.io/allocnode/oh-my-sage:{}'",
             env!("CARGO_PKG_VERSION")
         )));
-        assert!(
-            script
-                .replace("$port", "13792")
-                .contains(plan.yaml("13792").trim_end())
-        );
+        assert!(script.contains(plan.yaml("13792").trim_end()));
         for prohibited in [
             "sudo ",
             "docker rm ",
@@ -251,32 +510,39 @@ mod tests {
         let probe_line = "SAGE_PROBE arm64 plugin 26.0.1 1 13792";
         let good = format!("{probe_line}\nSAGE_READY {} 13792\n", plan.project);
         assert_eq!(
-            plan.installed(&format!("SAGE_HOST fnos\n{good}")).unwrap()["platform"],
+            plan.installed(&format!("SAGE_HOST fnos\n{good}"), 13792)
+                .unwrap()["platform"],
             "fnos"
         );
         assert!(
-            plan.installed(&format!("SAGE_HOST arbitrary\n{good}"))
+            plan.installed(&format!("SAGE_HOST arbitrary\n{good}"), 13792)
                 .unwrap()
                 .get("platform")
                 .is_none()
         );
         assert_eq!(
-            plan.installed(&good).unwrap()["endpoint"],
+            plan.installed(&good, 13792).unwrap()["endpoint"],
             "http://172.16.3.4:13792/mcp"
         );
         assert!(
-            plan.installed(&good.replace("SAGE_READY", "SAGE_PROBE"))
+            plan.installed(&good.replace("SAGE_READY", "SAGE_PROBE"), 13792)
                 .is_err()
         );
         assert!(
-            plan.installed(&format!("{probe_line}\nSAGE_READY {} 13790", plan.project))
-                .is_err()
+            plan.installed(
+                &format!("{probe_line}\nSAGE_READY {} 13790", plan.project),
+                13792
+            )
+            .is_err()
         );
         assert!(
-            plan.installed(&format!("{probe_line}\nSAGE_READY someone-else 13792"))
-                .is_err()
+            plan.installed(
+                &format!("{probe_line}\nSAGE_READY someone-else 13792"),
+                13792
+            )
+            .is_err()
         );
-        assert!(plan.installed(&good).unwrap().get("yaml").is_none());
+        assert!(plan.installed(&good, 13792).unwrap().get("yaml").is_none());
     }
 
     #[test]
@@ -312,9 +578,11 @@ docker() {
   esac
 }
 "#;
-        fs::write(home.path().join("tcp"), " 00000000:0ECE ").unwrap();
+        fs::write(home.path().join("tcp"), "0: 00000000:0ECE 00000000:0000 0A\n1: 00000000:35DF 00000000:0000 06\n2: 00000000:1111 00000000:35DF 01\n").unwrap();
         fs::write(home.path().join("tcp6"), "").unwrap();
-        let body = plan.script().replace("/proc/net/tcp", "$HOME/tcp");
+        let body = plan
+            .script(13791, false)
+            .replace("/proc/net/tcp", "$HOME/tcp");
         let install = || {
             let mut sh = Command::new("/bin/sh")
                 .args(["-s"])
@@ -339,7 +607,7 @@ docker() {
         let (ok, stdout) = install();
         assert!(ok);
         assert_eq!(
-            plan.installed(&stdout).unwrap()["endpoint"],
+            plan.installed(&stdout, 13791).unwrap()["endpoint"],
             "http://10.0.0.9:13791/mcp"
         );
         let location = home.path().join(&plan.project).join("compose.yml");
@@ -349,6 +617,172 @@ docker() {
         assert!(!ok);
         assert_eq!(failure(&stdout), "nas_conflict");
         assert_eq!(fs::read_to_string(location).unwrap(), expected);
+    }
+
+    #[test]
+    fn retries_check_the_original_install_and_preserve_its_receipt() {
+        let target = || {
+            serde_json::from_value::<Target>(json!({
+                "host":"10.1.2.3","port":22,"user":"fixture","fingerprint":"example"
+            }))
+            .unwrap()
+        };
+        let reply = "SAGE_PROBE arm64 plugin 26.0.1 1 3790";
+        let mut slot = None;
+        let preview = Pending::stage(&mut slot, &target(), probe(reply).unwrap()).unwrap();
+        let pending = slot.as_mut().unwrap();
+        let install = || {
+            let mut t = target();
+            t.project = Some(preview["project"].as_str().unwrap().into());
+            t.expected_port = Some(3790);
+            t
+        };
+        let mut changed = install();
+        changed.expected_port = Some(13790);
+        assert_eq!(pending.run(changed, |_, _, _| panic!()), Err(CHANGED));
+        let mut other = install();
+        other.host = "10.1.2.4".into();
+        assert_eq!(pending.run(other, |_, _, _| panic!()), Err(CHANGED));
+        assert_eq!(
+            pending.run(install(), |_, script, _| {
+                assert!(std::str::from_utf8(script).unwrap().contains("up -d"));
+                Err(RESUME)
+            }),
+            Err(RESUME)
+        );
+        let Operation::Install { plan, .. } = &pending.operation else {
+            panic!()
+        };
+        let project = plan.project.clone();
+        let expected = plan.receipt(3790);
+        let stdout = format!(
+            "SAGE_EXISTING {project}\nSAGE_INSTANCE managed 0.8.0 1234567890ab\n{reply}\nSAGE_READY {project} 3790"
+        );
+        let info = Pending::stage(&mut slot, &target(), probe(&stdout).unwrap()).unwrap();
+        assert!(info["resume"] == true && info["project"] == project && info["existing"] == false);
+        let result = slot
+            .as_mut()
+            .unwrap()
+            .run(install(), |_, script, _| {
+                let body = std::str::from_utf8(script).unwrap();
+                for fragment in [
+                    "up -d",
+                    "mkdir ",
+                    "docker pull",
+                    "cat > compose.yml",
+                    expected["pairCode"].as_str().unwrap(),
+                ] {
+                    assert!(!body.contains(fragment));
+                }
+                Ok(stdout.clone())
+            })
+            .unwrap();
+        assert_eq!(result, expected);
+        let info = Pending::stage(&mut None, &target(), probe(&stdout).unwrap()).unwrap();
+        assert!(
+            info["existing"] == true
+                && info["project"] == project
+                && info.get("pairCode").is_none()
+        );
+        assert!(probe(&format!("SAGE_EXISTING arbitrary\n{reply}")).is_err());
+    }
+
+    fn choice_target() -> Target {
+        serde_json::from_value(json!({
+            "host":"10.1.2.3", "port":22, "user":"fixture", "fingerprint":"example",
+            "project":"oms-0123456789abcdef", "expectedPort":13790
+        }))
+        .unwrap()
+    }
+
+    fn inventory(kind: &str, version: &str) -> String {
+        format!(
+            "SAGE_EXISTING oms-0123456789abcdef\nSAGE_INSTANCE {kind} {version} 012345abcdef\nSAGE_PROBE amd64 plugin 29.7.2 1 13790"
+        )
+    }
+
+    #[test]
+    fn only_matching_wizard_projects_offer_maintenance() {
+        let target = choice_target();
+        let mut slot = None;
+        let release = env!("CARGO_PKG_VERSION");
+        for (kind, version, action) in [
+            ("managed", release, Some("repair")),
+            ("managed", "0.8.0-preview.5", Some("upgrade")),
+            ("managed", "0.10.0", None),
+            ("external", release, None),
+            ("custom", "1.1.0-custom-amd64", None),
+        ] {
+            let item = probe(&inventory(kind, version)).unwrap();
+            let info = Pending::stage(&mut slot, &target, item).unwrap();
+            assert_eq!(info["action"].as_str(), action);
+            assert_eq!(info["targetVersion"], release);
+            assert!(info.get("instance").is_none());
+            assert_eq!(slot.is_some(), action.is_some());
+        }
+        let host = inventory("custom", "1.1.0-custom-amd64")
+            .replace("oms-0123456789abcdef", "oh-my-sage-mcp")
+            .replace("13790", "3790");
+        let found = probe(&host).unwrap();
+        assert!(
+            found["existing"] == true && found["port"] == 3790 && found.get("action").is_none()
+        );
+        assert!(probe(&host.replace("custom", "managed")).is_err());
+        assert!(probe(&inventory("managed", "1.2.3;bad")).is_err());
+        assert!(
+            probe(&inventory("managed", "1.2.3").replace("012345abcdef\n", "bad-id\n")).is_err()
+        );
+    }
+
+    #[test]
+    fn maintenance_is_bound_to_the_selected_installation_and_has_no_pairing_step() {
+        let baseline = inventory("managed", "0.8.0-preview.5");
+        let stage = || {
+            let mut slot = None;
+            Pending::stage(&mut slot, &choice_target(), probe(&baseline).unwrap()).unwrap();
+            slot.unwrap()
+        };
+        let mut other = choice_target();
+        other.host = "10.1.2.4".into();
+        assert_eq!(stage().maintain(other, |_, _, _| panic!()), Err(CHANGED));
+        assert_eq!(
+            stage().run(choice_target(), |_, _, _| panic!()),
+            Err(CHANGED)
+        );
+        assert_eq!(
+            stage().maintain(choice_target(), |_, _, _| Err(RESUME)),
+            Err("nas_maintenance")
+        );
+        assert!(
+            stage()
+                .maintain(choice_target(), |_, _, _| Ok(baseline.clone()))
+                .is_err()
+        );
+        let output = format!("{baseline}\nSAGE_MAINTAINED oms-0123456789abcdef 13790");
+        let receipt = stage()
+            .maintain(choice_target(), |_, input, _| {
+                let body = std::str::from_utf8(input).unwrap();
+                assert!(body.contains("--force-recreate") && body.contains("012345abcdef"));
+                assert!(!body.contains("compose down") && !body.contains("docker volume rm"));
+                Ok(output.clone())
+            })
+            .unwrap();
+        assert_eq!(receipt, json!({"endpoint":"http://10.1.2.3:13790/mcp"}));
+        assert!(
+            stage()
+                .maintain(choice_target(), |_, _, _| Ok(
+                    output.replace("012345abcdef\n", "f12345abcdef\n")
+                ))
+                .is_err()
+        );
+        for reason in [
+            "nas_maintenance",
+            "nas_rollback",
+            "nas_recovery",
+            "nas_ambiguous",
+        ] {
+            assert_eq!(failure(&format!("SAGE_ERROR {reason}")), reason);
+        }
     }
 
     #[test]

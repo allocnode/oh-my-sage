@@ -1,0 +1,135 @@
+/* Progress motion adapted from nexu-io/open-design's splash (Apache-2.0).
+   Uses the Sage mark, palette and real service stages. See OpenDesign-LICENSE.txt. */
+#launch {
+  --surface: #fff;
+  --type: #192420;
+  --accent: #167054;
+  --quiet: #606f68;
+  color: var(--type);
+  background:
+    radial-gradient(ellipse at 50% 104%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 40%),
+    var(--surface);
+  font-family: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  user-select: none;
+  transition: opacity 190ms ease;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) #launch {
+    --surface: #1b1d1c;
+    --type: #f2f4f3;
+    --quiet: #a4afa9;
+    --accent: #88dcb9;
+  }
+}
+.dark #launch {
+  --surface: #1b1d1c;
+  --type: #f2f4f3;
+  --quiet: #a4afa9;
+  --accent: #88dcb9;
+}
+#launch.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.launch-lockup {
+  margin-top: -5vh;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  position: relative;
+  font-size: clamp(28px, 4vw, 38px);
+  letter-spacing: -0.055em;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.launch-lockup img {
+  height: 1.7em;
+  width: 1.7em;
+  mix-blend-mode: multiply;
+}
+.dark .launch-lockup img {
+  filter: invert(1);
+  mix-blend-mode: screen;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .launch-lockup img {
+    filter: invert(1);
+    mix-blend-mode: screen;
+  }
+}
+.launch-lockup canvas {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+}
+.launch-detail {
+  position: absolute;
+  bottom: clamp(54px, 12vh, 115px);
+  text-align: center;
+  color: var(--quiet);
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  min-width: 210px;
+}
+.boot-progress {
+  background: rgba(122, 131, 138, 0.18);
+  border-radius: 999px;
+  height: 3px;
+  overflow: hidden;
+  width: 200px;
+  margin: 0 auto 16px;
+}
+.boot-progress-fill {
+  background: var(--accent);
+  border-radius: 999px;
+  height: 100%;
+  width: 12%;
+  transition: width 320ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+#launch[data-stage='restore'] .boot-progress-fill {
+  width: 48%;
+}
+#launch[data-stage='discover'] .boot-progress-fill {
+  width: 66%;
+}
+#launch[data-stage='ready'] .boot-progress-fill {
+  width: 100%;
+}
+#launch[data-stage='ready'] .boot-dots {
+  visibility: hidden;
+}
+.boot-dots .dot {
+  animation: boot-dot 1.4s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+  display: inline-block;
+}
+.boot-dots .dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.boot-dots .dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes boot-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #launch,
+  .boot-progress-fill {
+    transition: none;
+  }
+  .boot-dots .dot {
+    animation: none;
+  }
+}

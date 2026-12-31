@@ -68,7 +68,9 @@ impl Tools for Fake {
                 .lock()
                 .unwrap()
                 .push((name.to_owned(), args.clone()));
-            if let Some(reply) = &self.reply {
+            if let Some(reply) = &self.reply
+                && args["detail"] != "summary"
+            {
                 return Ok(reply.clone());
             }
             match name {
@@ -142,7 +144,12 @@ fn headers_and_receipts_fail_closed() {
     let refreshed = Rule::receipt(&reply, "demo", Some(&legacy)).unwrap();
     assert_eq!(refreshed.layout, original.layout);
     assert!(refreshed.text.contains("# id: different"));
-    for header in ["# layout: 0000000000000000", "# enable: false"] {
+    for header in [
+        "# layout: 0000000000000000",
+        "# enable: false",
+        "# name: unexpected",
+        "# base: 0000000000000000",
+    ] {
         let reply = json!({"id":"demo","hash":CONTENT,"text":format!("{header}\na onLoad")});
         assert!(Rule::receipt(&reply, "demo", None).is_err());
     }
@@ -191,7 +198,7 @@ async fn push_uses_the_last_complete_receipt_and_preview_leaves_bytes_alone() {
     let second = Rule::parse(&read(&path).unwrap()).unwrap();
     assert_eq!(second.text, next);
     assert_eq!(second.id, "demo");
-    assert_eq!(second.name, "Morning");
+    assert_eq!(second.name.as_deref(), Some("Morning"));
     assert_eq!(second.enabled, Some(true));
     assert_ne!(first.base, second.base);
     assert_ne!(first.layout, second.layout);
@@ -201,20 +208,23 @@ async fn push_uses_the_last_complete_receipt_and_preview_leaves_bytes_alone() {
     assert!(second.matches_status(&remote.saved).unwrap());
     assert!(!first.matches_status(&remote.saved).unwrap());
     let sent = peer.sent.lock().unwrap();
-    assert_eq!(sent.len(), 7);
+    assert_eq!(sent.len(), 10);
     assert_eq!(sent[0].0, "mijia_get_graphs");
     assert_eq!(sent[1].1, json!({"id":"demo","format":"text"}));
-    for i in [2, 6] {
+    for i in [2, 9] {
+        assert_eq!(sent[i].1, json!({"id":"demo","format":"text"}));
+    }
+    for i in [3, 5, 7] {
         assert_eq!(sent[i].1, json!({"id":"demo","detail":"summary"}));
     }
-    for (i, dry_run) in [(3, true), (4, false)] {
+    for (i, dry_run) in [(4, true), (6, false)] {
         assert_eq!(
             sent[i].1,
             json!({"id":"demo","text":text,"baseHash":CONTENT,"dryRun":dry_run})
         );
     }
     assert_eq!(
-        sent[5].1,
+        sent[8].1,
         json!({"id":"demo","text":next,"baseHash":first.base,
         "baseLayoutHash":first.layout,"dryRun":false})
     );
@@ -321,11 +331,70 @@ async fn stale_revisions_stop_preview_and_push_without_refreshing_or_retrying() 
         let sent = peer.sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
         for (name, args) in sent.iter() {
-            assert_eq!(name, "mijia_put_graph_text");
-            assert_eq!(args["baseHash"], CONTENT);
-            assert_eq!(args["baseLayoutHash"], LAYOUT);
+            assert_eq!(name, "mijia_get_graph");
+            assert_eq!(args["detail"], "summary");
         }
     }
+}
+
+#[tokio::test]
+async fn legacy_rules_with_omitted_metadata_can_still_be_pushed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("demo.rule");
+    let peer = Fake::default();
+    let saved = peer.remote.lock().unwrap().saved.clone();
+    let source = EXAMPLE
+        .replace("# name: Morning\n", "")
+        .replace("# enable: true\n", "");
+    let rule = Rule::parse(&source).unwrap();
+    assert_eq!(rule.name, None);
+    assert_eq!(
+        rule.status(&saved).unwrap(),
+        Rule::parse(EXAMPLE).unwrap().status(&saved).unwrap()
+    );
+    fs::write(&path, format!("{source}b delay 1s\n")).unwrap();
+    Command::Push(vec![path.clone()], false)
+        .execute(&peer)
+        .await
+        .unwrap();
+    let pushed = read(&path).unwrap();
+    assert!(!pushed.contains("# name: demo"));
+    assert!(pushed.ends_with("b delay 1s\n"));
+    assert_eq!(peer.remote.lock().unwrap().writes, 1);
+}
+
+#[tokio::test]
+async fn status_sees_body_edits_and_push_refuses_changed_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("demo.rule");
+    let peer = Fake::default();
+    let saved = peer.remote.lock().unwrap().saved.clone();
+    let clean = Rule::parse(EXAMPLE).unwrap().status(&saved).unwrap();
+    assert_ne!(
+        Rule::parse(&format!("{EXAMPLE}b delay 2s\n"))
+            .unwrap()
+            .status(&saved)
+            .unwrap(),
+        clean
+    );
+    for changed in [
+        EXAMPLE.replace("Morning", "Evening"),
+        EXAMPLE.replace("true", "false"),
+    ] {
+        fs::write(&path, &changed).unwrap();
+        assert_ne!(
+            Rule::parse(&changed).unwrap().status(&saved).unwrap(),
+            clean
+        );
+        assert!(matches!(
+            Command::Push(vec![path.clone()], false)
+                .execute(&peer)
+                .await,
+            Err(Error::Conflict(_))
+        ));
+        assert_eq!(read(&path).unwrap(), changed);
+    }
+    assert_eq!(peer.remote.lock().unwrap().writes, 0);
 }
 
 #[tokio::test]
@@ -358,7 +427,7 @@ async fn bad_receipts_keep_the_local_file_and_stop_the_batch() {
             .execute(&peer)
             .await;
         assert!(matches!(result, Err(Error::Partial(_))), "{field}");
-        assert_eq!(peer.sent.lock().unwrap().len(), 1);
+        assert_eq!(peer.sent.lock().unwrap().len(), 2);
         assert_eq!(read(&path).unwrap(), local);
     }
 }
@@ -385,7 +454,14 @@ async fn malformed_layout_receipts_cannot_report_success_for_status_or_preview()
                 ..Default::default()
             };
             assert!(command.execute(&peer).await.is_err());
-            assert_eq!(peer.sent.lock().unwrap().len(), 1);
+            assert_eq!(
+                peer.sent.lock().unwrap().len(),
+                if matches!(command, Command::Status(_)) {
+                    1
+                } else {
+                    2
+                }
+            );
             assert_eq!(read(&path).unwrap(), EXAMPLE);
         }
     }
@@ -405,7 +481,7 @@ async fn concurrent_edit_during_a_confirmed_push_survives() {
         .await;
     assert!(matches!(result, Err(Error::Partial(_))));
     assert_eq!(peer.remote.lock().unwrap().writes, 1);
-    assert_eq!(peer.sent.lock().unwrap().len(), 1);
+    assert_eq!(peer.sent.lock().unwrap().len(), 2);
     assert_eq!(read(&path).unwrap(), format!("{EXAMPLE}b delay 5s\n"));
 }
 

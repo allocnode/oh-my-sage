@@ -3,7 +3,37 @@
  */
 import type {Locale} from '../../i18n/locale';
 import {apiText} from '../../i18n/api';
-import {streamText, generateText, type CoreMessage, type CoreTool, type LanguageModel} from 'ai';
+import {experimental_wrapLanguageModel, streamText, generateText, type CoreMessage, type CoreTool, type LanguageModel} from 'ai';
+
+// Stream prose immediately. The SDK executes tools as it receives them, so
+// release a complete step only after we know it is not asking a question.
+function checkedModel(model: LanguageModel) {
+    return experimental_wrapLanguageModel({model, middleware: {
+        async wrapStream({doStream}) {
+            const response = await doStream();
+            type Part = typeof response.stream extends ReadableStream<infer T> ? T : never;
+            const calls: Extract<Part, {type: 'tool-call'}>[] = [];
+            const check = new TransformStream<Part, Part>({
+                transform(part, controller) {
+                    if (part.type === 'tool-call') {
+                        calls.push(part);
+                        return;
+                    }
+                    if (part.type === 'finish') {
+                        if (part.finishReason !== 'stop' && !(part.finishReason === 'tool-calls' && calls.length)) {
+                            throw Error('incomplete_response');
+                        }
+                        const question = calls.find(call => call.toolName === 'ask_user');
+                        for (const call of question ? [question] : calls) controller.enqueue(call);
+                        calls.length = 0;
+                    }
+                    controller.enqueue(part);
+                },
+            });
+            return {...response, stream: response.stream.pipeThrough(check)};
+        },
+    }});
+}
 
 /**
  * Session 消息
@@ -57,8 +87,8 @@ export type AgentOutput =
     | { type: 'thinking'; content: string }
     | { type: 'tool_start'; toolCallId: string; tool: string; args: any }
     | { type: 'tool_result'; toolCallId: string; tool: string; result: any }
-    | { type: 'waiting_input'; question?: string; options?: string[] }
-    | { type: 'complete'; message?: string }
+    | { type: 'waiting_input'; question?: string; options?: string[]; userSeq?: number }
+    | { type: 'complete'; message?: string; userSeq?: number }
     | { type: 'error'; error: string };
 
 /**
@@ -389,18 +419,14 @@ export class AgentEngine {
     /**
      * 保存用户消息到 Session
      */
-    private async saveUserMessage(content: string): Promise<void> {
+    private async saveUserMessage(content: string): Promise<SessionMessage | undefined> {
         if (!this.sessionId) return;
 
-        try {
-            await this.sessionStore.appendMessage(this.sessionId, {
-                role: 'user',
-                content,
-                timestamp: new Date().toISOString(),
-            });
-        } catch {
-            // The current request still has the user's message in memory.
-        }
+        return this.sessionStore.appendMessage(this.sessionId, {
+            role: 'user',
+            content,
+            timestamp: new Date().toISOString(),
+        });
     }
 
     /**
@@ -412,16 +438,12 @@ export class AgentEngine {
     ): Promise<void> {
         if (!this.sessionId) return;
 
-        try {
-            await this.sessionStore.appendMessage(this.sessionId, {
-                role: 'assistant',
-                content,
-                timestamp: new Date().toISOString(),
-                toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
-            });
-        } catch {
-            // Persistence is best-effort. Never replay a tool to recover it.
-        }
+        await this.sessionStore.appendMessage(this.sessionId, {
+            role: 'assistant',
+            content,
+            timestamp: new Date().toISOString(),
+            toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+        });
     }
 
     /**
@@ -443,6 +465,11 @@ export class AgentEngine {
         // 用户消息落库后才保存助手消息；saved 保证只保存一次
         let turnStarted = false;
         let saved = false;
+        let storeFailed = false;
+        let userSeq: number | undefined;
+        const historyError = this.locale === 'zh'
+            ? '对话未能保存。已执行的操作不会回滚，请先核对结果，勿重复提交。'
+            : 'Could not save chat history. Check previous actions before retrying.';
 
         const saveTurn = async (): Promise<void> => {
             if (saved || !turnStarted) return;
@@ -465,7 +492,7 @@ export class AgentEngine {
                 // 从 sessionStore 重新加载，确保 this.messages 与 sessionStore 一致
                 await this.reloadMessages();
             } catch {
-                // Keep the streamed answer if the backing store disappeared.
+                storeFailed = true;
             }
         };
 
@@ -477,7 +504,12 @@ export class AgentEngine {
             if (userInput) {
                 this.messages.push({role: 'user', content: userInput});
                 // 保存用户消息到 Session
-                await this.saveUserMessage(userInput);
+                try {
+                    userSeq = (await this.saveUserMessage(userInput))?.seq;
+                } catch {
+                    yield {type: 'error', error: historyError};
+                    return;
+                }
             }
             turnStarted = true;
 
@@ -493,114 +525,125 @@ export class AgentEngine {
             abortSignal?.throwIfAborted();
 
             // 创建模型实例
-            const model = this.runtime.model();
+            const model = checkedModel(this.runtime.model());
+            const messages = this.messages.slice();
+            turn: for (let step = 0; step < 15; step++) {
+                abortSignal?.throwIfAborted();
+                const result = await streamText({
+                    model,
+                    system: this.runtime.systemPrompt,
+                    messages,
+                    tools: this.runtime.tools,
+                    maxRetries: this.runtime.maxRetries,
+                    maxSteps: 1,
+                    temperature: this.runtime.temperature ?? 0.7,
+                    abortSignal,
+                });
 
-            // 使用 Vercel AI SDK 的 streamText
-            const result = await streamText({
-                model,
-                system: this.runtime.systemPrompt,
-                messages: this.messages,
-                tools: this.runtime.tools,
-                maxRetries: this.runtime.maxRetries,
-                maxSteps: 15,  // 防止无限循环
-                temperature: this.runtime.temperature ?? 0.7,
-                abortSignal,
-            });
+                // 处理流式输出
+                let stepHasText = false;
+                let needsUserInput = false;
+                let waitingQuestion: string | undefined;
+                let waitingOptions: string[] | undefined;
 
-            // 处理流式输出
-            let stepHasText = false;
-            let needsUserInput = false;
-            let waitingQuestion: string | undefined;
-            let waitingOptions: string[] | undefined;
-
-            for await (const chunk of result.fullStream) {
-                switch (chunk.type) {
-                    case 'text-delta': {
-                        // 文本输出：新一步的第一段文本前补空行，流式内容与最终回复保持一致
-                        const delta = !stepHasText && fullText ? `\n\n${chunk.textDelta}` : chunk.textDelta;
-                        if (!chunk.textDelta) break;
-                        stepHasText = true;
-                        fullText += delta;
-                        yield {type: 'thinking', content: delta};
-                        break;
-                    }
-
-                    case 'tool-call':
-                        // 工具调用开始：按 toolCallId 记录，支持并行调用
-                        pendingToolCalls.set(chunk.toolCallId, {
-                            tool: chunk.toolName,
-                            args: chunk.args,
-                        });
-                        yield {
-                            type: 'tool_start',
-                            toolCallId: chunk.toolCallId,
-                            tool: chunk.toolName,
-                            args: chunk.args,
-                        };
-                        break;
-
-                    case 'tool-result': {
-                        // 工具执行结果：按 toolCallId 取回对应的调用信息
-                        const started = pendingToolCalls.get(chunk.toolCallId);
-                        pendingToolCalls.delete(chunk.toolCallId);
-                        const toolCall: ToolCall = {
-                            toolCallId: chunk.toolCallId,
-                            tool: started?.tool || chunk.toolName,
-                            // args 缺失时兜底为空对象，避免落库后重放出缺字段的请求
-                            args: started?.args ?? {},
-                            result: chunk.result,
-                            success: chunk.result?.success !== false,
-                        };
-                        toolCalls.push(toolCall);
-
-                        yield {
-                            type: 'tool_result',
-                            toolCallId: chunk.toolCallId,
-                            tool: chunk.toolName,
-                            result: chunk.result,
-                        };
-
-                        // 检查是否需要用户输入
-                        if (chunk.result?.needsUserInput) {
-                            needsUserInput = true;
-                            waitingQuestion = chunk.result.question;
-                            waitingOptions = chunk.result.options;
+                for await (const chunk of result.fullStream) {
+                    switch (chunk.type) {
+                        case 'text-delta': {
+                            // 文本输出：新一步的第一段文本前补空行，流式内容与最终回复保持一致
+                            const delta = !stepHasText && fullText ? `\n\n${chunk.textDelta}` : chunk.textDelta;
+                            if (!chunk.textDelta) break;
+                            stepHasText = true;
+                            fullText += delta;
+                            yield {type: 'thinking', content: delta};
+                            break;
                         }
-                        break;
-                    }
 
-                    case 'step-finish':
-                        // 一步完成
-                        stepHasText = false;
-                        if (needsUserInput) {
-                            // 需要用户输入，暂停循环
-                            await saveTurn();
+                        case 'tool-call':
+                            // 工具调用开始：按 toolCallId 记录，支持并行调用
+                            pendingToolCalls.set(chunk.toolCallId, {
+                                tool: chunk.toolName,
+                                args: chunk.args,
+                            });
                             yield {
-                                type: 'waiting_input',
-                                question: waitingQuestion,
-                                options: waitingOptions,
+                                type: 'tool_start',
+                                toolCallId: chunk.toolCallId,
+                                tool: chunk.toolName,
+                                args: chunk.args,
                             };
-                            return;
+                            break;
+
+                        case 'tool-result': {
+                            // 工具执行结果：按 toolCallId 取回对应的调用信息
+                            const started = pendingToolCalls.get(chunk.toolCallId);
+                            pendingToolCalls.delete(chunk.toolCallId);
+                            const toolCall: ToolCall = {
+                                toolCallId: chunk.toolCallId,
+                                tool: started?.tool || chunk.toolName,
+                                // args 缺失时兜底为空对象，避免落库后重放出缺字段的请求
+                                args: started?.args ?? {},
+                                result: chunk.result,
+                                success: chunk.result?.success !== false,
+                            };
+                            toolCalls.push(toolCall);
+
+                            yield {
+                                type: 'tool_result',
+                                toolCallId: chunk.toolCallId,
+                                tool: chunk.toolName,
+                                result: chunk.result,
+                            };
+
+                            // 检查是否需要用户输入
+                            if (chunk.result?.needsUserInput) {
+                                needsUserInput = true;
+                                waitingQuestion = chunk.result.question;
+                                waitingOptions = chunk.result.options;
+                            }
+                            break;
                         }
-                        break;
 
-                    case 'finish':
-                        // 整体完成
-                        await saveTurn();
-                        yield {type: 'complete', message: fullText};
-                        return;
+                        case 'step-finish':
+                            // 一步完成
+                            stepHasText = false;
+                            if (needsUserInput) {
+                                // 需要用户输入，暂停循环
+                                await saveTurn();
+                                if (storeFailed) yield {type: 'error', error: historyError};
+                                yield {
+                                    type: 'waiting_input', userSeq,
+                                    question: waitingQuestion,
+                                    options: waitingOptions,
+                                };
+                                return;
+                            }
+                            break;
 
-                    case 'error':
-                        // 已执行的工具调用和已输出的文本照样保存
-                        await saveTurn();
-                        if (!abortSignal?.aborted) yield {type: 'error', error: this.formatError(chunk.error)};
-                        return;
+                        case 'finish':
+                            // A subsequent model request must never start before we
+                            // have inspected all tool results from this step.
+                            if (chunk.finishReason === 'tool-calls') {
+                                messages.push(...(await result.response).messages);
+                                continue turn;
+                            }
+                            await saveTurn();
+                            if (storeFailed) yield {type: 'error', error: historyError};
+                            yield {type: 'complete', message: fullText, userSeq};
+                            return;
+
+                        case 'error':
+                            // 已执行的工具调用和已输出的文本照样保存
+                            await saveTurn();
+                            if (!abortSignal?.aborted) yield {type: 'error', error: this.formatError(chunk.error)};
+                            return;
+                    }
                 }
+                break;
             }
 
-            // 如果循环结束但没有收到 finish 事件
+            // A truncated stream or an exhausted step budget is never a completed answer.
             await saveTurn();
-            yield {type: 'complete', message: fullText};
+            if (!abortSignal?.aborted) yield {type: 'error', error: storeFailed ? historyError :
+                (this.locale === 'zh' ? '本轮未完成，请先核对已执行的步骤。' : 'Turn incomplete. Check the steps already taken before retrying.')};
 
         } catch (error) {
             await saveTurn();

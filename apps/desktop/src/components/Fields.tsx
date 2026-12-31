@@ -1,3 +1,4 @@
+import type { Text } from '@/lib/model'
 import type { ReactNode } from 'react'
 import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription } from './ui/dialog'
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from './ui/select'
@@ -8,12 +9,14 @@ export function Sheet({
   close,
   children,
   wide = false,
+  icon,
 }: {
   title: string
   description: string
   close: () => void
   children: ReactNode
   wide?: boolean
+  icon?: ReactNode
 }) {
   return (
     <Dialog
@@ -22,8 +25,9 @@ export function Sheet({
         if (!open) close()
       }}
     >
-      <DialogContent className={wide ? 'sm:max-w-3xl' : 'sm:max-w-md'}>
-        <DialogHeader>
+      <DialogContent className={wide ? 'app-sheet sm:max-w-3xl' : 'app-sheet sm:max-w-lg'}>
+        <DialogHeader className={icon ? 'sheet-hero' : ''}>
+          {icon}
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
@@ -62,5 +66,42 @@ export function Choose({
         ))}
       </SelectContent>
     </Select>
+  )
+}
+
+export function Table({
+  t,
+  headers,
+  items,
+  empty,
+}: {
+  empty?: ReactNode
+  t: Text
+  headers: string[]
+  items: ReactNode[][]
+}) {
+  return items.length ? (
+    <div className="scroll home-table">
+      <table>
+        <thead>
+          <tr>
+            {headers.map((h) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((r, i) => (
+            <tr key={i}>
+              {r.map((cell, j) => (
+                <td key={j}>{cell || cell === 0 ? cell : '—'}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    (empty ?? <p className="subtle">{t('没有记录', 'No records')}</p>)
   )
 }

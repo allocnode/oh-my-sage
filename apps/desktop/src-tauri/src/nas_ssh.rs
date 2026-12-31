@@ -31,6 +31,8 @@ pub struct Target {
     fingerprint: String,
     password: Option<String>,
     key_path: Option<PathBuf>,
+    pub project: Option<String>,
+    pub expected_port: Option<u16>,
 }
 
 impl Drop for Target {
@@ -40,6 +42,15 @@ impl Drop for Target {
 }
 
 impl Target {
+    pub fn identity(&self) -> (String, u16, String, String) {
+        (
+            self.host.clone(),
+            self.port,
+            self.user.clone(),
+            self.fingerprint.clone(),
+        )
+    }
+
     fn validate(&self) -> Reply<Ipv4Addr> {
         if self.user.is_empty()
             || self.user.len() > 128
@@ -453,7 +464,7 @@ fn command(target: &Target, path: &Path, algorithm: &str) -> Reply<Command> {
     Ok(cmd)
 }
 
-pub(super) fn execute(target: Target, script: &[u8], timeout: Duration) -> Reply<String> {
+pub(super) fn execute(target: &Target, script: &[u8], timeout: Duration) -> Reply<String> {
     let key = scan(target.validate()?, target.port)?;
     if key.digest != target.fingerprint {
         return Err(KEY);
@@ -461,8 +472,15 @@ pub(super) fn execute(target: Target, script: &[u8], timeout: Duration) -> Reply
     let tmp = tempfile::tempdir().map_err(|_| KEY)?;
     let path = tmp.path().join("known_hosts");
     fs::write(&path, key.line).map_err(|_| KEY)?;
-    let cmd = command(&target, &path, key.algorithm)?;
-    let (success, out) = run(cmd, script, target.password.as_deref(), timeout)?;
+    let cmd = command(target, &path, key.algorithm)?;
+    let (success, out) = run(cmd, script, target.password.as_deref(), timeout).map_err(|e| {
+        // Host-key checks before this point cannot have dispatched an install.
+        if matches!(e, SSH | "nas_timeout") && target.project.is_some() {
+            super::RESUME
+        } else {
+            e
+        }
+    })?;
     if !success {
         return Err(failure(&out));
     }
@@ -481,6 +499,8 @@ mod tests {
             fingerprint: format!("SHA256:{}", "A".repeat(43)),
             password: Some("mock-password".into()),
             key_path: None,
+            project: None,
+            expected_port: None,
         }
     }
 

@@ -22,7 +22,7 @@ use crate::{
 pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const DEVICE_TTL: u64 = 30_000;
 const GRAPH_TTL: u64 = 300_000;
-pub(crate) const SCAN_LIMIT: usize = 12;
+pub const SCAN_LIMIT: usize = 12;
 const MODEL_LIMIT: usize = 512;
 /// Keep the source beside the editor projection. One fetch and one eviction
 /// per versioned URN, even when evidence and ordinary reads overlap.
@@ -315,6 +315,12 @@ impl Inventory {
             })
             .collect();
         Ok((records, models))
+    }
+
+    pub(crate) async fn invalidate_all_graphs(&self) {
+        let mut cache = self.graphs.lock().await;
+        cache.revision = cache.revision.wrapping_add(1);
+        cache.entries.clear();
     }
 
     pub async fn invalidate(&self, id: &GraphId) {

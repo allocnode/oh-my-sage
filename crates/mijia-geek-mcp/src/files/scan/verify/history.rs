@@ -15,7 +15,7 @@ fn empty() -> Value {
 fn legacy(page: &Value, nodes: &BTreeSet<String>) -> Option<(Counts, bool)> {
     let total = page["total"].as_u64()?;
     let lines = page["lines"].as_str()?;
-    if total > LIMIT as u64 || lines.lines().count() as u64 != total {
+    if lines.lines().count() as u64 != total.min(LIMIT as u64) {
         return None;
     }
     let mut counts = Counts::new();
@@ -50,7 +50,7 @@ fn legacy(page: &Value, nodes: &BTreeSet<String>) -> Option<(Counts, bool)> {
             row[key] = json!(row[key].as_u64()? + 1);
         }
     }
-    Some((counts, total == LIMIT as u64))
+    Some((counts, total >= LIMIT as u64))
 }
 
 pub(super) async fn summary(client: &dyn Tools) -> Option<Value> {

@@ -44,7 +44,7 @@ fn paths(source: &str) -> Vec<PathBuf> {
     }
 }
 
-fn read(path: &Path) -> Option<Zeroizing<String>> {
+pub(crate) fn read(path: &Path) -> Option<Zeroizing<String>> {
     // Do not open network shares, devices, or project-relative files.
     #[cfg(windows)]
     {
@@ -68,7 +68,7 @@ fn read(path: &Path) -> Option<Zeroizing<String>> {
     (text.len() as u64 <= MAX_CONFIG).then_some(text)
 }
 
-fn parse(source: &str, text: &str) -> Option<Value> {
+pub(crate) fn parse(source: &str, text: &str) -> Option<Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if source == CODEX {
         return toml::from_str(text).ok();

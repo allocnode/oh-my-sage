@@ -1,0 +1,237 @@
+.device-art {
+  stroke-width: 0.7;
+  overflow: visible;
+  filter: drop-shadow(0 3px 2px #223c3720);
+}
+.device-browser {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 16px;
+}
+.filter-line,
+.device-filters,
+.room-rail,
+.room-list,
+.finder {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.filter-line {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.device-filters {
+  align-items: stretch;
+  gap: 12px;
+  flex-direction: column;
+}
+.finder {
+  position: relative;
+  flex: 1;
+  min-width: min(145px, 100%);
+  max-width: 330px;
+}
+.finder > svg {
+  position: absolute;
+  left: 12px;
+  pointer-events: none;
+  color: var(--muted);
+}
+.finder input {
+  width: 100%;
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 35px;
+  height: 36px;
+  box-shadow: none;
+}
+.finder > button {
+  position: absolute;
+  right: 3px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.finder > button:hover {
+  background: var(--hover);
+}
+.filter-line .meta {
+  margin-right: auto;
+}
+.room-rail {
+  gap: 3px;
+}
+.room-list {
+  overflow: auto;
+  scrollbar-width: none;
+  gap: 4px;
+}
+.room-rail button {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 9px;
+  white-space: nowrap;
+  padding: 6px 12px;
+  max-width: 190px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.room-rail > button {
+  padding: 8px 5px;
+}
+.room-rail button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.room-rail button[aria-pressed='true'] {
+  color: var(--green);
+  background: var(--mint);
+  font-weight: 600;
+}
+.room-rail button:focus-visible {
+  outline-offset: -2px;
+}
+img.device-art {
+  object-fit: contain;
+}
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(178px, 100%), 1fr));
+  gap: 12px;
+}
+.device-tile {
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 15px 17px;
+  position: relative;
+  transition:
+    box-shadow 0.18s,
+    border-color 0.18s,
+    background 0.18s;
+}
+.device-tile:hover {
+  border-color: color-mix(in srgb, var(--green) 38%, var(--line));
+  box-shadow: var(--shadow);
+  background: color-mix(in srgb, var(--paper) 86%, var(--mint));
+}
+.device-tile .device-art {
+  margin-left: -4px;
+  transition: transform 0.2s;
+}
+.device-tile:hover .device-art {
+  transform: translateY(-2px);
+}
+.tile-label {
+  min-width: 0;
+  max-width: 100%;
+}
+.tile-label b,
+.tile-label small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile-label b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  font-weight: 550;
+  font-size: 14px;
+}
+.tile-label small {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.tile-status {
+  position: absolute;
+  right: 12px;
+  top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 54%;
+  text-align: right;
+  justify-content: flex-end;
+}
+.tile-status span {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  background: currentColor;
+  border-radius: 50%;
+}
+.tile-status[data-online='true'] span {
+  background: var(--led);
+}
+.compact.device-browser {
+  gap: 12px;
+}
+.compact .finder {
+  max-width: none;
+}
+.compact .device-filters {
+  gap: 10px;
+}
+.compact .room-list {
+  gap: 2px;
+}
+.compact .room-list button {
+  font-size: 12.5px;
+  padding: 6px 10px;
+}
+.compact .device-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(119px, 100%), 1fr));
+  gap: 9px;
+}
+.compact .device-tile {
+  padding: 12px;
+  gap: 8px;
+  border-radius: 13px;
+}
+.compact .tile-label b {
+  font-size: 13px;
+}
+.compact .tile-label small {
+  margin-top: 0;
+}
+@media (max-width: 520px) {
+  .device-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .device-tile {
+    padding: 12px;
+    gap: 10px;
+  }
+  .tile-status {
+    position: static;
+  }
+  .device-tile .device-art {
+    width: 51px;
+    height: 51px;
+  }
+}

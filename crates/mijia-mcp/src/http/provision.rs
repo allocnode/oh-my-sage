@@ -164,8 +164,14 @@ pub(super) fn routes(
         provisioning: None,
     };
     Router::new()
-        .route("/desktop/v1", post(request))
-        .layer(DefaultBodyLimit::max(4096))
+        .route(
+            "/desktop/v1",
+            post(request).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/desktop/v1/mobile-scenes",
+            post(mobile_scenes).layer(DefaultBodyLimit::max(MAX_BODY)),
+        )
         .with_state(Context {
             options: Arc::new(policy),
             access: access.clone(),
@@ -176,6 +182,28 @@ pub(super) fn routes(
 fn response(data: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(data)).into_response()
 }
+// Scene documents can exceed the enrollment form limit. Only the authenticated
+// desktop route accepts them. The MCP tool catalog has no mobile account path.
+async fn mobile_scenes(
+    State(c): State<Context>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Response {
+    if headers.contains_key(header::ORIGIN) || !c.options.allowed(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !c.options.authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !matches!(
+        input["op"].as_str(),
+        Some("list" | "detail" | "catalog" | "create" | "update" | "delete" | "toggle")
+    ) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    response((c.run)("mobile_scenes", input).await)
+}
+
 async fn request(
     State(c): State<Context>,
     headers: HeaderMap,
@@ -188,6 +216,7 @@ async fn request(
     if op == "hello" {
         return response(json!({
             "application":"oh-my-sage",
+            "mobileScenes":true,
             "version":env!("CARGO_PKG_VERSION"),
             "passwordSet":c.access.password.as_ref().is_some_and(|p| p.is_set())
         }));
@@ -280,8 +309,18 @@ mod tests {
     }
 
     async fn call(app: &Router, input: Value, token: Option<&str>, expected: u16) -> Value {
+        at(app, "/desktop/v1", input, token, expected).await
+    }
+
+    async fn at(
+        app: &Router,
+        path: &str,
+        input: Value,
+        token: Option<&str>,
+        expected: u16,
+    ) -> Value {
         let mut request = Request::builder()
-            .uri("/desktop/v1")
+            .uri(path)
             .method("POST")
             .header("Host", "localhost")
             .header("Content-Type", "application/json");
@@ -403,6 +442,34 @@ mod tests {
         call(&app, login(&password), None, 503).await;
         call(&app, json!({"op":"status"}), token, 200).await;
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_requires_owner_and_dispatches_only_scene_operations() {
+        let token = Uuid::new_v4().to_string();
+        let cfg = Options::parse_with_setup(|k| match k {
+            "OH_MY_SAGE_SETUP" => Some("1".into()),
+            "MCP_AUTH_TOKEN" => Some(token.clone()),
+            _ => None,
+        })
+        .unwrap();
+        let app = routes(&cfg, Some(mock), CancellationToken::new());
+        assert_eq!(
+            call(&app, json!({"op":"hello"}), None, 200).await["mobileScenes"],
+            true
+        );
+        let path = "/desktop/v1/mobile-scenes";
+        at(&app, path, json!({"op":"list"}), None, 401).await;
+        at(&app, path, json!({"op":"catalog"}), None, 401).await;
+        at(&app, path, json!({"op":"delete"}), Some("other"), 401).await;
+        at(&app, path, json!({"op":"bind"}), Some(&token), 400).await;
+        for op in [
+            "list", "detail", "catalog", "create", "update", "toggle", "delete",
+        ] {
+            let input = json!({"op":op,"payload":"x".repeat(8000)});
+            let result = at(&app, path, input, Some(&token), 200).await;
+            assert_eq!(result, json!({"status":"mobile_scenes"}));
+        }
     }
 
     #[tokio::test]

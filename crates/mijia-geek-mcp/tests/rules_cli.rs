@@ -89,7 +89,17 @@ fn respond(mut socket: TcpStream, step: usize, expected: &Exchange<'_>) {
             .unwrap();
             return;
         }
-        2 => {
+        2 if expected.0 == "mijia_put_graph_text" => {
+            assert_eq!(frame["method"], "tools/call");
+            assert_eq!(frame["params"]["name"], "mijia_get_graph");
+            assert_eq!(
+                frame["params"]["arguments"],
+                json!({"id":"demo","detail":"summary"})
+            );
+            structured(json!({"id":"demo","name":"Morning","enable":true,
+                "hash":expected.1["baseHash"],"layoutHash":expected.1["baseLayoutHash"]}))
+        }
+        2 | 3 => {
             assert_eq!(frame["method"], "tools/call");
             assert_eq!(frame["params"]["name"], expected.0);
             assert_eq!(frame["params"]["arguments"], expected.1);
@@ -184,7 +194,11 @@ impl Fixture {
         assert_eq!(status.success(), success, "{args:?}: {err}");
         assert_eq!(
             step,
-            if expected.is_some() { 3 } else { 0 },
+            match expected {
+                Some(("mijia_put_graph_text", _, _)) => 4,
+                Some(_) => 3,
+                None => 0,
+            },
             "{args:?}: {err}"
         );
         if success { out } else { err }
@@ -382,18 +396,17 @@ fn real_cli_uses_structured_http_replies_and_chains_confirmed_revisions() {
         Some((
             "mijia_get_graph",
             json!({"id":"demo","format":"text"}),
-            structured(graph),
+            structured(graph.clone()),
         )),
         true,
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
-    let summary = json!({"id":"demo","hash":base,"layoutHash":layout});
     let output = fixture.run(
         &["rules", "status", "--dir", "rules with spaces"],
         Some((
             "mijia_get_graph",
-            json!({"id":"demo","detail":"summary"}),
-            structured(summary),
+            json!({"id":"demo","format":"text"}),
+            structured(graph),
         )),
         true,
     );
@@ -438,4 +451,60 @@ fn real_cli_uses_structured_http_replies_and_chains_confirmed_revisions() {
     let failure = fixture.run(&["rules", "push", FILE], Some((put, args, rejected)), false);
     assert!(failure.contains("stale baseHash"));
     assert_eq!(fs::read(file).unwrap(), before);
+}
+
+#[test]
+fn only_desktop_owned_http_exits_when_the_parent_pipe_closes() {
+    for desktop in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new(BIN);
+        cmd.arg("--http")
+            .env_clear()
+            .current_dir(root.path())
+            .env("OH_MY_SAGE_STATE_DIR", root.path().join("state"))
+            .env("MIJIA_LIVE_GATEWAY", "0")
+            .env("MCP_HTTP_HOST", "127.0.0.1")
+            .env("MCP_HTTP_PORT", "0")
+            .env("MCP_AUTH_TOKEN", "cli-fixture-only")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::null());
+        #[cfg(windows)]
+        cmd.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        if desktop {
+            cmd.env("OH_MY_SAGE_DESKTOP_STDIN", "1");
+        }
+        let mut child = Running(cmd.spawn().unwrap());
+        let stderr = child.0.stderr.take().unwrap();
+        let (send, ready) = std::sync::mpsc::channel();
+        let reader = thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if line.starts_with("mijia-geek-mcp listening on 127.0.0.1:") {
+                    let _ = send.send(());
+                }
+            }
+        });
+        ready.recv_timeout(LIMIT).unwrap();
+        assert!(child.0.try_wait().unwrap().is_none());
+        drop(child.0.stdin.take());
+        let until = Instant::now()
+            + if desktop {
+                LIMIT
+            } else {
+                Duration::from_millis(350)
+            };
+        let stopped = loop {
+            if let Some(status) = child.0.try_wait().unwrap() {
+                assert!(status.success());
+                break true;
+            }
+            if Instant::now() >= until {
+                break false;
+            }
+            thread::sleep(Duration::from_millis(15));
+        };
+        drop(child);
+        reader.join().unwrap();
+        assert_eq!(stopped, desktop);
+    }
 }

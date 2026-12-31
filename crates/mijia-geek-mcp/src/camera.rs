@@ -5,6 +5,7 @@ use mijia_service::{
     Error, Result,
     commit::camera::{CalibrationPort, Camera, MODEL, Status},
     ports::Operation,
+    telemetry::Reader,
 };
 use mijia_state::FileState;
 use serde_json::{Value, json};
@@ -58,7 +59,7 @@ pub fn configured(
 }
 impl Settings {
     pub fn build(self, state: FileState, local: Option<Arc<Local>>) -> Result<Camera> {
-        if self.path.is_none() && local.is_none() {
+        if self.path.is_none() && !local.as_ref().is_some_and(|l| l.native_hub()) {
             return Err(Error::Unavailable(
                 "camera requires MIPS or MIJIA_CAMERA_FILE",
             ));
@@ -98,6 +99,9 @@ fn coordinates((angle, elevation): (i32, i32)) -> Value {
 }
 
 impl CalibrationPort for DirectCamera {
+    fn calibration_allowed(&self) -> bool {
+        self.settings.controls
+    }
     fn control<'a>(&'a self, did: &'a str, args: &'a Value) -> Operation<'a, Value> {
         Box::pin(async move {
             let op = args["op"]
@@ -141,9 +145,12 @@ impl CalibrationPort for DirectCamera {
                 return Err(Error::Invalid("camera operation"));
             }
             if args["execute"] != true {
-                return Ok(
-                    json!({"status":"preview","direction":direction,"message":"仅预检。执行时只点动一次，不改常看位。"}),
-                );
+                let mut preview = json!({"status":"preview","direction":direction,"message":"仅预检。执行时只点动一次，不改常看位。"});
+                if !cfg.controls {
+                    preview["authorized"] = json!(false);
+                    preview["reason"] = json!("not_authorized");
+                }
+                return Ok(preview);
             }
             let mut session = camera::connect(&data, did)
                 .await
@@ -165,6 +172,9 @@ impl CalibrationPort for DirectCamera {
     fn request<'a>(&'a self, did: &'a str, execute: bool) -> Operation<'a, Status> {
         Box::pin(async move {
             self.allow(execute)?;
+            if !self.state.calibration_ready().await? {
+                return Ok(Status::Cooldown);
+            }
             let data = self.credentials().await?;
             if !execute {
                 camera::validate(&data, did).map_err(Error::Unavailable)?;

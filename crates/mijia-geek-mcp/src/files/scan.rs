@@ -135,17 +135,12 @@ pub(super) async fn run(
     let mut skipped = BTreeSet::new();
     let mut complete = true;
     let mut checks = verify::Checks::default();
-    // Bound the structured reply size. A local request also has its own
-    // limit of 256 property reads, so scan one device at a time in that mode.
-    // The shared adapter batches its own requests and scans stored rules once.
-    let batch_limit = if shared {
-        ids.len().max(1)
-    } else if local || verify {
-        1
-    } else {
-        4
-    };
-    for batch in ids.chunks(batch_limit) {
+    // Share one evidence and route snapshot across nearby devices. Large
+    // specifications can exceed the response or local read limit. Split
+    // only such rejected read-only batches, never ambiguous failures.
+    let batch_limit = if shared { ids.len().max(1) } else { 4 };
+    let mut pending: Vec<_> = ids.chunks(batch_limit).rev().collect();
+    while let Some(batch) = pending.pop() {
         let mut args = json!({"dids":batch, "evidence":true, "response_format":"json"});
         if verify {
             args["detail"] = json!("full");
@@ -153,21 +148,27 @@ pub(super) async fn run(
         if local {
             args["local"] = json!(true);
         }
-        let page = client
-            .call("mijia_get_device", args)
-            .await
-            .map_err(|error| {
-                if shared {
-                    error
-                } else {
-                    Error::Validation(format!(
-                        "{} {} [{}]",
-                        error.user_message(),
-                        upgrade(),
-                        batch.join(", ")
-                    ))
-                }
-            })?;
+        let page = match client.call("mijia_get_device", args).await {
+            Ok(page) => page,
+            Err(Error::Validation(s))
+                if !shared
+                    && batch.len() > 1
+                    && (s.contains("256 reads") || s.contains("1000000")) =>
+            {
+                let (a, b) = batch.split_at(batch.len() / 2);
+                pending.extend([b, a]);
+                continue;
+            }
+            Err(error) if shared => return Err(error),
+            Err(error) => {
+                return Err(Error::Validation(format!(
+                    "{} {} [{}]",
+                    error.user_message(),
+                    upgrade(),
+                    batch.join(", ")
+                )));
+            }
+        };
         if page["truncated"] == true || page["count"].as_u64() != Some(batch.len() as u64) {
             return Err(invalid());
         }
@@ -239,3 +240,40 @@ pub(super) async fn run(
 }
 
 mod verify;
+
+#[cfg(test)]
+#[tokio::test]
+async fn local_scans_reuse_batches_and_split_only_read_limit_errors() {
+    use std::sync::Mutex;
+    struct Peer(Mutex<Vec<usize>>);
+    impl Tools for Peer {
+        fn call<'a>(
+            &'a self,
+            name: &'a str,
+            args: Value,
+        ) -> mijia_service::ports::Operation<'a, Value> {
+            assert_eq!(name, "mijia_get_device");
+            Box::pin(async move {
+                let ids = args["dids"].as_array().unwrap();
+                self.0.lock().unwrap().push(ids.len());
+                if ids.len() > 2 {
+                    return Err(Error::Validation(
+                        "select fewer devices or services (256 reads)".into(),
+                    ));
+                }
+                let records: Vec<_> = ids
+                    .iter()
+                    .map(|did| json!({"did":did,"found":false}))
+                    .collect();
+                Ok(
+                    json!({"count":records.len(),"devices":records,"evidenceScan":{"complete":true,"skipped":[]}}),
+                )
+            })
+        }
+    }
+    let peer = Peer(Mutex::default());
+    let ids = (0..6).map(|i| i.to_string()).collect::<Vec<_>>();
+    let report = run(&peer, &ids, true, false, false, false).await.unwrap();
+    assert_eq!(*peer.0.lock().unwrap(), [4, 2, 2, 2]);
+    assert_eq!(report["devices"][5]["did"], "5");
+}

@@ -609,6 +609,22 @@ fn reconnect_requires_fresh_samples_and_preserves_individual_outages() {
 }
 
 #[test]
+fn malformed_events_fail_even_when_device_is_offline_or_rule_is_disabled() {
+    for disabled in [false, true] {
+        let mut graph = night(120000);
+        graph["cfg"]["enable"] = json!(!disabled);
+        for bad in [
+            json!({"at":1,"did":"lamp","piid":1}),
+            json!({"at":1,"did":"lamp","eiid":1,"siid":2,"arguments":"invalid"}),
+            json!({"at":1,"did":"lamp","node":"missing"}),
+        ] {
+            let scenario = json!({"events":[{"at":0,"did":"lamp","online":false},bad]});
+            assert!(simulate(&graph, &scenario).is_err());
+        }
+    }
+}
+
+#[test]
 fn pending_timers_prevent_misleading_equivalence_or_assertion_success() {
     let s = json!({"start":"23:00","weekday":1,"untilMs":60000,"events":[{"node":"motion","at":0}],"expect":[{"action":{},"count":0}]});
     let report = compare(&night(120000), &night(300000), &s).unwrap();

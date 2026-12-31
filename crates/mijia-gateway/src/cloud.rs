@@ -43,6 +43,7 @@ use mijia_service::{Error, ports::LoginCode};
 mod camera;
 pub(crate) use camera::authorize_camera;
 pub mod enroll;
+pub mod scenes;
 
 const LOGIN: &str = "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=xiaomiio";
 const API: &str = "https://api.io.mi.com/app";
@@ -67,6 +68,10 @@ fn client(agent: &'static str, timeout: Duration) -> CloudResult<Client> {
 }
 
 async fn authorized(account: &str, pass_token: &str) -> CloudResult<(Client, Auth)> {
+    authorize(account, pass_token, false).await
+}
+
+async fn authorize(account: &str, pass_token: &str, mobile: bool) -> CloudResult<(Client, Auth)> {
     if !decimal_id(account) || !cookie_value(pass_token) {
         return Err(AUTH);
     }
@@ -74,7 +79,7 @@ async fn authorized(account: &str, pass_token: &str) -> CloudResult<(Client, Aut
         concat!("mijia-geek-mcp/", env!("CARGO_PKG_VERSION")),
         Duration::from_secs(15),
     )?;
-    let auth = login(&client, account, pass_token).await?;
+    let auth = login(&client, account, pass_token, mobile).await?;
     Ok((client, auth))
 }
 
@@ -135,6 +140,10 @@ struct Login {
     code: Option<i64>,
     location: String,
     ssecurity: Option<String>,
+    #[serde(rename = "userId", default)]
+    identity: serde_json::Value,
+    #[serde(rename = "cUserId")]
+    cloud_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -164,12 +173,20 @@ fn login_response(bytes: &[u8]) -> CloudResult<Login> {
     Ok(login)
 }
 
-fn checked_location(url: Url) -> CloudResult<Url> {
-    if url.scheme() != "https"
-        || !matches!(
+fn check_redirect(url: Url, mobile: bool) -> CloudResult<Url> {
+    let accepted = if mobile {
+        matches!(
+            url.host_str(),
+            Some("sts.api.mijia.tech" | "api.mijia.tech" | "account.xiaomi.com")
+        )
+    } else {
+        matches!(
             url.host_str(),
             Some("sts.api.io.mi.com" | "api.io.mi.com" | "account.xiaomi.com")
         )
+    };
+    if url.scheme() != "https"
+        || !accepted
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
@@ -198,6 +215,28 @@ fn security_bytes(encoded: String) -> CloudResult<Zeroizing<Vec<u8>>> {
 }
 
 impl LoginCookies {
+    fn from_mobile(account: &str, info: &Login, headers: &HeaderMap) -> CloudResult<Self> {
+        let mut jar = Self::default();
+        if !info.identity.is_null() {
+            if info
+                .identity
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| info.identity.as_u64().map(|id| id.to_string()))
+                .as_deref()
+                != Some(account)
+            {
+                return Err(AUTH);
+            }
+            jar.matched_user = true;
+        }
+        if let Some(cloud_id) = info.cloud_id.as_ref().filter(|v| cookie_value(v)) {
+            jar.c_user = Zeroizing::new(cloud_id.clone());
+        }
+        jar.collect(account, headers)?;
+        Ok(jar)
+    }
+
     fn collect(&mut self, account: &str, headers: &HeaderMap) -> CloudResult<()> {
         for header in headers.get_all(SET_COOKIE) {
             let raw = header.to_str().map_err(|_| AUTH)?;
@@ -246,12 +285,12 @@ fn http_failure(status: reqwest::StatusCode, fallback: &'static str) -> &'static
     }
 }
 
-async fn login(client: &Client, account: &str, token: &str) -> CloudResult<Auth> {
+async fn login(client: &Client, account: &str, token: &str, mobile: bool) -> CloudResult<Auth> {
     let cookie = secret_header(Zeroizing::new(format!(
         "userId={account}; passToken={token}"
     )))?;
     let response = client
-        .get(LOGIN)
+        .get(if mobile { enroll::SERVICE } else { LOGIN })
         .header(COOKIE, cookie)
         .send()
         .await
@@ -259,9 +298,15 @@ async fn login(client: &Client, account: &str, token: &str) -> CloudResult<Auth>
     if !response.status().is_success() {
         return Err(http_failure(response.status(), AUTH));
     }
+    let headers = response.headers().clone();
     let info = login_response(&body(response, 256 * 1024).await?)?;
-    let mut url = checked_location(Url::parse(&info.location).map_err(|_| AUTH)?)?;
-    let mut cookies = LoginCookies::default();
+    let location = |url| check_redirect(url, mobile);
+    let mut url = location(Url::parse(&info.location).map_err(|_| AUTH)?)?;
+    let mut cookies = if mobile {
+        LoginCookies::from_mobile(account, &info, &headers)?
+    } else {
+        LoginCookies::default()
+    };
     if let Some(encoded) = info.ssecurity {
         cookies.security = security_bytes(encoded)?;
     }
@@ -273,11 +318,20 @@ async fn login(client: &Client, account: &str, token: &str) -> CloudResult<Auth>
         }
         cookies.collect(account, response.headers())?;
         if cookies.complete() {
-            let cookie = secret_header(Zeroizing::new(format!(
-                "userId={account}; cUserId={}; serviceToken={}",
-                cookies.c_user.as_str(),
-                cookies.service.as_str()
-            )))?;
+            let cookie = if mobile {
+                secret_header(Zeroizing::new(format!(
+                    "userId={account}; cUserId={}; serviceToken={}; yetAnotherServiceToken={}; locale=zh_CN; countryCode=CN; timezone_id=Asia/Shanghai",
+                    cookies.c_user.as_str(),
+                    cookies.service.as_str(),
+                    cookies.service.as_str()
+                )))?
+            } else {
+                secret_header(Zeroizing::new(format!(
+                    "userId={account}; cUserId={}; serviceToken={}",
+                    cookies.c_user.as_str(),
+                    cookies.service.as_str()
+                )))?
+            };
             return Ok(Auth {
                 cookie,
                 security: cookies.security,
@@ -291,7 +345,7 @@ async fn login(client: &Client, account: &str, token: &str) -> CloudResult<Auth>
             .get(LOCATION)
             .and_then(|h| h.to_str().ok())
             .ok_or(AUTH)?;
-        url = checked_location(url.join(next).map_err(|_| AUTH)?)?;
+        url = location(url.join(next).map_err(|_| AUTH)?)?;
     }
     Err(AUTH)
 }
@@ -352,6 +406,8 @@ fn encrypted_field(key: &[u8; 32], value: &str) -> CloudResult<String> {
 
 #[derive(Serialize)]
 struct XiaomiForm {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssecurity: Option<String>,
     #[serde(rename = "_nonce")]
     nonce: String,
     data: String,
@@ -365,6 +421,7 @@ fn make_form(key: &[u8; 32], nonce: &[u8; 12], path: &str, json: &str) -> CloudR
     let data = encrypted_field(key, json)?;
     let hash = encrypted_field(key, &inner)?;
     Ok(XiaomiForm {
+        ssecurity: None,
         signature: signature(key, path, &data, Some(&hash)),
         nonce: B64.encode(nonce),
         data,
@@ -425,11 +482,20 @@ fn api_failure(bytes: &[u8]) -> &'static str {
 }
 
 fn decode<T: DeserializeOwned>(key: &[u8; 32], wire: &[u8]) -> CloudResult<T> {
+    let clear = decrypt(key, wire)?;
+    result(&clear)
+}
+
+fn decrypt(key: &[u8; 32], wire: &[u8]) -> CloudResult<Zeroizing<Vec<u8>>> {
     let mut clear = Zeroizing::new(B64.decode(wire.trim_ascii()).map_err(|_| CLOUD)?);
     transform(key, &mut clear)?;
-    let envelope: Envelope<T> = serde_json::from_slice(&clear).map_err(|_| api_failure(&clear))?;
+    Ok(clear)
+}
+
+fn result<T: DeserializeOwned>(clear: &[u8]) -> CloudResult<T> {
+    let envelope: Envelope<T> = serde_json::from_slice(clear).map_err(|_| api_failure(clear))?;
     if envelope.code != 0 {
-        return Err(api_failure(&clear));
+        return Err(api_failure(clear));
     }
     envelope.result.ok_or(CLOUD)
 }
@@ -441,20 +507,46 @@ impl Auth {
         path: &str,
         params: &str,
     ) -> CloudResult<T> {
+        self.post(client, path, params, false).await
+    }
+
+    async fn post<T: DeserializeOwned>(
+        &self,
+        client: &Client,
+        path: &str,
+        params: &str,
+        mobile: bool,
+    ) -> CloudResult<T> {
         let nonce = nonce()?;
         let key = signed_nonce(&self.security, &nonce);
-        let form = make_form(&key, &nonce, path, params)?;
-        let response = client
-            .post(format!("{API}{path}"))
-            .header(COOKIE, self.cookie.clone())
-            .form(&form)
-            .send()
-            .await
-            .map_err(|_| NETWORK)?;
+        let mut form = make_form(&key, &nonce, path, params)?;
+        let base = if mobile {
+            "https://api.mijia.tech/app"
+        } else {
+            API
+        };
+        let mut builder = client
+            .post(format!("{base}{path}"))
+            .header(COOKIE, self.cookie.clone());
+        if mobile {
+            form.ssecurity = Some(B64.encode(self.security.as_slice()));
+            builder = builder
+                .header("accept-encoding", "identity")
+                .header("miot-accept-encoding", "GZIP")
+                .header("miot-encrypt-algorithm", "ENCRYPT-RC4")
+                .header("x-xiaomi-protocal-flag-cli", "PROTOCAL-HTTP2");
+        }
+        let response = builder.form(&form).send().await.map_err(|_| NETWORK)?;
         if response.status() != reqwest::StatusCode::OK {
+            if mobile && response.status().as_u16() == 401 {
+                return Err(AUTH);
+            }
             return Err(http_failure(response.status(), CLOUD));
         }
         let bytes = body(response, 8 * 1024 * 1024).await?;
+        if mobile {
+            return scenes::decode_response(&key, &bytes);
+        }
         decode(&key, &bytes)
     }
 }
@@ -468,7 +560,7 @@ mod tests {
         let raw = br#"&&&START&&&{"code":0,"ssecurity":"YWJj","location":"https://sts.api.io.mi.com/sts"}"#;
         let info = login_response(raw).unwrap();
         assert_eq!(info.ssecurity.as_deref(), Some("YWJj"));
-        assert!(checked_location(Url::parse(&info.location).unwrap()).is_ok());
+        assert!(check_redirect(Url::parse(&info.location).unwrap(), false).is_ok());
         for bad in [
             r#"{"location":"https://sts.api.io.mi.com/sts"}"#,
             "&&&START&&&{malformed",
@@ -494,7 +586,10 @@ mod tests {
             "https://127.0.0.1/",
             "https://account.xiaomi.com/#fragment",
         ] {
-            assert_eq!(checked_location(Url::parse(invalid).unwrap()), Err(AUTH));
+            assert_eq!(
+                check_redirect(Url::parse(invalid).unwrap(), false),
+                Err(AUTH)
+            );
         }
     }
 

@@ -74,12 +74,17 @@ fn canonical(key: &str) -> Option<(&'static str, &'static str, &'static str)> {
         .find(|(k, zh, _)| *k == key || *zh == key)
 }
 
+/// The fourth field identifies the device family. Product and firmware
+/// revisions may change the remaining fields without changing this family.
+pub fn device_kind(urn: &str) -> Option<&str> {
+    urn.strip_prefix("urn:miot-spec-v2:device:")?
+        .split(':')
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
 fn kind(device: &Value) -> Option<&str> {
-    let mut urn = device["urn"].as_str()?.split(':');
-    if urn.next()? != "urn" || urn.next()? != "miot-spec-v2" || urn.next()? != "device" {
-        return None;
-    }
-    urn.next().filter(|s| !s.is_empty())
+    device_kind(device["urn"].as_str()?)
 }
 
 fn infer(device: &Value) -> Option<&'static str> {

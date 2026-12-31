@@ -22,7 +22,7 @@
     },
     "mijia_camera_presets": {
       "title": "Manage saved camera positions",
-      "description": "For a configured camera, list returns saved names, indices, coordinates and the table revision baseHash. update and delete require index and baseHash. Update a name or both coordinates together, preserving zoom. Protected presets include position 1 and position 2 on the 3 Pro. Use goto with index, or add with name, angle and elevation. Up to six positions are supported without duplicates or overwrites. Preview first. Only execute=true applies changes. verified refers to reported properties. Confirm physical position visually, and reload the table after unknown outcomes."
+      "description": "For a configured camera, list returns saved names, indices, coordinates and the table revision baseHash. update and delete require index and baseHash. Update a name or both coordinates together, preserving zoom. Protected presets include position 1 and position 2 on the 3 Pro. For goto, pass the index and the baseHash from list or preview to detect a reassigned position. For add, pass name, angle and elevation. Up to six positions are supported without duplicates or overwrites. Preview first. Only execute=true applies changes. verified refers to reported properties. Confirm physical position visually, and reload the table after unknown outcomes."
     },
     "mijia_get_properties": {
       "title": "Read device properties",

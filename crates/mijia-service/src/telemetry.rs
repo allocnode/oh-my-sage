@@ -190,7 +190,8 @@ pub struct Telemetry {
     clock: Arc<dyn Clock>,
     samples: Arc<Samples>,
     archive: Option<(HubIdentity, Arc<dyn Archive>)>,
-    last_archive_error: AtomicU64,
+    write_failures: Mutex<HashMap<String, u64>>,
+    last_event_gap: AtomicU64,
     flights: Mutex<HashMap<Key, Receiver>>,
     capacity: tokio::sync::Semaphore,
 }
@@ -206,7 +207,8 @@ impl Telemetry {
             source: source.filter(|r| Some(r.identity()) == identity),
             samples: Arc::default(),
             archive: None,
-            last_archive_error: AtomicU64::new(0),
+            write_failures: Mutex::default(),
+            last_event_gap: AtomicU64::new(0),
             flights: Mutex::default(),
             capacity: tokio::sync::Semaphore::new(3),
         }
@@ -228,20 +230,74 @@ impl Telemetry {
         if rows.is_empty() {
             return;
         }
-        if let Some((hub, db)) = self.archive.clone()
-            && crate::compute(move || db.append(hub, rows, now))
-                .await
-                .is_err()
+        let Some((hub, db)) = self.archive.clone() else {
+            return;
+        };
+        let devices = rows
+            .iter()
+            .map(|p| p.did.as_str())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if crate::compute(move || db.append(hub, rows, now))
+            .await
+            .is_err()
         {
-            self.last_archive_error.store(now.max(1), Ordering::Relaxed);
+            self.failed_write(devices, now);
+        }
+    }
+
+    fn failed_write(&self, devices: Vec<String>, now: u64) {
+        if let Ok(mut failures) = self.write_failures.lock() {
+            // No query can extend beyond one year. Keep diagnostics bounded
+            // even when a database stays unavailable during roster changes.
+            failures.retain(|_, at| now.saturating_sub(*at) <= 365 * 86_400_000);
+            for did in devices {
+                if failures.len() >= 4096 {
+                    let last = failures.values().copied().max().unwrap_or(now);
+                    failures.clear();
+                    failures.insert(String::new(), last);
+                }
+                failures
+                    .entry(did)
+                    .and_modify(|at| *at = (*at).max(now))
+                    .or_insert(now);
+            }
+        }
+    }
+
+    async fn note_gap(&self, now: u64) {
+        self.last_event_gap.fetch_max(now, Ordering::Relaxed);
+        if let Some((hub, db)) = self.archive.clone()
+            && crate::compute(move || {
+                db.record_events(
+                    hub,
+                    vec![json!({"at":now,"from":now,"kind":"gap","source":"properties"})],
+                    now,
+                )
+            })
+            .await
+            .is_err()
+        {
+            self.failed_write(vec![String::new()], now);
         }
     }
 
     fn archive_status(&self) -> Value {
         let mut status = json!({"enabled":self.archive.is_some()});
-        let failure = self.last_archive_error.load(Ordering::Relaxed);
+        let failure = self
+            .write_failures
+            .lock()
+            .ok()
+            .and_then(|entries| entries.values().copied().max())
+            .unwrap_or_default();
         if failure > 0 {
             status["lastWriteFailureAt"] = json!(failure);
+        }
+        let gap = self.last_event_gap.load(Ordering::Relaxed);
+        if gap > 0 {
+            status["lastEventGapAt"] = json!(gap);
         }
         status
     }
@@ -666,6 +722,7 @@ impl Telemetry {
     }
     pub async fn history(&self, args: &Value) -> Result<Value> {
         let query = HistoryQuery::parse(args, self.clock.millis())?;
+        let since = query.since;
         let samples = self.samples.clone();
         let archive = self.archive.clone();
         let mut report = crate::compute(move || {
@@ -680,7 +737,17 @@ impl Telemetry {
         })
         .await?;
         report["historyArchive"] = self.archive_status();
-        if self.last_archive_error.load(Ordering::Relaxed) > 0 {
+        let failed = self
+            .write_failures
+            .lock()
+            .map_err(|_| Error::Storage("history status"))?
+            .iter()
+            .any(|(did, at)| *at >= since && (did.is_empty() || args["did"] == *did));
+        let gap = self.last_event_gap.load(Ordering::Relaxed);
+        if gap > 0 && gap >= since {
+            report["eventGapAt"] = json!(gap);
+        }
+        if failed || report.get("eventGapAt").is_some() {
             report["complete"] = json!(false);
         }
         Ok(report)
@@ -701,6 +768,9 @@ impl Telemetry {
             }
         }
         let items = reply["items"].as_array().ok_or(Error::Protocol("events"))?;
+        if reply["gap"] == true || items.len() > 1024 {
+            self.note_gap(now).await;
+        }
         let mut durable = vec![];
         for v in items.iter().take(1024) {
             let Some((did, siid, piid)) = key(v) else {
@@ -855,6 +925,27 @@ mod tests {
             let history = t.history(&json!({"did":"fixture"})).await.unwrap();
             assert_eq!(history["readings"][0]["transport"].as_str(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn history_marks_only_relevant_archive_failures_and_queue_gaps() {
+        let t = Telemetry::new(Arc::new(crate::ports::WallClock), None, None);
+        let now = t.clock.millis();
+        let args = json!({"did":"lamp","minutes":1});
+        t.samples.observe(
+            &json!({"source":"hub","did":"lamp","siid":2,"piid":1,"value":true,"readAt":now}),
+        );
+        t.failed_write(vec!["other".into()], now);
+        t.failed_write(vec!["lamp".into()], now - 120_000);
+        assert_eq!(t.history(&args).await.unwrap()["complete"], true);
+        assert_eq!(
+            t.history(&json!({"did":"lamp","minutes":5})).await.unwrap()["complete"],
+            false
+        );
+        t.note_gap(now).await;
+        let result = t.history(&args).await.unwrap();
+        assert_eq!(result["complete"], false);
+        assert_eq!(result["eventGapAt"], now);
     }
 
     #[test]

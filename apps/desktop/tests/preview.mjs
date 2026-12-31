@@ -33,8 +33,17 @@ try {
   await page.addInitScript(() => {
     window.isTauri = true
     window.__TAURI_INTERNALS__ = {
+      transformCallback: (fn) => {
+        window.sendWorker = fn
+        return 1
+      },
       invoke: async (command, args) => {
+        if (command === 'watch_worker') return
         if (command === 'discover_services') {
+          if (location.search === '?launch')
+            await new Promise((resolve) => {
+              window.completeDiscovery = resolve
+            })
           const endpoint = 'http://192.168.1.12:13790/mcp'
           return {
             hosts: ['192.168.1.12'],
@@ -63,8 +72,21 @@ try {
             yaml: 'services: {}',
           }
         if (command === 'export_compose') return true
-        if (command === 'restore_service') return { mode: 'shared', connected: false, responsive: false }
+        if (command === 'restore_service') {
+          const connected = !!sessionStorage.getItem('pair-test')
+          return {
+            mode: 'shared',
+            connected,
+            responsive: connected,
+            endpoint: 'http://192.168.1.12:13790/mcp',
+          }
+        }
         if (command === 'account_step') {
+          if (args.op === 'options') return { status: 'ready', desktop: false, reuse: false }
+          if (args.op === 'invite') {
+            if (sessionStorage.getItem('pair-test') === 'legacy') throw Error('setup_unsupported')
+            return { code: '11111111-1111-4111-8111-111111111111', expiresIn: 300 }
+          }
           if (args.op === 'begin')
             return {
               status: 'pending',
@@ -81,7 +103,19 @@ try {
         }
         if (command === 'compare_rules') return window.compareOffline(args)
         if (command === 'service_status') return { mode: 'offline', connected: false, responsive: false }
-        if (command === 'detect_agents') return { cli: false, agents: [] }
+        if (command === 'detect_agents') return { cli: false, agents: window.testAgents || [] }
+        if (command === 'agent_models')
+          return [
+            {
+              id: 'demo',
+              name: 'Demo',
+              efforts: ['low', 'medium', 'high'],
+              defaultEffort: 'medium',
+              summary: true,
+              verbosity: true,
+              fast: true,
+            },
+          ]
         throw Error('Not an offline command')
       },
     }
@@ -108,7 +142,11 @@ try {
         getComputedStyle(document.querySelector('.viewport')).opacity === '1' &&
         [...document.querySelectorAll('.outcome')].every((el) => getComputedStyle(el).opacity === '1'),
     )
-    await page.waitForFunction(() => document.querySelector('aside').offsetHeight === innerHeight)
+    await page.waitForFunction(() =>
+      innerWidth < 640
+        ? !document.querySelector('.shell > aside')
+        : document.querySelector('.shell > aside')?.offsetHeight === innerHeight,
+    )
     await page.evaluate(() =>
       Promise.all(
         document
@@ -128,6 +166,13 @@ try {
     )
   }
   const button = (name) => page.getByRole('button', { name, exact: true })
+  await page.goto('https://sage.invalid/?launch')
+  await page.locator('#launch[data-stage=discover]').waitFor()
+  assert(await page.locator('#root').evaluate((el) => el.inert))
+  await page.screenshot({ path: resolve(output, 'opening.png') })
+  await page.evaluate(() => window.completeDiscovery())
+  await page.locator('#launch').waitFor({ state: 'detached' })
+  assert(!(await page.locator('#root').evaluate((el) => el.inert)))
   await page.goto('https://sage.invalid/')
   await button('先体验一下').waitFor()
   await page.getByText('在本机运行', { exact: true }).waitFor()
@@ -180,14 +225,48 @@ try {
   assert.equal(cells.length, 3)
   assert.deepEqual(cells, ['D+1 00:01:00', 'D+1 00:04:00', 'D+1 00:07:00'])
   await snap('simulation')
+  await button('在对话中讨论').click()
+  await page.locator('.changes .timeline').waitFor()
+  await snap('split')
+  await page.setViewportSize({ width: 850, height: 580 })
+  await button('修改对比').click()
+  await page.locator('.changes').waitFor()
+  await page.locator('.bar').getByRole('button', { name: '返回对话' }).click()
+  await page.setViewportSize({ width: 390, height: 500 })
+  for (const name of ['切换侧栏', '修改对比']) {
+    await button(name).click()
+    const sheet = page.getByRole('dialog')
+    await sheet.waitFor()
+    if (name === '修改对比') await sheet.locator('.timeline').waitFor()
+    await snap(name === '切换侧栏' ? 'drawer' : 'bottom-panel')
+    const rect = await sheet.boundingBox()
+    assert(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 390 && rect.y + rect.height <= 500)
+    await page.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'hidden' })
+  }
+  assert(await page.locator('textarea').inputValue())
+  await page.setViewportSize({ width: 1220, height: 800 })
+  await button('规则预演').click()
+  await page.locator('.timeline').waitFor()
   await button('切换主题').click()
   await page.setViewportSize({ width: 850, height: 580 })
   await snap('narrow')
   await button('新对话').click()
   await snap('dark')
+  await page.evaluate(() => {
+    window.testAgents = ['codex', 'opencode', 'claude', 'agy', 'copilot', 'qwen', 'dsh', 'doubao'].map(
+      (id) => ({ id, callable: true, installed: true }),
+    )
+  })
   await button('设置模型').click()
   await page.getByRole('dialog').waitFor()
+  await button('选择模型').click()
+  await button('Demo').click()
+  await page.getByText('更多参数', { exact: true }).click()
+  await page.getByLabel('思考强度').selectOption('high')
   await snap('model')
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await snap('model-wide')
   await page.keyboard.press('Escape')
   await button('服务与 Agent').click()
   await page.locator('.settings').first().waitFor()
@@ -211,6 +290,175 @@ try {
   assert.equal(await page.evaluate(() => window.testOfficialLink), 'https://account.xiaomi.com/fixture')
   await button('取消登录').click()
   await button('米家 App 扫码').waitFor()
+  for (const kind of ['legacy', 'current']) {
+    await page.evaluate((value) => {
+      localStorage.setItem('sage.setup.v1', 'nas')
+      sessionStorage.setItem('pair-test', value)
+    }, kind)
+    await page.reload()
+    await button('服务与 Agent').click()
+    await button('配对新电脑').click()
+    await button('复制地址').waitFor()
+    assert.equal(await page.locator('.settings .details code').first().textContent(), '192.168.1.12:13790')
+    if (kind === 'legacy') {
+      await page.getByText(/不支持配对码/).waitFor()
+      assert.equal(await button('重新生成配对码').count(), 0)
+    } else {
+      await button('重新生成配对码').waitFor()
+      await page.getByText(/5 分钟内有效/).waitFor()
+    }
+    await snap('pair-' + kind + '-narrow')
+    await page.setViewportSize({ width: 1220, height: 800 })
+    await page.locator('.viewport').evaluate((view) => view.scrollTo(0, 0))
+    await snap('pair-' + kind)
+    await page.setViewportSize({ width: 850, height: 580 })
+    await button('收起').click()
+    await button('配对新电脑').waitFor()
+  }
+  // Exercise the real editor at desktop and minimum window sizes. The only
+  // writes here are to the captured synthetic edit, never the account bridge.
+  await page.evaluate(() => {
+    const previous = window.__TAURI_INTERNALS__.invoke
+    const home = { id: 'fixture', name: '演示家庭' }
+    const devices = ['客厅', '餐厅', '主卧', '次卧', '书房'].map((room, i) => ({
+      did: 'ac-' + i,
+      name: room + '空调',
+      model: 'fixture.aircondition',
+      room,
+      triggers: [],
+      actions: [
+        { id: 'power', code: 1, name: '打开空调', field: 'p.2.1', setting: true },
+        { id: 'heat', code: 2, name: '打开制热', field: 'p.2.2', setting: 1 },
+        {
+          id: 'temp',
+          code: 3,
+          name: '设定指定温度',
+          field: 'p.2.4',
+          setting: 24,
+          range: { min: 16, max: 32, step: 1, unit: 'celsius' },
+        },
+      ],
+    }))
+    const actions = devices.flatMap((d) =>
+      d.actions.map(({ field, setting }) => ({
+        did: d.did,
+        device: d.name,
+        field,
+        setting,
+        label: 'set_properties',
+      })),
+    )
+    const scene = {
+      id: '1',
+      revision: 'fixture',
+      name: '冬日回家',
+      manual: true,
+      enabled: false,
+      actions,
+      triggers: [{ label: 'user.click' }],
+      conditions: [],
+      otherwise: [],
+    }
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== 'mobile_scenes') return previous(command, args)
+      switch (args.input.op) {
+        case 'list':
+          return {
+            status: 'ok',
+            source: 'desktop',
+            scope: 'offline',
+            home: home.id,
+            homes: [home],
+            scenes: [scene],
+          }
+        case 'catalog':
+          return { status: 'ok', devices }
+        case 'update':
+          window.capturedEdit = args.input
+          return { status: 'ok' }
+        default:
+          throw Error('unexpected command')
+      }
+    }
+  })
+  await page.setViewportSize({ width: 1220, height: 800 })
+  await button('自动化').click()
+  await page.getByRole('tab', { name: '手机米家 App' }).click()
+  await page.getByText('冬日回家', { exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('.step-summary').first().waitFor()
+  assert.equal(await dialog.locator('.step-summary').count(), 5)
+  assert.equal(await dialog.locator('.device-tile').count(), 5)
+  assert(!(await dialog.innerText()).includes('set_properties'))
+  await snap('mobile-editor')
+  await button('编辑设备动作 客厅空调').click()
+  assert.equal(await dialog.getByRole('slider').inputValue(), '24')
+  await button('调高温度').click()
+  await page.setViewportSize({ width: 390, height: 500 })
+  await snap('mobile-temperature')
+  assert(await button('完成修改').isVisible())
+  await button('完成修改').click()
+  await button('保存到米家').click()
+  await dialog.waitFor({ state: 'hidden' })
+  const edited = await page.evaluate(() => window.capturedEdit)
+  assert.deepEqual(
+    edited.actions,
+    Array.from({ length: 15 }, (_, index) =>
+      index === 2 ? { did: 'ac-0', index, card: 'temp', setting: 25 } : { index },
+    ),
+  )
+  // A real graph opens straight into rehearsal. A false reading is valid,
+  // the user can override it and a retry must preserve the override.
+  await page.evaluate(() => {
+    const previous = window.__TAURI_INTERNALS__.invoke
+    const lamp = { did: 'fixture-light', siid: 2, piid: 1 }
+    const devices = [
+      {
+        did: lamp.did,
+        name: '走廊壁灯',
+        properties: [{ ...lamp, name: 'on', dtype: 'bool', value: false, source: 'hub' }],
+      },
+    ]
+    const graph = {
+      id: 'entry',
+      cfg: { id: 'entry', enable: true, userData: { name: '走廊灯延时关闭' } },
+      nodes: [
+        {
+          id: 'lightOn',
+          type: 'deviceInput',
+          props: { ...lamp, dtype: 'bool', preload: true, operator: '=', v1: true },
+          outputs: { output: ['hold.input'] },
+        },
+        { id: 'hold', type: 'statusLast', props: { timeout: 5000 }, outputs: { output: ['off.trigger'] } },
+        { id: 'off', type: 'deviceOutput', props: { ...lamp, value: false }, outputs: { output: [] } },
+      ],
+    }
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === 'list_graphs')
+        return { graphs: [{ id: graph.id, name: graph.cfg.userData.name, enable: true }] }
+      if (command === 'get_graph' && args.id === graph.id) return { graph }
+      if (command === 'home_read' && ['mijia_get_device', 'mijia_get_properties'].includes(args.name))
+        return { devices }
+      return previous(command, args)
+    }
+  })
+  await page.setViewportSize({ width: 1220, height: 800 })
+  await page.getByRole('tab', { name: '米家极客版' }).click()
+  await page.getByText('走廊灯延时关闭', { exact: true }).click()
+  await page.getByText('中枢读取', { exact: true }).waitFor()
+  const forecast = page.locator('.forecast-body')
+  await forecast.getByText(/不会操作设备/).waitFor()
+  await page.locator('.starting-states').getByRole('button', { name: '开', exact: true }).click()
+  await forecast.getByText('5 秒后').waitFor()
+  await button('刷新状态').click()
+  await forecast.getByText('关闭走廊壁灯').waitFor()
+  await snap('hub-rehearsal')
+  await page.setViewportSize({ width: 390, height: 540 })
+  await button('模拟场景').click()
+  await button('查看执行过程').click()
+  await dialog.getByRole('tab', { name: '执行过程' }).click()
+  assert(!/lightOn|missing_|deviceInput/.test(await dialog.innerText()))
+  await snap('hub-trace')
   assert.deepEqual(errors, [])
   console.log('Offline browser exercise passed')
 } finally {

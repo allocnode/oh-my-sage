@@ -2,6 +2,7 @@ export type Text = (zh: string, en: string) => string
 export type Card = {
   id: string
   type: string
+  cfg?: Record<string, unknown>
   props?: Record<string, unknown>
   outputs?: Record<string, string[]>
 }
@@ -12,6 +13,7 @@ export type Draft = {
   title: string
   example: boolean
   created?: boolean
+  initialScenario?: Scenario
   before: Graph
   after: Graph
   scenario: Scenario
@@ -46,7 +48,16 @@ export type Comparison = {
   variableChanges?: unknown
   execute: false
 }
+export type WorkerReport = {
+  state: 'running' | 'recovering' | 'failed' | 'stopped'
+  attempt: number
+  service?: Service
+}
 export type Service = {
+  editorSession?: string
+  restoring?: boolean
+  recovery?: 'failed' | 'recovering'
+  attempt?: number
   platform?: 'fnos' | 'synology'
   mode: 'offline' | 'local' | 'shared'
   managed?: boolean
@@ -66,6 +77,8 @@ export type Device = {
   roomName?: string
   modelName?: string
   model?: string
+  urn?: string
+  icon?: string
   online?: boolean
 }
 export type Evidence = {
@@ -88,6 +101,8 @@ export type Target = {
   port: number
   user: string
   fingerprint: string
+  project?: string
+  expectedPort?: number
   password?: string
   keyPath?: string
 }
@@ -101,6 +116,8 @@ export type Plan = {
 export type Hub = { did: string; name: string; home?: string; ip: string; model: string; online: boolean }
 export type Login = {
   status: string
+  desktop?: boolean
+  reuse?: boolean
   error?: string
   attempt?: string
   qr?: string
@@ -108,9 +125,32 @@ export type Login = {
   hubs?: Hub[]
   code?: string
 }
-export type Probe = { arch: string; docker: string; compose: string; imageReady: boolean; port: number }
+export type Probe = {
+  project?: string
+  existing?: boolean
+  version?: string
+  targetVersion?: string
+  kind?: 'managed' | 'custom' | 'external'
+  action?: 'repair' | 'upgrade'
+  resume?: boolean
+  arch: string
+  docker: string
+  compose: string
+  imageReady: boolean
+  port: number
+}
 export const pretty = (input: unknown) => JSON.stringify(input, null, 2)
 export const maxBytes = 8 * 1024 * 1024
+export const maxBundleBytes = 26 * 1024 * 1024
+function bounded(value: unknown, limit: number) {
+  if (new Blob([JSON.stringify(value)]).size > limit) throw Error('too_large')
+}
+export function serializeDraft(d: Draft) {
+  const { initialScenario: _initial, ...fields } = d
+  const file = { ...fields, format: 'oh-my-sage/preview-1' }
+  const readable = pretty(file)
+  return new Blob([readable]).size <= maxBundleBytes ? readable : JSON.stringify(file)
+}
 export const mins = 60000
 
 export function example(t: Text): Draft {
@@ -177,6 +217,7 @@ export function parseGraph(v: unknown): Graph {
   const g = Array.isArray(raw) ? { nodes: raw } : raw
   if (!record(g) || !Array.isArray(g.nodes) || g.nodes.length === 0 || g.nodes.length > 2048)
     throw Error('invalid_graph')
+  bounded(g, maxBytes)
   const ids = new Set<string>()
   for (const n of g.nodes) {
     if (
@@ -199,13 +240,22 @@ export function parseScenario(s: unknown): Scenario {
     s.events.length > 4096 ||
     typeof s.untilMs !== 'number' ||
     !Number.isSafeInteger(s.untilMs) ||
-    s.untilMs < 1 ||
+    s.untilMs < 0 ||
     s.untilMs > 31 * 86400000
   )
     throw Error('invalid_scenario')
   if (
     s.start !== undefined &&
-    (typeof s.start !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(s.start))
+    (typeof s.start !== 'string' || !/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(s.start))
+  )
+    throw Error('invalid_scenario')
+  bounded(s, 2 * 1024 * 1024)
+  if (
+    s.date !== undefined &&
+    (typeof s.date !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(s.date) ||
+      !Number.isFinite(Date.parse(s.date)) ||
+      new Date(s.date).toISOString().slice(0, 10) !== s.date)
   )
     throw Error('invalid_scenario')
   let last = 0
@@ -269,6 +319,14 @@ export function grouped(actions: Action[]) {
 export function errorLabel(t: Text, error: unknown) {
   const code = error instanceof Error ? error.message : String(error)
   const labels: Record<string, string> = {
+    preview_unauthorized: t(
+      '服务没有开放这项操作，未发送指令。',
+      'This action is disabled on the service. No command was sent.',
+    ),
+    export_failed: t(
+      '保存失败，请选择可写入的文件夹并重试。',
+      'Unable to save. Choose a writable folder and try again.',
+    ),
     preview_rejected: t(
       '无法预览，已停止。请核对本地授权、设备和参数。',
       'Preview refused. Check local permissions, device and values.',
@@ -310,7 +368,10 @@ export function errorLabel(t: Text, error: unknown) {
       'Check the start time, event order and duration.',
     ),
     simulation_failed: t('预演未完成，请检查卡片参数和场景输入。', 'Check the graph and scenario inputs.'),
-    too_large: t('文件超过 8 MB。', 'File exceeds 8 MB.'),
+    too_large: t(
+      '单条规则最多 8 MiB，场景 2 MiB，完整草稿 26 MiB。',
+      'Limits are 8 MiB per rule, 2 MiB per scenario and 26 MiB per draft.',
+    ),
     desktop_only: t('请在桌面程序中打开此功能。', 'Open this feature in the desktop app.'),
   }
   return Object.hasOwn(labels, code)
