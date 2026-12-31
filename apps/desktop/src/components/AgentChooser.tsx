@@ -10,6 +10,7 @@ import {
   Terminal,
   SquareCode,
   Orbit,
+  Eclipse,
   Hexagon,
   MessagesSquare,
   Waves,
@@ -20,7 +21,13 @@ import { Input } from './ui/input'
 import { Button } from './ui/button'
 import type { Model } from './Chat'
 import type { Text } from '@/lib/model'
-import { localAgents as agents, type LocalAgent, type ModelInfo, type AgentOptions } from '@/lib/agent'
+import {
+  localAgents as agents,
+  assistants,
+  type LocalAgent,
+  type ModelInfo,
+  type AgentOptions,
+} from '@/lib/agent'
 import { native } from '@/lib/native'
 import './agents.css'
 
@@ -30,6 +37,7 @@ export function AgentIcon({ id }: { id?: string }) {
     claude: Asterisk,
     opencode: SquareCode,
     agy: Orbit,
+    grok: Eclipse,
     qwen: Hexagon,
     doubao: MessagesSquare,
     dsh: Waves,
@@ -44,26 +52,7 @@ export function AgentIcon({ id }: { id?: string }) {
 }
 
 export function agentName(id: string) {
-  switch (id) {
-    case 'codex':
-      return 'Codex'
-    case 'opencode':
-      return 'OpenCode'
-    case 'copilot':
-      return 'GitHub Copilot'
-    case 'agy':
-      return 'Antigravity (agy)'
-    case 'qwen':
-      return 'Qwen Code'
-    case 'dsh':
-      return 'DeepSeek Harness'
-    case 'doubao':
-      return 'Doubao CLI'
-    case 'claude':
-      return 'Claude Code'
-    default:
-      return id
-  }
+  return Object.hasOwn(assistants, id) ? assistants[id as LocalAgent].name : id
 }
 
 export function normalizeModel(config: Model): Model {
@@ -365,7 +354,7 @@ function ModelList(props: Props) {
     setModels(undefined)
     reload((n) => n + 1)
   }
-  const manual = agent && ['claude', 'qwen', 'dsh'].includes(agent)
+  const manual = agent && assistants[agent].manual
   const refreshLabel = t('刷新模型列表', 'Refresh models')
   return (
     <div className="agent-model">
@@ -554,12 +543,7 @@ export function AgentChooser(props: Props) {
       <div role="group" className="agent-options" aria-label={t('对话方式', 'Chat provider')}>
         {available.map((id) => (
           <button type="button" key={id} aria-pressed={id === config.agent} onClick={() => select(id)}>
-            <AgentIcon id={id} />{' '}
-            {id === 'doubao'
-              ? t('豆包工作', 'Doubao CLI')
-              : id === 'qwen'
-                ? t('千问 Qwen Code', 'Qwen Code')
-                : agentName(id)}
+            <AgentIcon id={id} /> {t(assistants[id].zh ?? agentName(id), agentName(id))}
             {id === config.agent && <CircleCheck size={15} />}
           </button>
         ))}

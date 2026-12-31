@@ -1,8 +1,11 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { LanguageModel } from 'ai'
 
-export const localAgents = ['codex', 'opencode', 'claude', 'agy', 'qwen', 'doubao', 'dsh', 'copilot'] as const
-export type LocalAgent = (typeof localAgents)[number]
+import assistantCatalog from './assistants.json'
+export type LocalAgent = keyof typeof assistantCatalog
+export const localAgents = Object.keys(assistantCatalog) as LocalAgent[]
+export const assistants: Record<LocalAgent, { name: string; zh?: string; manual?: boolean }> =
+  assistantCatalog
 export type AgentOptions = { effort?: string; summary?: string; verbosity?: string; fast?: boolean }
 export type ModelInfo = {
   id: string

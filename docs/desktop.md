@@ -45,14 +45,15 @@
 | Codex | 本机 Codex 的模型列表 | 思考强度、回答详略、推理摘要、快速模式 |
 | OpenCode | 本机 OpenCode 的服务商和模型 | 思考强度 |
 | Antigravity CLI（`agy`） | `agy models` | 思考强度 |
-| Claude Code | 常用别名，也能手填 | 思考强度 |
+| Grok Build（`grok`） | 通过 ACP 读取已登录账号的模型，旧版用 `grok models` | 思考强度 |
+| Claude Code | 已安装的 Claude ACP 适配器、常用别名或手填 | 思考强度 |
 | 千问 Qwen Code | 本机配置，也能手填 | 模型名称 |
 | 豆包工作 CLI | `doubao model list` | 思考强度 |
 | DeepSeek Harness（`dsh`） | 内置候选，也能手填 | 思考强度 |
 | GitHub Copilot CLI | 当前账号的模型列表 | 思考强度 |
 | 自定义 API | 输入模型名或点击「读取模型列表」 | 温度、Top P、最大输出长度、思考强度 |
 
-使用本机助手需要先安装并登录对应的命令行工具。只装了聊天客户端时，可以选「自定义 API」，填入服务商提供的密钥。Codex 命令行没有温度选项。
+使用本机助手需要先安装并登录对应的命令行工具。Grok Build 识别的是 `grok`。应用也能复用本机已有的 `claude-agent-acp` 和 `codex-acp` 查询模型，无需为此新建对话。只装了聊天客户端时，可以选「自定义 API」，填入服务商提供的密钥。Codex 命令行没有温度选项。
 
 桌面对话助手能查规则、讨论草稿，不能替你保存、启停规则或控制设备。要让外部助手直接写入中枢，可以[给它接入 MCP](../README.md)。
 
@@ -125,14 +126,15 @@ Go to **Settings → Assistant & chats → Chat model**. Choose an assistant and
 | Codex | Local Codex model list | Reasoning effort, verbosity, reasoning summary, fast mode |
 | OpenCode | Providers and models in OpenCode | Reasoning effort |
 | Antigravity CLI (`agy`) | `agy models` | Reasoning effort |
-| Claude Code | Common aliases or a model ID | Reasoning effort |
+| Grok Build (`grok`) | Model list over ACP, with `grok models` as a fallback | Reasoning effort |
+| Claude Code | Installed Claude ACP adapter, common aliases or a model ID | Reasoning effort |
 | Qwen Code | Local settings or a model ID | Model ID |
 | Doubao CLI | `doubao model list` | Reasoning effort |
 | DeepSeek Harness (`dsh`) | Built-in suggestions or a model ID | Reasoning effort |
 | GitHub Copilot CLI | Models available to your account | Reasoning effort |
 | Custom API | Enter a model ID or click **Load models** | Temperature, top P, max output tokens, reasoning effort |
 
-Install the assistant’s CLI and sign in there first. If you only have the chat app, you can choose **Custom API** and enter a provider key. Codex CLI has no temperature setting.
+Install the assistant’s CLI and sign in there first. For Grok Build, use `grok`. The app can also query installed `claude-agent-acp` and `codex-acp` adapters without opening a chat. If you only have the chat app, you can choose **Custom API** and enter a provider key. Codex CLI has no temperature setting.
 
 The desktop assistant can look up rules and discuss drafts. It can’t save changes, toggle rules, or operate devices. To let an external assistant edit hub rules directly, [connect it through MCP](../README.en.md).
 

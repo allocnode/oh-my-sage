@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { streamChat, type ChatEvent, type ChatMessage, type ChatOptions } from '../src/lib/chat'
+import { localAgents } from '../src/lib/agent'
 import { example } from '../src/lib/model'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -380,7 +381,7 @@ test('provider rejection is never reported or persisted verbatim', async () => {
 })
 
 const local = { agent: 'codex' as const, model: '', apiKey: '', baseURL: '' }
-test.each(['codex', 'opencode', 'claude', 'agy', 'doubao', 'qwen', 'dsh', 'copilot'] as const)(
+test.each(localAgents)(
   'routes %s through the CLI without carrying API keys or hidden tool history',
   async (agent) => {
     invoke.mockResolvedValue('Hello')

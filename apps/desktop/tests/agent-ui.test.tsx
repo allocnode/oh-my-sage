@@ -47,6 +47,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('Grok Build uses its own catalog and retains the selected native effort', async () => {
+  agents.mockResolvedValue({ agents: [{ id: 'grok', callable: true }] })
+  models.mockResolvedValue([
+    { id: 'demo', name: 'Grok model', efforts: ['low', 'high'], defaultEffort: 'low' },
+  ])
+  const save = show()
+  await screen.findByRole('button', { name: 'Grok Build' })
+  click('Choose model')
+  await screen.findByRole('button', { name: 'Grok model' })
+  expect(models).toHaveBeenCalledWith('grok', false)
+  click('Grok model')
+  fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'high' } })
+  click('Apply')
+  expect(save.mock.calls[0][0]).toMatchObject({ agent: 'grok', model: 'demo', options: { effort: 'high' } })
+})
+
 test('fresh setup prefers an installed agent without showing API fields or sending a prompt', async () => {
   const save = show()
   expect(await screen.findByRole('button', { name: 'Codex' })).toHaveProperty('ariaPressed', 'true')

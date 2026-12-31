@@ -254,12 +254,16 @@ try {
   await button('新对话').click()
   await snap('dark')
   await page.evaluate(() => {
-    window.testAgents = ['codex', 'opencode', 'claude', 'agy', 'copilot', 'qwen', 'dsh', 'doubao'].map(
-      (id) => ({ id, callable: true, installed: true }),
-    )
+    window.testAgents = ['codex', 'opencode', 'agy', 'grok'].map((id) => ({
+      id,
+      callable: true,
+      installed: true,
+    }))
   })
   await button('设置模型').click()
   await page.getByRole('dialog').waitFor()
+  await button('Grok Build').click()
+  await button('Codex').click()
   await button('选择模型').click()
   await button('Demo').click()
   await page.getByText('更多参数', { exact: true }).click()

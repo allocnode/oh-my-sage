@@ -1,0 +1,11 @@
+{
+  "codex": { "name": "Codex", "config": ".codex", "configEnv": "CODEX_HOME", "acp": { "companion": "codex-acp", "npm": "@agentclientprotocol/codex-acp/dist/index.js" } },
+  "opencode": { "name": "OpenCode", "config": ".config/opencode", "configEnv": "OPENCODE_CONFIG_DIR", "bin": ".opencode/bin" },
+  "claude": { "name": "Claude Code", "acp": { "companion": "claude-agent-acp", "npm": "@agentclientprotocol/claude-agent-acp/dist/index.js" }, "config": ".claude", "configEnv": "CLAUDE_CONFIG_DIR", "npm": "@anthropic-ai/claude-code/cli.js", "manual": true },
+  "agy": { "name": "Antigravity (agy)", "config": ".gemini/antigravity-cli", "configEnv": "AGY_HOME", "bin": ".agy/bin", "windowsBin": "agy/bin" },
+  "grok": { "name": "Grok Build", "acp": { "args": ["agent", "--no-leader", "stdio"] }, "config": ".grok", "configEnv": "GROK_HOME", "bin": ".grok/bin" },
+  "qwen": { "name": "Qwen Code", "zh": "千问 Qwen Code", "config": ".qwen", "configEnv": "QWEN_HOME", "npm": "@qwen-code/qwen-code/cli-entry.js", "manual": true },
+  "doubao": { "name": "Doubao CLI", "zh": "豆包工作", "windowsBin": "doubao_cli/app/current", "macBin": "Library/Application Support/doubao_cli/app/current", "linuxBin": "doubao_cli/app/current" },
+  "dsh": { "name": "DeepSeek Harness", "npm": "@deepseek-ai/dsh/lib/bin.js", "manual": true },
+  "copilot": { "name": "GitHub Copilot" }
+}

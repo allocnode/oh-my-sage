@@ -10,6 +10,33 @@ mod run;
 use crate::{Reply, model::Streams};
 use tauri::State;
 
+// Detection, model settings and the chooser share one shipped catalog.
+static CATALOG: std::sync::LazyLock<serde_json::Map<String, Value>> =
+    std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../src/lib/assistants.json"))
+            .expect("assistant catalog")
+    });
+
+fn env_dir(key: &str) -> Option<PathBuf> {
+    env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+fn config_root(name: &str, info: &Value, home: Option<&Path>) -> Option<PathBuf> {
+    info["configEnv"]
+        .as_str()
+        .and_then(env_dir)
+        .or_else(|| {
+            if name == "opencode" {
+                env_dir("XDG_CONFIG_HOME").map(|dir| dir.join("opencode"))
+            } else {
+                None
+            }
+        })
+        .or_else(|| Some(home?.join(info["config"].as_str()?)))
+}
+
 fn executable(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
         return false;
@@ -59,19 +86,8 @@ fn npm_binary(dir: &Path, name: &str) -> Option<PathBuf> {
             return Some(bin);
         }
     }
-    let entry = match name {
-        "qwen" => Some("@qwen-code/qwen-code/cli-entry.js"),
-        "claude" => Some("@anthropic-ai/claude-code/cli.js"),
-        "dsh" => Some("@deepseek-ai/dsh/lib/bin.js"),
-        _ => None,
-    };
-    if let Some(entry) = entry {
-        let file = if dir.ends_with("node_modules/.bin") {
-            dir.parent()?.join(entry)
-        } else {
-            dir.join("node_modules").join(entry)
-        };
-        return file.is_file().then_some(file);
+    if let Some(entry) = CATALOG.get(name)?["npm"].as_str() {
+        return node_entry(dir, entry);
     }
     if name == "opencode" {
         let file = dir.join("node_modules/@opencode/cli/bin/opencode.exe");
@@ -103,11 +119,40 @@ fn node(paths: &[PathBuf]) -> Option<PathBuf> {
         .find(|p| executable(p))
 }
 
+// Only look up companion commands from the shipped manifest. They can
+// supply a catalog independently from the CLI that handles actual messages.
+fn companion(spec: &Value) -> Option<PathBuf> {
+    let name = spec["companion"].as_str()?;
+    let paths = search_paths();
+    let filename = format!("{name}{}", env::consts::EXE_SUFFIX);
+    for dir in paths.iter().filter(|p| p.is_absolute()) {
+        let path = dir.join(&filename);
+        if executable(&path) {
+            return Some(path);
+        }
+        #[cfg(windows)]
+        if let Some(entry) = spec["npm"].as_str()
+            && let Some(path) = node_entry(dir, entry)
+            && node(&paths).is_some()
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn node_entry(dir: &Path, entry: &str) -> Option<PathBuf> {
+    let file = if dir.ends_with("node_modules/.bin") {
+        dir.parent()?.join(entry)
+    } else {
+        dir.join("node_modules").join(entry)
+    };
+    file.is_file().then_some(file)
+}
+
 fn locate(paths: &[PathBuf], name: &str) -> Option<PathBuf> {
-    if !matches!(
-        name,
-        "codex" | "opencode" | "claude" | "agy" | "qwen" | "dsh" | "doubao" | "copilot"
-    ) {
+    if !CATALOG.contains_key(name) {
         return None;
     }
     let filename = format!("{name}{}", env::consts::EXE_SUFFIX);
@@ -135,21 +180,24 @@ fn has_skill(root: &Path) -> bool {
     })
 }
 
-fn inspect<const N: usize>(
+fn inspect<'a>(
     paths: &[PathBuf],
     shared: Option<&Path>,
-    agents: [(&str, Option<PathBuf>); N],
+    agents: impl IntoIterator<Item = (&'a str, Option<PathBuf>)>,
 ) -> Value {
     let shared_skill = shared.is_some_and(has_skill);
-    let agents = agents.map(|(id, root)| {
-        let callable = locate(paths, id).is_some();
-        json!({
-            "id":id,
-            "installed":callable || present(paths, id),
-            "callable":callable,
-            "skill":shared_skill || root.as_deref().is_some_and(has_skill)
+    let agents: Vec<_> = agents
+        .into_iter()
+        .map(|(id, root)| {
+            let callable = locate(paths, id).is_some();
+            json!({
+                "id":id,
+                "installed":callable || present(paths, id),
+                "callable":callable,
+                "skill":shared_skill || root.as_deref().is_some_and(has_skill)
+            })
         })
-    });
+        .collect();
     json!({"cli":present(paths, "oh-my-sage-mcp") || present(paths, "mijia-geek-mcp"), "agents":agents.as_slice()})
 }
 
@@ -183,6 +231,15 @@ fn store_codex() -> Option<PathBuf> {
     None
 }
 
+fn append_paths(paths: &mut Vec<PathBuf>, root: &Path, key: &str) {
+    paths.extend(
+        CATALOG
+            .values()
+            .filter_map(|info| info[key].as_str())
+            .map(|dir| root.join(dir)),
+    )
+}
+
 fn search_paths() -> Vec<PathBuf> {
     let home = env::home_dir();
     let mut paths = env::var_os("PATH")
@@ -190,22 +247,19 @@ fn search_paths() -> Vec<PathBuf> {
         .unwrap_or_default();
     if let Some(home) = &home {
         paths.push(home.join(".local/bin"));
-        paths.push(home.join(".opencode/bin"));
-        paths.push(home.join(".agy/bin"));
+        append_paths(&mut paths, home, "bin");
         #[cfg(target_os = "macos")]
-        paths.push(home.join("Library/Application Support/doubao_cli/app/current"));
+        append_paths(&mut paths, home, "macBin");
         #[cfg(target_os = "linux")]
-        paths.push(
-            env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/share"))
-                .join("doubao_cli/app/current"),
+        append_paths(
+            &mut paths,
+            &env_dir("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share")),
+            "linuxBin",
         );
     }
     #[cfg(windows)]
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        paths.push(PathBuf::from(&local).join("doubao_cli/app/current"));
-        paths.push(PathBuf::from(local).join("agy/bin"));
+    if let Some(local) = env_dir("LOCALAPPDATA") {
+        append_paths(&mut paths, &local, "windowsBin");
     }
     #[cfg(windows)]
     if let Some(programs) = env::var_os("ProgramFiles") {
@@ -233,50 +287,16 @@ pub async fn detect_agents() -> Value {
     tokio::task::spawn_blocking(|| {
         let home = env::home_dir();
         let paths = search_paths();
-        let relative = |key: &str, folder: &str| {
-            env::var_os(key)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| home.as_ref().map(|p| p.join(folder)))
-        };
-        let codex = relative("CODEX_HOME", ".codex");
-        let claude = relative("CLAUDE_CONFIG_DIR", ".claude");
-        let opencode = env::var_os("OPENCODE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| relative("XDG_CONFIG_HOME", ".config").map(|p| p.join("opencode")));
         inspect(
             &paths,
             home.as_ref().map(|p| p.join(".agents")).as_deref(),
-            [
-                ("codex", codex),
-                ("opencode", opencode),
-                ("claude", claude),
-                ("agy", relative("AGY_HOME", ".gemini/antigravity-cli")),
-                ("qwen", relative("QWEN_HOME", ".qwen")),
-                ("dsh", None),
-                ("doubao", None),
-                ("copilot", None),
-            ],
+            CATALOG
+                .iter()
+                .map(|(id, info)| (id.as_str(), config_root(id, info, home.as_deref()))),
         )
     })
     .await
-    .unwrap_or_else(|_| {
-        inspect(
-            &[],
-            None,
-            [
-                ("codex", None),
-                ("opencode", None),
-                ("claude", None),
-                ("agy", None),
-                ("qwen", None),
-                ("dsh", None),
-                ("doubao", None),
-                ("copilot", None),
-            ],
-        )
-    })
+    .unwrap_or_else(|_| inspect(&[], None, CATALOG.keys().map(|id| (id.as_str(), None))))
 }
 
 #[tauri::command]
@@ -353,6 +373,24 @@ mod tests {
         assert_eq!(npm_binary(dir, "codex"), Some(file));
     }
 
+    #[test]
+    fn grok_cli_is_available_without_terminal_path_or_editor_shims() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join(".grok/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let file = bin.join(format!("grok{}", env::consts::EXE_SUFFIX));
+        std::fs::write(&file, "fixture").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut paths = vec![];
+        append_paths(&mut paths, root.path(), "bin");
+        assert_eq!(locate(&paths, "grok"), Some(file));
+        assert!(locate(&paths, "grok-build").is_none());
+    }
+
     #[cfg(windows)]
     #[test]
     fn installed_agents_resolve_the_package_instead_of_a_shell_shim() {
@@ -380,7 +418,7 @@ mod tests {
     #[ignore = "manual check with installed assistant CLIs"]
     async fn installed_model_catalogs() {
         let mut found = 0;
-        for name in ["codex", "opencode", "agy"] {
+        for name in ["codex", "opencode", "agy", "grok"] {
             if locate(&search_paths(), name).is_none() {
                 continue;
             }

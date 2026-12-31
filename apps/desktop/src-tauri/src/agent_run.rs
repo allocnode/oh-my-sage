@@ -9,6 +9,8 @@ use tokio::{
     process::Command,
 };
 
+#[path = "agent_run/acp.rs"]
+mod acp;
 #[path = "agent_run/agy.rs"]
 mod agy;
 #[path = "agent_run/codex.rs"]
@@ -136,6 +138,20 @@ fn command(path: &Path, cwd: &Path, agent: &str) -> Command {
         }
     }
     match agent {
+        "grok" => {
+            cmd.env("GROK_DISABLE_AUTOUPDATER", "1");
+            for key in [
+                "GROK_CURSOR_MCPS_ENABLED",
+                "GROK_CURSOR_HOOKS_ENABLED",
+                "GROK_CLAUDE_MCPS_ENABLED",
+                "GROK_CLAUDE_HOOKS_ENABLED",
+            ] {
+                cmd.env(key, "0");
+            }
+            if let Some(home) = super::env_dir("GROK_HOME") {
+                cmd.env("GROK_HOME", home);
+            }
+        }
         "opencode" => {
             cmd.env("XDG_CONFIG_HOME", cwd.join(".config"))
                 .env("XDG_STATE_HOME", cwd.join(".state"))
@@ -327,14 +343,81 @@ async fn open_catalog(path: &Path, cwd: &Path) -> Reply<Vec<ModelInfo>> {
         .collect())
 }
 
+fn grok_names(bytes: &[u8]) -> Reply<Vec<ModelInfo>> {
+    let mut seen = std::collections::HashSet::new();
+    Ok(std::str::from_utf8(bytes)
+        .map_err(|_| FAILED)?
+        .lines()
+        .filter_map(|row| {
+            let line = row.trim();
+            let id = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))?
+                .split_ascii_whitespace()
+                .next()?;
+            if !model_ok(id) || id.contains("://") || !seen.insert(id) {
+                return None;
+            }
+            Some(ModelInfo::named(id, &[]))
+        })
+        .take(2048)
+        .collect())
+}
+
 pub(super) async fn list_models(
     path: &Path,
     cwd: &Path,
     agent: &str,
     refresh: bool,
 ) -> Reply<Vec<ModelInfo>> {
+    // Use installed protocol companions where present. Native providers
+    // retain their own login, execution and unsupported-option behavior.
+    if agent == "codex"
+        && let Ok(rows) = codex::catalog(path, cwd, refresh).await
+        && !rows.is_empty()
+    {
+        return Ok(rows);
+    }
+    if let Some(spec) = super::CATALOG.get(agent).and_then(|info| info.get("acp")) {
+        let exe = if spec["companion"].is_string() {
+            super::companion(spec)
+        } else {
+            Some(path.to_owned())
+        };
+        if let Some(exe) = exe {
+            let mut cmd = command(&exe, cwd, agent);
+            cmd.args(
+                spec["args"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            );
+            if let Ok(Ok(mut rows)) =
+                tokio::time::timeout(std::time::Duration::from_secs(13), acp::catalog(cmd)).await
+                && !rows.is_empty()
+            {
+                for model in &mut rows {
+                    model.efforts.retain(|e| valid_effort(agent, e));
+                    if model
+                        .default_effort
+                        .as_ref()
+                        .is_some_and(|e| !model.efforts.contains(e))
+                    {
+                        model.default_effort = None;
+                    }
+                }
+                return Ok(rows);
+            }
+        }
+    }
     match agent {
-        "codex" => codex::catalog(path, cwd, refresh).await,
+        "grok" => {
+            let mut fallback = command(path, cwd, agent);
+            fallback.arg("models");
+            grok_names(&run(fallback, "").await?)
+        }
+        "codex" => Ok(vec![]),
         "opencode" => open_catalog(path, cwd).await,
         "doubao" => doubao::catalog(path, cwd).await,
         "copilot" => copilot::catalog(path, cwd).await,
@@ -350,22 +433,32 @@ pub(super) async fn list_models(
     }
 }
 
+fn valid_effort(agent: &str, level: &str) -> bool {
+    match agent {
+        "codex" => effort_ok(level),
+        "claude" => matches!(
+            level,
+            "low" | "medium" | "high" | "xhigh" | "max" | "ultracode"
+        ),
+        "grok" | "opencode" => variant_ok(level),
+        _ => false,
+    }
+}
+
 fn configure(request: &mut Command, agent: &str, model: &str, opts: &AgentOptions) -> Reply<()> {
     let mut selected = model.to_owned();
     if let Some(level) = opts.effort.as_deref() {
+        if !valid_effort(agent, level) {
+            return Err(INVALID);
+        }
         match agent {
-            "opencode" if variant_ok(level) && !model.is_empty() && !model.contains('#') => {
+            "opencode" if !model.is_empty() && !model.contains('#') => {
                 selected = format!("{model}#{level}")
             }
-            "codex" if effort_ok(level) => {
-                request.args(["--effort", level]);
+            "grok" => {
+                request.args(["--reasoning-effort", level]);
             }
-            "claude"
-                if matches!(
-                    level,
-                    "low" | "medium" | "high" | "xhigh" | "max" | "ultracode"
-                ) =>
-            {
+            "codex" | "claude" => {
                 request.args(["--effort", level]);
             }
             _ => return Err(INVALID),
@@ -417,6 +510,24 @@ pub(super) async fn answer(
     }
     let mut request = command(path, cwd, agent);
     match agent {
+        "grok" => {
+            request.args([
+                "--verbatim",
+                "--tools",
+                "",
+                "--deny",
+                "MCPTool",
+                "--no-subagents",
+                "--disable-web-search",
+                "--no-memory",
+                "--max-turns",
+                "1",
+                "--permission-mode",
+                "dontAsk",
+                "--output-format",
+                "json",
+            ]);
+        }
         "dsh" => return dsh::answer(path, cwd, model, options.effort.as_deref(), prompt).await,
         "doubao" => {
             return doubao::answer(path, cwd, model, options.effort.as_deref(), prompt).await;
@@ -497,11 +608,24 @@ pub(super) async fn answer(
     configure(&mut request, agent, model, &options)?;
     if agent == "codex" {
         request.arg("-");
+    } else if agent == "grok" {
+        request.arg("-p");
     }
     parse(agent, &run(request, prompt).await?)
 }
 
 fn parse(agent: &str, bytes: &[u8]) -> Reply<String> {
+    if agent == "grok" {
+        let v: Value = serde_json::from_slice(bytes).map_err(|_| FAILED)?;
+        if v["is_error"] == true || !v["error"].is_null() {
+            return Err(FAILED);
+        }
+        return v["text"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or(FAILED);
+    }
     if agent == "claude" {
         let v: Value = serde_json::from_slice(bytes).map_err(|_| FAILED)?;
         if v["type"] != "result"
@@ -562,6 +686,34 @@ fn parse(agent: &str, bytes: &[u8]) -> Reply<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grok_model_and_effort_are_direct_cli_options() {
+        let list =
+            grok_names(b"Default model: auto\n * demo (default)\n - other\n - demo\n - --bad\n")
+                .unwrap();
+        assert_eq!(
+            list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["demo", "other"]
+        );
+        let mut cmd = Command::new("grok");
+        configure(
+            &mut cmd,
+            "grok",
+            "demo",
+            &AgentOptions {
+                effort: Some("deep".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cmd.as_std().get_args().collect::<Vec<_>>(),
+            ["--reasoning-effort", "deep", "--model", "demo"]
+        );
+        assert_eq!(parse("grok", br#"{"text":"answer"}"#).unwrap(), "answer");
+        assert!(parse("grok", br#"{"error":"login","text":"wrong"}"#).is_err());
+    }
 
     #[test]
     fn catalog_and_variant_round_trip() {
