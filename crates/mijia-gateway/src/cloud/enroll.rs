@@ -12,7 +12,7 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Outcome<T> = Result<T, &'static str>;
-const SERVICE: &str =
+pub(super) const SERVICE: &str =
     "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=mijia&_locale=zh_CN";
 const CONSENT: &str = "https://account.xiaomi.com/longPolling/loginUrl";
 const SHORT: Duration = Duration::from_secs(10);

@@ -174,6 +174,14 @@ impl HubReader for Client {
 }
 
 impl Hub for Client {
+    fn editor(
+        &self,
+        method: mijia_service::ports::EditorMethod,
+        params: Value,
+        timeout: Duration,
+    ) -> Operation<'_, Value> {
+        Box::pin(self.request(method.name(), params, timeout, true))
+    }
     fn is_connected(&self) -> bool {
         !self.stop.is_cancelled() && !self.stopped.is_cancelled() && !self.queue.is_closed()
     }

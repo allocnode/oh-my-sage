@@ -9,6 +9,7 @@ import type { Text, Target, Probe, Plan, Service } from '@/lib/model'
 
 type Props = {
   t: Text
+  pair: (address: string) => void
   hosts: string[]
   connect: (v: Service, save: boolean) => Promise<void>
   error: string
@@ -17,7 +18,29 @@ type Props = {
   work: (f: () => Promise<void>) => void
   back: () => void
 }
-export function NasSetup({ t, hosts, connect, clearError, error, busy, work, back }: Props) {
+function connectionHint(probe: Probe, t: Text) {
+  if (probe.kind === 'custom')
+    return t(
+      '这是定制版，可以直接连接。桌面端只显示它支持的功能。',
+      'This is a custom build. Connect to keep your setup and use the features it supports.',
+    )
+  if (probe.kind === 'external')
+    return t(
+      '可以直接连接。要更新服务，请使用原来的安装方式。',
+      'Connect directly. For updates, use the original installation method.',
+    )
+  if (
+    probe.kind === 'managed' &&
+    !probe.action &&
+    probe.version &&
+    probe.targetVersion &&
+    probe.version !== probe.targetVersion
+  )
+    return t('NAS 上的版本更高，直接连接即可。', 'Your NAS has a newer version. Connect to keep using it.')
+  return t('用原来的访问密码连接即可。', 'Connect with your existing access password.')
+}
+
+export function NasSetup({ t, pair, hosts, connect, clearError, error, busy, work, back }: Props) {
   const [host, setHost] = useState(hosts.length === 1 ? hosts[0] : '')
   const [port, setPort] = useState('22')
   const [webPort, web] = useState('13790')
@@ -30,11 +53,13 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
   const [plan, receipt] = useState<Plan>()
   const [ready, setReady] = useState(false)
   const manual = mode === 'manual'
+  const action = probe?.existing && probe.kind === 'managed' && probe.project ? probe.action : undefined
   const target = (): Target => ({
     host: host.trim(),
     user: username.trim(),
     port: Number(port),
     fingerprint: finger,
+    ...(probe?.project && { project: probe.project, expectedPort: probe.port }),
     password: mode === 'password' ? password : undefined,
     keyPath: mode === 'key' && key.trim() ? key.trim() : undefined,
   })
@@ -43,6 +68,20 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
     result(undefined)
     pass('')
     keyPath('')
+  }
+  function run(operation: () => Promise<void>) {
+    work(async () => {
+      try {
+        await operation()
+      } catch (e) {
+        const reason = String(e instanceof Error ? e.message : e)
+        if (reason === 'nas_ambiguous') back()
+        else if (probe?.existing || ['nas_plan_changed', 'nas_changed', 'nas_existing'].includes(reason))
+          result(undefined)
+        else if (probe && reason === 'nas_resume') result({ ...probe, resume: true })
+        throw e
+      }
+    })
   }
   if (plan && ready)
     return (
@@ -68,7 +107,7 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
       onSubmit={(e) => {
         e.preventDefault()
         if (busy) return
-        work(async () => {
+        run(async () => {
           if (plan) {
             setReady(true)
             return
@@ -78,6 +117,7 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
             if (p.yaml && (await native.compose(p.yaml))) receipt(p)
           } else if (!finger) setFinger((await native.fingerprint(host.trim(), Number(port))).fingerprint)
           else if (!probe) result(await native.probe(target()))
+          else if (probe.existing) pair(host.trim() + ':' + probe.port)
           else {
             const p = await native.install(target())
             reset()
@@ -91,7 +131,11 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
         {plan
           ? t('连接新安装的服务', 'Pair your new service')
           : probe
-            ? t('准备好安装了', 'Ready to install')
+            ? probe.existing
+              ? t('已找到原来的服务', 'Existing service found')
+              : probe.resume
+                ? t('检查上一次安装', 'Check previous installation')
+                : t('准备好安装了', 'Ready to install')
             : finger
               ? t('确认这台 NAS', 'Verify this NAS')
               : t('把 Oh My Sage 装到 NAS', 'Install on your NAS')}
@@ -111,7 +155,6 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
                   )}
             </p>
             <div className="details">
-              <div>{plan.project}</div>
               <small>{plan.endpoint}</small>
               <details>
                 <summary>{t('查看一次性配对码', 'Show single-use pairing code')}</summary>
@@ -125,6 +168,44 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
               )}
             </p>
           </>
+        ) : probe?.existing ? (
+          <>
+            <p>{connectionHint(probe, t)}</p>
+            <div className="details checklist">
+              <span>
+                <Check />
+                <b>Oh My Sage {probe.version}</b>
+              </span>
+              <span>
+                <Server />
+                {host.trim()}:{probe.port}
+              </span>
+            </div>
+            {action && (
+              <div className="nas-maintenance">
+                <div>
+                  <strong>
+                    {action === 'upgrade'
+                      ? t('可升级至 ', 'Available update ') + (probe.targetVersion ?? '')
+                      : t('版本一致，无需升级', 'This version is already installed')}
+                  </strong>
+                  <p className="subtle">
+                    {t(
+                      '安装时服务会短暂重启，保留原有登录、数据和端口。',
+                      'Briefly restarts the service and keeps your sign-in, data and port.',
+                    )}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => run(async () => pair((await native.maintain(target())).endpoint))}
+                >
+                  {action === 'upgrade' ? t('升级安装', 'Upgrade') : t('覆盖安装', 'Reinstall')}
+                </Button>
+              </div>
+            )}
+          </>
         ) : probe ? (
           <>
             <div className="details checklist">
@@ -137,21 +218,25 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
               </span>
               <span>
                 <Check />
-                {t('新端口', 'New port')} {probe.port}
+                {probe.resume ? t('当前端口', 'Current port') : t('新端口', 'New port')} {probe.port}
               </span>
-              <span>
-                <Check />
-                {probe.imageReady
-                  ? t('已找到本地镜像', 'Local image available')
-                  : t('将下载试用版镜像', 'Will download preview image')}
-              </span>
-            </div>
-            <p className="subtle">
-              {t(
-                '会新建独立项目和存储卷，保留其他容器。请只在可信的家庭网络中使用。',
-                'Creates a separate project and volumes. Existing containers stay unchanged. Use on a trusted home network.',
+              {!probe.resume && (
+                <span>
+                  <Check />
+                  {probe.imageReady
+                    ? t('已找到本地镜像', 'Local image available')
+                    : t('将下载服务镜像', 'Will download the service image')}
+                </span>
               )}
-            </p>
+            </div>
+            {!probe.resume && (
+              <p className="subtle">
+                {t(
+                  '会新建独立项目和存储卷，保留其他容器。请只在可信的家庭网络中使用。',
+                  'Creates a separate project and volumes. Existing containers stay unchanged. Use on a trusted home network.',
+                )}
+              </p>
+            )}
           </>
         ) : finger ? (
           <>
@@ -198,10 +283,15 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
         ) : (
           <>
             <p className="subtle">
-              {t(
-                '需要 NAS 已安装 Docker。可以通过 SSH 自动安装，也可以导出文件，在群晖、飞牛或威联通的容器管理器中导入。',
-                'Requires Docker. Install via SSH or import a file in your NAS container manager.',
-              )}
+              {manual
+                ? t(
+                    '仅在 NAS 上还没有 Oh My Sage 时导入文件。已有服务请返回选择地址，或用 SSH 检查版本。',
+                    'Import only for a new installation. For an existing service, go back to choose its address or check the version over SSH.',
+                  )
+                : t(
+                    '先检查 NAS 上的 Docker 和已有服务，再选择连接或安装。',
+                    'Check Docker and existing services on your NAS before you connect or install.',
+                  )}
             </p>
             {hosts.length > 0 && (
               <div className="nas-list">
@@ -296,7 +386,7 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
           >
             {t('返回', 'Back')}
           </Button>
-          <Button>
+          <Button disabled={busy}>
             {busy ? (
               t('正在处理…', 'Working…')
             ) : plan ? (
@@ -304,7 +394,11 @@ export function NasSetup({ t, hosts, connect, clearError, error, busy, work, bac
             ) : probe ? (
               <>
                 <Server />
-                {t('安装服务', 'Install service')}
+                {probe.existing
+                  ? t('连接已有服务', 'Connect to this service')
+                  : probe.resume
+                    ? t('检查原安装', 'Check installation')
+                    : t('安装服务', 'Install service')}
               </>
             ) : finger ? (
               <>

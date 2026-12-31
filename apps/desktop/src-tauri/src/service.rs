@@ -1,25 +1,33 @@
 use mijia_mcp::client::{Client, Tools};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, path::PathBuf, time::Duration};
 use tauri::State;
 use tokio::sync::RwLock;
 use url::{Host, Url};
 
 use crate::{Reply, UNAVAILABLE, sidecar};
+#[path = "editor.rs"]
+pub(crate) mod editor;
 #[path = "home.rs"]
 pub(crate) mod home;
+#[path = "supervisor.rs"]
+pub(crate) mod supervisor;
+use supervisor::{Phase, Supervisor};
 
 const INVALID: &str = "invalid_response";
 const OFFLINE: &str = "offline";
 
 struct Session {
     id: uuid::Uuid,
+    transport: u64,
     local: bool,
     endpoint: String,
     token: Option<zeroize::Zeroizing<String>>,
     managed: bool,
     client: Client,
+    capabilities: tokio::sync::OnceCell<(Vec<String>, bool)>,
+    editor_mode: tokio::sync::OnceCell<editor::Mode>,
     confirmation: tokio::sync::Mutex<Option<home::Pending>>,
 }
 
@@ -27,7 +35,8 @@ struct Session {
 pub struct Services {
     // Concurrent reads share one profile. A profile change is exclusive.
     active: RwLock<Option<Session>>,
-    pub worker: sidecar::Local,
+    worker: sidecar::Local,
+    supervisor: Supervisor,
 }
 
 pub(crate) fn local_host(url: &Url) -> bool {
@@ -80,19 +89,65 @@ pub(crate) fn validate_token(token: Option<String>) -> Reply<Option<String>> {
     Ok(token)
 }
 
+// Normalize only known legacy extensions before the normal output contract.
+// Unknown fields, malformed replies and truncated reads are never sent to a model.
+fn detail(name: &str, mut page: Value) -> Reply<Value> {
+    let object = page.as_object_mut().ok_or(INVALID)?;
+    match name {
+        "mijia_get_graph" => {
+            object.remove("hubKey");
+        }
+        "mijia_get_device" => {
+            object.remove("readings");
+            for item in object
+                .get_mut("devices")
+                .and_then(Value::as_array_mut)
+                .ok_or(INVALID)?
+            {
+                let row = item.as_object_mut().ok_or(INVALID)?;
+                for k in [
+                    "category",
+                    "categorySource",
+                    "categoryName",
+                    "categoryGroup",
+                    "aliases",
+                    "favorite",
+                    "capabilities",
+                ] {
+                    row.remove(k);
+                }
+            }
+        }
+        _ => return Err(INVALID),
+    }
+    mijia_mcp::client::valid_output(name, &page)
+        .then_some(page)
+        .ok_or(INVALID)
+}
+
 impl Session {
+    // One shared, successful tools/list per MCP session. Failed loads can retry.
+    async fn capabilities(&self) -> Reply<&(Vec<String>, bool)> {
+        self.capabilities
+            .get_or_try_init(|| async { self.client.capabilities().await.map_err(|_| UNAVAILABLE) })
+            .await
+    }
+
     async fn open(endpoint: String, token: Option<String>, local: bool) -> Reply<(Self, Value)> {
         let client = Client::connect(&endpoint, token.clone())
             .await
             .map_err(|_| UNAVAILABLE)?;
         let session = Self {
             id: uuid::Uuid::new_v4(),
+            transport: 0,
             managed: false,
             token: token.map(zeroize::Zeroizing::new),
             endpoint,
             local,
             client,
             confirmation: Default::default(),
+            capabilities: Default::default(),
+            editor_mode: Default::default(),
         };
         match session.status().await {
             Ok(status) => Ok((session, status)),
@@ -119,16 +174,16 @@ impl Session {
         Ok(row)
     }
 
-    async fn contracted_read(&self, name: &str, args: Value) -> Reply<Value> {
-        if name == "mijia_get_device"
-            && args["evidence"] == true
-            && !self
-                .client
-                .supports_device_evidence()
-                .await
-                .map_err(|_| UNAVAILABLE)?
-        {
-            return Err("evidence_unsupported");
+    async fn contracted_read(&self, name: &str, mut args: Value) -> Reply<Value> {
+        if name == "mijia_get_device" && args["evidence"] == true {
+            if !self.capabilities().await?.1 {
+                return Err("evidence_unsupported");
+            }
+        } else if matches!(name, "mijia_get_graph" | "mijia_get_device") {
+            if args.get("evidence") == Some(&Value::Bool(false)) && name == "mijia_get_device" {
+                args.as_object_mut().ok_or(INVALID)?.remove("evidence");
+            }
+            return detail(name, self.read(name, args).await?);
         }
         self.client.call(name, args).await.map_err(|_| UNAVAILABLE)
     }
@@ -144,6 +199,7 @@ impl Session {
             "mode":if self.local {"local"} else {"shared"},
             "endpoint":self.endpoint,
             "managed":self.managed,
+            "editorSession":self.id.to_string(),
             "connected":value["connected"].as_bool().ok_or(INVALID)?,
             "responsive":value["responsive"].as_bool().ok_or(INVALID)?,
         });
@@ -168,34 +224,221 @@ fn offline() -> Value {
     json!({"mode":"offline","connected":false,"responsive":false})
 }
 
+pub(crate) fn managed_path(app: &tauri::AppHandle) -> Reply<PathBuf> {
+    use tauri::Manager;
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "account_storage")?
+        .join("local"))
+}
+
 #[tauri::command]
-pub async fn service_status(services: State<'_, Services>) -> Reply<Value> {
+pub async fn service_status(services: State<'_, Services>, passive: Option<bool>) -> Reply<Value> {
     let failed = {
         let active = services.active.read().await;
         let Some(session) = active.as_ref() else {
             return Ok(offline());
         };
-        if session.local && !services.worker.running() {
-            return Err(UNAVAILABLE);
+        // The supervisor owns local child recovery. A NAS can restart
+        // independently, invalidating an otherwise healthy MCP transport.
+        if passive == Some(true) && session.local {
+            return session.status().await;
         }
-        match session.status().await {
-            Err(UNAVAILABLE) => session.id,
-            other => return other,
+        if !session.local || services.worker.running() {
+            match session.status().await {
+                Err(UNAVAILABLE) => (),
+                other => return other,
+            }
         }
+        (session.id, session.transport)
     };
-    // The NAS may have restarted or expired an idle MCP session. Reopen
-    // only that transport. A concurrent disconnect or profile change wins.
+    // Only one status check replaces a failed transport. A newer selection wins.
     let mut active = services.active.write().await;
     let Some(current) = active.as_ref() else {
         return Ok(offline());
     };
-    if current.id != failed {
+    if failed != (current.id, current.transport) {
         return current.status().await;
     }
     if current.local && !services.worker.running() {
-        return Err(UNAVAILABLE);
+        if current.managed {
+            // The supervisor owns automatic recovery and its retry budget.
+            return Err(UNAVAILABLE);
+        }
+        return launch(&services, &mut active, None).await;
     }
     reconnect(&mut active).await
+}
+
+#[tauri::command]
+pub async fn connect_shared(
+    services: State<'_, Services>,
+    endpoint: String,
+    token: Option<String>,
+) -> Reply<Value> {
+    let url = self::endpoint(&endpoint)?;
+    let token = validate_token(token)?;
+    let mut active = services.active.write().await;
+    let pair = Session::open(url, token, false).await?;
+    services.stop();
+    Ok(replace(&mut active, pair, false).await)
+}
+
+#[tauri::command]
+pub async fn start_local(services: State<'_, Services>) -> Reply<Value> {
+    start_worker(&services, None).await
+}
+
+#[tauri::command]
+pub async fn start_managed(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
+    start_worker(&services, Some(managed_path(&app)?)).await
+}
+
+#[tauri::command]
+pub async fn reopen_service(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
+    let mut active = services.active.write().await;
+    match active.as_ref().ok_or(OFFLINE)? {
+        current if !current.local => reconnect(&mut active).await,
+        // Provisioning exits the helper after binding. It may already have
+        // been restored by the supervisor while the UI was reconnecting.
+        current if current.managed && services.worker.running() => reconnect(&mut active).await,
+        current if current.managed => restart(&services, &mut active, managed_path(&app)?).await,
+        _ => Err(OFFLINE),
+    }
+}
+
+#[tauri::command]
+pub async fn restart_worker(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
+    let mut active = services.active.write().await;
+    if !active.as_ref().is_some_and(|s| s.local && s.managed) {
+        return Err(OFFLINE);
+    }
+    restart(&services, &mut active, managed_path(&app)?).await
+}
+
+async fn restart(services: &Services, active: &mut Option<Session>, dir: PathBuf) -> Reply<Value> {
+    let result = launch(services, active, Some(dir)).await;
+    services.supervisor.reset(if result.is_ok() {
+        Phase::Running
+    } else {
+        Phase::Failed
+    });
+    result
+}
+
+pub(crate) type Access = (String, Option<zeroize::Zeroizing<String>>, bool, bool);
+
+fn hub_ready(status: &Value) -> Reply<bool> {
+    match (
+        status["connected"].as_bool(),
+        status["responsive"].as_bool(),
+    ) {
+        (Some(true), Some(true)) => Ok(true),
+        (Some(false), Some(false))
+            if !matches!(status["autoLogin"].as_str(), Some("pending" | "active")) =>
+        {
+            Ok(false)
+        }
+        _ => Err("hub_busy"),
+    }
+}
+impl Services {
+    async fn disconnect(&self) {
+        let mut active = self.active.write().await;
+        if let Some(session) = active.take() {
+            // End this client's MCP transport, never the shared gateway session.
+            session.client.close().await;
+        }
+        self.stop();
+    }
+
+    fn stop(&self) {
+        self.worker.stop();
+        self.supervisor.reset(Phase::Stopped)
+    }
+
+    pub(crate) fn shutdown(&self) {
+        self.worker.shutdown();
+        self.supervisor.shutdown()
+    }
+
+    pub(crate) fn background(&self) -> bool {
+        // A write lock during login/reconnection is not a request to quit.
+        self.worker.managed()
+            || matches!(self.supervisor.phase(), Phase::Running | Phase::Recovering)
+    }
+
+    pub(crate) async fn access(&self) -> Reply<Access> {
+        self.session_access().await.map(|(_, access)| access)
+    }
+
+    pub(crate) async fn supports_hub_login(&self, id: uuid::Uuid) -> Reply<()> {
+        let active = self.active.read().await;
+        let session = active.as_ref().filter(|s| s.id == id).ok_or(OFFLINE)?;
+        if session
+            .token
+            .as_deref()
+            .and_then(|value| value.strip_prefix("mg1.")?.split_once('.'))
+            .is_some_and(|(_, key)| key.len() == 64 && key.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err("setup_unsupported");
+        }
+        if session
+            .capabilities()
+            .await?
+            .0
+            .iter()
+            .any(|name| name == "mijia_auth")
+        {
+            Ok(())
+        } else {
+            Err("setup_unsupported")
+        }
+    }
+
+    pub(crate) async fn sign_in_hub(
+        &self,
+        id: uuid::Uuid,
+        did: &str,
+        ip: std::net::Ipv4Addr,
+        grant: &[u8],
+    ) -> Reply<()> {
+        let active = self.active.read().await;
+        let session = active.as_ref().filter(|s| s.id == id).ok_or(OFFLINE)?;
+        if hub_ready(&session.status().await?)? {
+            return Ok(());
+        }
+        let code = mijia_gateway::cloud::gateway_code(grant, did, ip)
+            .await
+            .map_err(|e| match e {
+                mijia_service::Error::Disconnected | mijia_service::Error::Protocol(_) => {
+                    "xiaomi_network"
+                }
+                _ => "xiaomi_login",
+            })?;
+        if hub_ready(&session.status().await?)? {
+            return Ok(());
+        }
+        // Recheck the real session even if the acknowledgement was lost.
+        let _ = session.client.login_once(ip, code).await;
+        match session.status().await {
+            Ok(status) if status["connected"] == true && status["responsive"] == true => Ok(()),
+            _ => Err("legacy_signin_failed"),
+        }
+    }
+
+    pub(crate) async fn session_access(&self) -> Reply<(uuid::Uuid, Access)> {
+        let active = self.active.read().await;
+        let s = active.as_ref().ok_or(OFFLINE)?;
+        if s.local && !self.worker.running() {
+            return Err(OFFLINE);
+        }
+        Ok((
+            s.id,
+            (s.endpoint.clone(), s.token.clone(), s.local, s.managed),
+        ))
+    }
 }
 
 async fn replace(
@@ -214,69 +457,21 @@ async fn replace(
 async fn reconnect(active: &mut Option<Session>) -> Reply<Value> {
     let current = active.as_ref().ok_or(OFFLINE)?;
     let managed = current.managed;
-    let pair = Session::open(
+    let (mut next, mut status) = Session::open(
         current.endpoint.clone(),
         current.token.as_deref().cloned(),
         current.local,
     )
     .await?;
-    Ok(replace(active, pair, managed).await)
+    // This is the same profile. Keep its in-progress drawing, while
+    // dropping stale capabilities and any uncommitted confirmation.
+    next.id = current.id;
+    next.transport = current.transport.wrapping_add(1);
+    status["editorSession"] = json!(next.id.to_string());
+    Ok(replace(active, (next, status), managed).await)
 }
 
-#[tauri::command]
-pub async fn connect_shared(
-    services: State<'_, Services>,
-    endpoint: String,
-    token: Option<String>,
-) -> Reply<Value> {
-    let url = self::endpoint(&endpoint)?;
-    let token = validate_token(token)?;
-    let mut active = services.active.write().await;
-    let pair = Session::open(url, token, false).await?;
-    services.worker.stop();
-    Ok(replace(&mut active, pair, false).await)
-}
-
-#[tauri::command]
-pub async fn start_local(services: State<'_, Services>) -> Reply<Value> {
-    start_worker(&services, None).await
-}
-#[tauri::command]
-pub async fn start_managed(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
-    use tauri::Manager;
-    let path = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "account_storage")?
-        .join("local");
-    start_worker(&services, Some(path)).await
-}
-#[tauri::command]
-pub async fn reopen_service(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
-    let (url, token, local, managed) = services.access().await?;
-    if local && managed {
-        disconnect_service(services.clone()).await?;
-        return start_managed(app, services).await;
-    }
-    if local {
-        return Err(OFFLINE);
-    }
-    connect_shared(services, url, token.map(|s| s.to_string())).await
-}
-pub(crate) type Access = (String, Option<zeroize::Zeroizing<String>>, bool, bool);
-impl Services {
-    pub(crate) fn background(&self) -> bool {
-        self.active
-            .try_read()
-            .is_ok_and(|v| v.as_ref().is_some_and(|s| s.managed))
-    }
-    pub(crate) async fn access(&self) -> Reply<Access> {
-        let active = self.active.read().await;
-        let s = active.as_ref().ok_or(OFFLINE)?;
-        Ok((s.endpoint.clone(), s.token.clone(), s.local, s.managed))
-    }
-}
-async fn start_worker(services: &Services, dir: Option<std::path::PathBuf>) -> Reply<Value> {
+async fn start_worker(services: &Services, dir: Option<PathBuf>) -> Reply<Value> {
     let mut active = services.active.write().await;
     if let Some(current) = active
         .as_ref()
@@ -288,12 +483,26 @@ async fn start_worker(services: &Services, dir: Option<std::path::PathBuf>) -> R
             other => other,
         };
     }
-    if active.as_ref().is_some_and(|s| s.local) {
-        if let Some(old) = active.take() {
-            old.client.close().await;
-        }
-        services.worker.stop();
+    let managed = dir.is_some();
+    let result = launch(services, &mut active, dir).await;
+    if result.is_ok() {
+        services.supervisor.reset(if managed {
+            Phase::Running
+        } else {
+            Phase::Stopped
+        });
     }
+    result
+}
+
+async fn launch(
+    services: &Services,
+    active: &mut Option<Session>,
+    dir: Option<PathBuf>,
+) -> Reply<Value> {
+    // Keep the profile even after a failed restart so the next check can
+    // recover it. The previous helper must release its account lock first.
+    services.worker.stop();
     let token = uuid::Uuid::new_v4().to_string();
     let receiver = services.worker.spawn(&token, dir.as_deref())?;
     let attempt = async {
@@ -302,17 +511,12 @@ async fn start_worker(services: &Services, dir: Option<std::path::PathBuf>) -> R
     }
     .await;
     let pair = attempt.inspect_err(|_| services.worker.stop())?;
-    Ok(replace(&mut active, pair, dir.is_some()).await)
+    Ok(replace(active, pair, dir.is_some()).await)
 }
 
 #[tauri::command]
 pub async fn disconnect_service(services: State<'_, Services>) -> Reply<Value> {
-    let mut active = services.active.write().await;
-    if let Some(session) = active.take() {
-        // End this client's MCP transport, never the shared gateway session.
-        session.client.close().await;
-    }
-    services.worker.stop();
+    services.disconnect().await;
     Ok(offline())
 }
 
@@ -366,35 +570,67 @@ pub async fn list_graphs(services: State<'_, Services>) -> Reply<Value> {
 
 #[tauri::command]
 pub async fn list_devices(services: State<'_, Services>) -> Reply<Value> {
-    agent_read(
-        services,
-        "mijia_get_devices".into(),
-        json!({"response_format":"json"}),
-    )
-    .await
+    let active = services.active.read().await;
+    let session = active.as_ref().ok_or(OFFLINE)?;
+    match editor::directory(session).await {
+        Ok(raw) => library_rows(raw),
+        // Some older installations grant read access only to the compact list.
+        Err(_) => list(
+            session
+                .read("mijia_get_devices", json!({"response_format":"json"}))
+                .await?,
+            "devices",
+            |d: &Device| &d.did,
+        ),
+    }
+}
+
+fn library_rows(value: Value) -> Reply<Value> {
+    let devices = value["devList"].as_object().ok_or(INVALID)?;
+    let mut items = Vec::with_capacity(devices.len());
+    for (did, device) in devices {
+        if did.is_empty() || !device.is_object() {
+            return Err(INVALID);
+        }
+        let mut row = mijia_service::query::pick(
+            device,
+            &["name", "modelName", "model", "roomName", "urn", "icon"],
+        );
+        row.retain(|_, field| field.is_string());
+        row.insert("did".into(), json!(did));
+        if let Some(online) = device["online"].as_bool() {
+            row.insert("online".into(), json!(online));
+        }
+        items.push(Value::Object(row));
+    }
+    Ok(json!({"count":items.len(),"devices":items}))
 }
 
 #[tauri::command]
 pub async fn get_graph(services: State<'_, Services>, id: String) -> Reply<Value> {
     let active = services.active.read().await;
-    let mut page = active
-        .as_ref()
-        .ok_or(OFFLINE)?
-        .read(
-            "mijia_get_graph",
-            json!({"id":id,"detail":"full","response_format":"json"}),
-        )
-        .await?;
-    if page["graph"]["id"] != id || !page["graph"]["nodes"].is_array() {
-        return Err(INVALID);
-    }
-    let mut result = json!({"graph":page["graph"].take()});
-    for key in ["hash", "layoutHash"] {
-        if let Some(hash) = page[key].as_str() {
-            result[key] = json!(hash);
+    active.as_ref().ok_or(OFFLINE)?.graph_page(&id).await
+}
+
+impl Session {
+    async fn graph_page(&self, id: &str) -> Reply<Value> {
+        let mut page = self
+            .read(
+                "mijia_get_graph",
+                json!({"id":id,"detail":"full","response_format":"json"}),
+            )
+            .await?;
+        if page["graph"]["id"] != id || !page["graph"]["nodes"].is_array() {
+            return Err(INVALID);
         }
+        let mut result = json!({"graph":page["graph"].take()});
+        for key in ["hash", "layoutHash"] {
+            if let Some(hash) = page[key].as_str() {
+                result[key] = json!(hash);
+            }
+        }
+        Ok(result)
     }
-    Ok(result)
 }
 
 #[tauri::command]
@@ -456,8 +692,7 @@ pub async fn agent_read(services: State<'_, Services>, name: String, args: Value
     check_request(&name, &args)?;
     let active = services.active.read().await;
     let session = active.as_ref().ok_or(OFFLINE)?;
-    // Preserve compatibility only for the pre-existing shared list views.
-    // All detailed results sent to the model require a valid output schema.
+    // Project list views and enforce the output schema for detailed reads.
     match name.as_str() {
         "mijia_get_devices" => list(session.read(&name, args).await?, "devices", |d: &Device| {
             &d.did
@@ -472,6 +707,35 @@ pub async fn agent_read(services: State<'_, Services>, name: String, args: Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn login_only_requests_a_new_code_after_confirmed_disconnection() {
+        let mut status = json!({"connected":false,"responsive":false,"autoLogin":"stopped"});
+        assert_eq!(hub_ready(&status), Ok(false));
+        status["autoLogin"] = json!("pending");
+        assert_eq!(hub_ready(&status), Err("hub_busy"));
+        status["connected"] = json!(true);
+        assert_eq!(hub_ready(&status), Err("hub_busy"));
+        status["responsive"] = json!(true);
+        assert_eq!(hub_ready(&status), Ok(true));
+        assert_eq!(hub_ready(&Value::Null), Err("hub_busy"));
+    }
+    #[test]
+    fn library_keeps_physical_identity_without_editor_or_account_fields() {
+        let value = library_rows(json!({"devList":{"a":{
+            "did":"other","model":"demo.remote.a","urn":"urn:miot-spec-v2:device:switch:id",
+            "name":"Desk light","icon":"./catalog/demo.remote.a","online":false,
+            "specV2Access":true,"owner":"irrelevant"
+        }}}))
+        .unwrap();
+        assert_eq!(value["count"], 1);
+        let device = &value["devices"][0];
+        assert_eq!(device["did"], "a");
+        assert_eq!(device["model"], "demo.remote.a");
+        assert_eq!(device["online"], false);
+        assert_eq!(device["icon"], "./catalog/demo.remote.a");
+        assert!(device.get("specV2Access").is_none() && device.get("owner").is_none());
+    }
+
     #[test]
     fn agent_cannot_write_or_call_arbitrary_gateway_methods() {
         let catalog: Value =
@@ -521,6 +785,34 @@ mod tests {
         assert_eq!(
             validate_token(Some("a\nb".into())).unwrap_err(),
             "invalid_token"
+        );
+    }
+
+    #[test]
+    fn project_legacy_details_without_loosening_the_model_contract() {
+        let graph = "mijia_get_graph";
+        let devices = "mijia_get_device";
+        assert_eq!(
+            detail(graph, json!({"hash":"abc","hubKey":"hidden"})),
+            Ok(json!({"hash":"abc"}))
+        );
+        let page = json!({"count":1,"notFound":[],"devices":[{"did":"1","found":true,
+            "category":"light","favorite":false,"aliases":["secret"],"capabilities":{}}],"readings":[]});
+        assert_eq!(
+            detail(devices, page),
+            Ok(json!({"count":1,"notFound":[],
+            "devices":[{"did":"1","found":true}]}))
+        );
+        assert_eq!(
+            detail(graph, json!({"hash":"abc","unrecognized":"hidden"})),
+            Err(INVALID)
+        );
+        assert_eq!(
+            detail(
+                devices,
+                json!({"count":1,"notFound":[],"devices":[{"did":"1"}]})
+            ),
+            Err(INVALID)
         );
     }
 

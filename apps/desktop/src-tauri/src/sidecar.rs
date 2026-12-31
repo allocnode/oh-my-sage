@@ -1,10 +1,13 @@
 //! One loopback-only helper, ephemeral or managed. The webview never chooses a program,
 //! supplies arguments, sees the temporary token or reads the child's logs.
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader},
     net::{Ipv4Addr, SocketAddrV4},
     process::{Child, Command, Stdio},
-    sync::{Mutex, MutexGuard},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tempfile::TempDir;
@@ -12,9 +15,13 @@ use tokio::sync::oneshot;
 
 use crate::{Reply, UNAVAILABLE};
 
+pub(crate) fn account_file(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join("account").join("mijia.json")
+}
+
 struct Process {
     child: Child,
-    _state: Option<TempDir>,
+    state: Option<TempDir>,
 }
 
 impl Drop for Process {
@@ -27,11 +34,16 @@ impl Drop for Process {
 #[derive(Default)]
 pub struct Local {
     current: Mutex<Option<Process>>,
+    closed: AtomicBool,
 }
 
 impl Local {
     fn process(&self) -> MutexGuard<'_, Option<Process>> {
         self.current.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn managed(&self) -> bool {
+        self.process().as_ref().is_some_and(|p| p.state.is_none())
     }
 
     pub fn running(&self) -> bool {
@@ -42,7 +54,25 @@ impl Local {
         {
             process.take();
         }
+        // A failed OS query isn't proof that a live helper can be replaced.
         process.is_some()
+    }
+
+    pub fn exiting(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.stop();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn interrupt(&self) {
+        let mut process = self.process();
+        let child = &mut process.as_mut().unwrap().child;
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     pub fn stop(&self) {
@@ -55,9 +85,12 @@ impl Local {
         profile: Option<&std::path::Path>,
     ) -> Reply<oneshot::Receiver<String>> {
         let mut current = self.process();
-        if current.is_some() {
+        if self.exiting() || current.is_some() {
             return Err(UNAVAILABLE);
         }
+        #[cfg(test)]
+        let executable = std::env::var_os("SAGE_TEST_CLI").ok_or(UNAVAILABLE)?;
+        #[cfg(not(test))]
         let executable = std::env::current_exe()
             .map_err(|_| UNAVAILABLE)?
             .with_file_name(format!("mijia-geek-mcp{}", std::env::consts::EXE_SUFFIX));
@@ -85,7 +118,10 @@ impl Local {
             .env("MIJIA_LIVE_GATEWAY", "0")
             .arg("--http")
             .current_dir(dir)
-            .stdin(Stdio::null())
+            // Keeping Child.stdin open ties this HTTP helper to this process,
+            // including abnormal desktop exit. Detached CLI/NAS runs opt out.
+            .env("OH_MY_SAGE_DESKTOP_STDIN", "1")
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         if profile.is_some() {
@@ -96,7 +132,12 @@ impl Local {
                 .env("MIJIA_AUTO_LOGIN", "1")
                 .env("OH_MY_SAGE_HISTORY_DAYS", "7")
                 .env("OH_MY_SAGE_HISTORY_MAX_ROWS", "200000")
-                .env("MIJIA_ACCOUNT_FILE", dir.join("account").join("mijia.json"));
+                .env("MIJIA_ACCOUNT_FILE", account_file(dir));
+            #[cfg(test)]
+            for key in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+                command.env(key, dir);
+            }
+            #[cfg(not(test))]
             for key in [
                 "HOME",
                 "USERPROFILE",
@@ -132,7 +173,7 @@ impl Local {
         }
         let mut process = Process {
             child: command.spawn().map_err(|_| UNAVAILABLE)?,
-            _state: state,
+            state,
         };
         let stderr = process.child.stderr.take().ok_or(UNAVAILABLE)?;
         let (send, recv) = oneshot::channel();
@@ -140,10 +181,7 @@ impl Local {
             .name("local-mcp-startup".into())
             .spawn(move || {
                 let mut reader = BufReader::new(stderr);
-                let mut first = String::new();
-                if reader.by_ref().take(256).read_line(&mut first).is_ok()
-                    && let Some(endpoint) = listener(&first)
-                {
+                if let Some(endpoint) = startup_endpoint(&mut reader) {
                     let _ = send.send(endpoint);
                 }
                 let _ = std::io::copy(&mut reader, &mut std::io::sink());
@@ -152,6 +190,16 @@ impl Local {
         *current = Some(process);
         Ok(recv)
     }
+}
+
+// Ignore warnings before the bind notification, with a strict startup budget.
+fn startup_endpoint(reader: impl BufRead) -> Option<String> {
+    reader
+        .take(8192)
+        .lines()
+        .take(32)
+        .map_while(Result::ok)
+        .find_map(|line| listener(&line))
 }
 
 // The helper binds port zero itself. Read the selected port only after bind,
@@ -177,6 +225,15 @@ pub async fn endpoint(receiver: oneshot::Receiver<String>) -> Reply<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_ignores_non_listener_diagnostics() {
+        let ready = "mijia-geek-mcp listening on 127.0.0.1:61234/mcp\n";
+        assert_eq!(
+            startup_endpoint(format!("warning\n{ready}").as_bytes()).as_deref(),
+            Some("http://127.0.0.1:61234/mcp")
+        );
+        assert!(startup_endpoint(format!("{}{ready}", "x\n".repeat(32)).as_bytes()).is_none());
+    }
     #[test]
     fn only_accept_bound_sidecar_loopback() {
         assert_eq!(

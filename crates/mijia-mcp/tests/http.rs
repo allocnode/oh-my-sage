@@ -50,6 +50,134 @@ fn defaults_and_invalid_settings() {
 }
 
 #[tokio::test]
+async fn recovery_requires_local_peer_host_and_operator_authorization() {
+    use axum::extract::ConnectInfo;
+    let app = router(
+        support::handler(),
+        Options::parse(configured).unwrap(),
+        CancellationToken::new(),
+    );
+    for (peer, host, auth, browser, expected) in [
+        ("127.0.0.1:80", "127.0.0.1", true, false, StatusCode::OK),
+        (
+            "192.0.2.1:80",
+            "127.0.0.1",
+            true,
+            false,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "127.0.0.1:80",
+            "hub.invalid",
+            true,
+            false,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "127.0.0.1:80",
+            "127.0.0.1",
+            false,
+            false,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "127.0.0.1:80",
+            "127.0.0.1",
+            true,
+            true,
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let mut req = Request::post("/local/recovery")
+            .extension(ConnectInfo(peer.parse::<std::net::SocketAddr>().unwrap()))
+            .header("Host", host)
+            .header("Content-Type", "application/json");
+        if auth {
+            req = req.header("Authorization", format!("Bearer {}", "x".repeat(12)));
+        }
+        if browser {
+            req = req.header("Origin", "http://127.0.0.1");
+        }
+        let reply = app
+            .clone()
+            .oneshot(req.body(Body::from(r#"{"action":"pending"}"#)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn desktop_editor_uses_the_authenticated_writer_and_preserves_layout() {
+    use mijia_service::ports::WriteMethod;
+    let (ops, peer) = support::isolated(true);
+    let _ = ops
+        .invoke("mijia_auth", json!({"passcode":"0".repeat(6)}))
+        .await;
+    let app = router(
+        mijia_mcp::Handler::with_operations(ops).unwrap(),
+        Options::parse(configured).unwrap(),
+        CancellationToken::new(),
+    );
+    let request = |method: &str, params: Value, auth: bool, browser: bool| {
+        let mut b = Request::post("/desktop/editor").header("host", "hub.invalid");
+        if auth {
+            b = b.header("authorization", format!("Bearer {}", "x".repeat(12)))
+        }
+        if browser {
+            b = b.header("origin", "http://hub.invalid")
+        }
+        b.body(Body::from(
+            json!({"method":method,"params":params}).to_string(),
+        ))
+        .unwrap()
+    };
+    for (auth, browser) in [(false, false), (true, true)] {
+        let res = app
+            .clone()
+            .oneshot(request("getDevList", json!({}), auth, browser))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+    let call = |method: &str, params: Value| {
+        let fut = app.clone().oneshot(request(method, params, true, false));
+        async move {
+            let res = fut.await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            serde_json::from_slice::<Value>(&to_bytes(res.into_body(), MAX_BODY).await.unwrap())
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        call("setProperties", json!({})).await["error"],
+        "editor_rejected"
+    );
+    let graph = call("getGraph", json!({"id":"demo"})).await["result"].clone();
+    assert_eq!(graph["id"], "demo");
+    assert!(graph["revision"]["baseLayoutHash"].is_string());
+    let mut update =
+        json!({"id":"demo","base":graph["revision"],"cfg":graph["cfg"],"nodes":graph["nodes"]});
+    update["cfg"]["userData"]["tags"] = json!(["Weekend"]);
+    update["nodes"][0]["cfg"]["pos"]["x"] = json!(-100);
+    let saved = call("setGraph", update.clone()).await;
+    assert!(saved["result"]["baseLayoutHash"].is_string());
+    assert_ne!(
+        saved["result"]["baseLayoutHash"],
+        graph["revision"]["baseLayoutHash"]
+    );
+    let actual = call("getGraph", json!({"id":"demo"})).await;
+    assert_eq!(
+        actual["result"]["cfg"]["userData"]["tags"],
+        json!(["Weekend"])
+    );
+    assert_eq!(actual["result"]["nodes"], update["nodes"]);
+    update["nodes"][0]["cfg"]["pos"]["x"] = json!(7);
+    assert_eq!(call("setGraph", update).await["error"], "editor_conflict");
+    assert_eq!(peer.writes(), vec![WriteMethod::SaveGraph]);
+}
+
+#[tokio::test]
 async fn shutdown_does_not_wait_for_an_incomplete_post() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -126,6 +254,56 @@ async fn allowlist_compares_hosts_after_validating_ports() {
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), status, "{host}");
     }
+}
+
+#[tokio::test]
+async fn desktop_can_authenticate_a_legacy_service_without_replacing_a_live_hub() {
+    use mijia_mcp::client::{Client, Tools};
+    use mijia_service::ports::LoginCode;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let app = router(
+        support::handler(),
+        Options::parse(|_| None).unwrap(),
+        stop.clone(),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = Client::connect(&format!("http://{addr}/mcp"), None)
+        .await
+        .unwrap();
+    let code = || LoginCode::parse("0".repeat(6)).unwrap();
+    let ip = "192.168.1.2".parse().unwrap();
+    assert!(
+        client
+            .tool_names()
+            .await
+            .unwrap()
+            .iter()
+            .any(|name| name == "mijia_auth")
+    );
+    let state = async || {
+        client
+            .shared_reader()
+            .call("mijia_status", json!({"verify":true}))
+            .await
+            .unwrap()
+    };
+    assert_eq!(state().await["connected"], false);
+    assert!(
+        client
+            .login_once("203.0.113.1".parse().unwrap(), code())
+            .await
+            .is_err()
+    );
+    client.login_once(ip, code()).await.unwrap();
+    assert_eq!(state().await["connected"], true);
+    assert!(client.login_once(ip, code()).await.is_err());
+    assert_eq!(state().await["connected"], true);
+    client.close().await;
+    stop.cancel();
+    server.abort();
+    let _ = server.await;
 }
 
 #[tokio::test]

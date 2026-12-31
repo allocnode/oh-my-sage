@@ -184,18 +184,30 @@ fn steps<'a>(roster: &'a VrfRoster, hub: HubIdentity, args: &'a Value) -> Result
 
 // A single outdoor unit may not support heating and cooling simultaneously.
 // Check intermediate states too. Shutting down equipment must still work.
-fn conflicting(states: &[(Option<bool>, Option<u64>)]) -> bool {
+type Cycle = (Option<bool>, Option<u64>);
+
+fn cycles(units: &[Unit]) -> Vec<Cycle> {
+    units
+        .iter()
+        .map(|u| (u.state["power"].as_bool(), u.state["mode"].as_u64()))
+        .collect()
+}
+
+fn conflicting(states: &[Cycle]) -> Option<bool> {
     let active = |m| states.contains(&(Some(true), Some(m)));
-    active(1) && (active(0) || active(3))
+    if active(1) && (active(0) || active(3)) {
+        return Some(true);
+    }
+    states
+        .iter()
+        .all(|&(power, mode)| power == Some(false) || power == Some(true) && mode.is_some())
+        .then_some(false)
 }
 
 type Plan = Vec<(usize, Value)>;
 
 fn preview(units: &[Unit], steps: &[Step<'_>], reader: &dyn Reader) -> Result<(Plan, bool)> {
-    let mut states: Vec<_> = units
-        .iter()
-        .map(|u| (u.state["power"].as_bool(), u.state["mode"].as_u64()))
-        .collect();
+    let mut states = cycles(units);
     let mut conflict = false;
     let mut changes = Vec::new();
     for step in steps {
@@ -214,16 +226,13 @@ fn preview(units: &[Unit], steps: &[Step<'_>], reader: &dyn Reader) -> Result<(P
             && change["unchanged"] != true
             && change["status"] != "denied"
         {
-            let reason = if conflicting(&states) {
-                conflict = true;
-                Some("heating_cooling_conflict")
-            } else if states
-                .iter()
-                .any(|&(power, mode)| power.is_none() || (power == Some(true) && mode.is_none()))
-            {
-                Some("unconfirmed_system_mode")
-            } else {
-                None
+            let reason = match conflicting(&states) {
+                Some(true) => {
+                    conflict = true;
+                    Some("heating_cooling_conflict")
+                }
+                None => Some("unconfirmed_system_mode"),
+                Some(false) => None,
             };
             if let Some(reason) = reason {
                 change["status"] = json!("denied");
@@ -232,7 +241,7 @@ fn preview(units: &[Unit], steps: &[Step<'_>], reader: &dyn Reader) -> Result<(P
         }
         changes.push((idx, change));
     }
-    Ok((changes, conflict || conflicting(&states)))
+    Ok((changes, conflict || conflicting(&states) == Some(true)))
 }
 
 /// Execute a native plan under the caller's common control lock. Never retry a
@@ -262,10 +271,44 @@ pub async fn native(reader: &dyn Reader, args: &Value) -> Result<Value> {
     if !bound() {
         return Err(MISMATCH);
     }
-    let (plan, conflict) = preview(&units, &steps, reader)?;
+    let (plan, mut conflict) = preview(&units, &steps, reader)?;
     let mut complete = plan.iter().all(|(_, c)| c["status"] == "preview");
     let mut changes: Vec<Value> = Vec::new();
     for ((idx, mut change), step) in plan.into_iter().zip(steps) {
+        // Prior writes may also change mode or power. Revalidate each cycle
+        // transition with current readings, preserving the original plan's
+        // before values and never retrying an earlier write.
+        if execute_now
+            && complete
+            && !changes.is_empty()
+            && step.may_change_cycle()
+            && change["unchanged"] != true
+        {
+            match read(reader, &roster.parent, None).await {
+                Ok(mut fresh) if bound() => {
+                    fresh.sort_by_key(|row| units.iter().position(|old| old.did == row.did));
+                    for prior in &mut changes {
+                        let actual = fresh
+                            .iter()
+                            .find(|u| u.state["deviceKey"] == prior["deviceKey"]);
+                        complete &= still_applied(prior, actual);
+                    }
+                    units = fresh;
+                    let (check, blocked) = preview(&units, std::slice::from_ref(&step), reader)?;
+                    conflict |= blocked;
+                    if check[0].1["status"] == "denied" {
+                        change["status"] = json!("denied");
+                        change["reason"] = check[0].1["reason"].clone();
+                        complete = false;
+                    }
+                }
+                _ => {
+                    change["status"] = json!("denied");
+                    change["reason"] = json!("unconfirmed_system_mode");
+                    complete = false;
+                }
+            }
+        }
         let unit = &mut units[idx];
         if change["status"] != "denied" && !complete {
             change["status"] = json!("skipped");
@@ -314,7 +357,7 @@ pub async fn native(reader: &dyn Reader, args: &Value) -> Result<Value> {
     {
         // Once the bus has settled, verify the entire combination together.
         // An inconclusive final read never causes another dispatch.
-        let target = if targets.len() == 1 {
+        let target = if targeted {
             targets.iter().next().copied()
         } else {
             None
@@ -334,6 +377,15 @@ pub async fn native(reader: &dyn Reader, args: &Value) -> Result<Value> {
             units = rows;
         }
     }
+    let observed_conflict = if targeted
+        || changes
+            .iter()
+            .any(|c| c["status"] == "uncertain" || c["reason"] == "unconfirmed_system_mode")
+    {
+        None
+    } else {
+        conflicting(&cycles(&units))
+    };
     units.retain(|u| targets.is_empty() || targets.contains(u.did.as_str()));
     if changes.is_empty() {
         complete = units.iter().all(|u| u.state.get("errors").is_none());
@@ -343,6 +395,7 @@ pub async fn native(reader: &dyn Reader, args: &Value) -> Result<Value> {
     report["devices"] = Value::Array(units.into_iter().map(|u| u.state).collect());
     if !targeted {
         report["modeConflict"] = json!(conflict);
+        report["observedModeConflict"] = json!(observed_conflict);
     }
     if args.get("steps").is_some() {
         report["changes"] = Value::Array(changes);

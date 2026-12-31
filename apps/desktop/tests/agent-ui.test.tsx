@@ -5,11 +5,16 @@ import { ModelEditor, type Model } from '../src/components/Chat'
 import { normalizeModel } from '../src/components/AgentChooser'
 import { example } from '../src/lib/model'
 
-const { agents, models } = vi.hoisted(() => ({ agents: vi.fn(), models: vi.fn() }))
-vi.mock('../src/lib/native', () => ({ native: { agents, models } }))
+const { agents, models, apiModels, validateModel } = vi.hoisted(() => ({
+  agents: vi.fn(),
+  models: vi.fn(),
+  apiModels: vi.fn(),
+  validateModel: vi.fn(),
+}))
+vi.mock('../src/lib/native', () => ({ native: { agents, models, apiModels, validateModel } }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
 const t = (_: string, b: string) => b
-const blank: Model = { baseURL: 'https://api.openai.com/v1', model: '', apiKey: '', allowReads: false }
+const blank: Model = { baseURL: 'https://api.openai.com/v1', model: '', apiKey: '' }
 const enabled = {
   agents: [
     { id: 'codex', callable: true },
@@ -54,7 +59,7 @@ test('fresh setup prefers an installed agent without showing API fields or sendi
 })
 
 test('OpenCode search filters provider models, leaves the network idle until opened and applies the selection', async () => {
-  const save = show({ ...blank, agent: 'opencode', model: 'provider/test', baseURL: '', allowReads: true })
+  const save = show({ ...blank, agent: 'opencode', model: 'provider/test', baseURL: '' })
   expect(await screen.findByRole('button', { name: 'OpenCode' })).toHaveProperty('ariaPressed', 'true')
   expect(models).not.toHaveBeenCalled()
   click('Choose model')
@@ -62,16 +67,16 @@ test('OpenCode search filters provider models, leaves the network idle until ope
   fireEvent.change(screen.getByLabelText('Search models'), { target: { value: 'other' } })
   expect(screen.queryByRole('button', { name: 'provider/test' })).toBeNull()
   click('other/reply')
-  expect(toggle('Allow home data queries').getAttribute('aria-checked')).toBe('false')
+  expect(screen.queryByRole('switch', { name: 'Allow home data queries' })).toBeNull()
   click('Apply')
   expect(save).toHaveBeenCalledWith({ ...blank, agent: 'opencode', baseURL: '', model: 'other/reply' }, false)
 })
 
-test('saved API setup survives detection and authorizations are cleared when choosing a different agent', async () => {
-  const save = show({ ...blank, model: 'my-model', apiKey: 'fixture-key', allowReads: true })
+test('changing assistants clears the API key and offline draft selection', async () => {
+  const save = show({ ...blank, model: 'my-model', apiKey: 'fixture-key' })
   expect(await screen.findByLabelText('API key')).toHaveProperty('value', 'fixture-key')
   click('OpenCode')
-  expect(toggle('Allow home data queries').getAttribute('aria-checked')).toBe('false')
+  expect(screen.queryByRole('switch', { name: 'Allow home data queries' })).toBeNull()
   fireEvent.click(toggle('Share the attached draft only'))
   click('Codex')
   expect(toggle('Share the attached draft only').getAttribute('aria-checked')).toBe('false')
@@ -111,4 +116,82 @@ test('a stale agent choice is preserved and explained without replacing it with 
   expect(() =>
     normalizeModel({ ...blank, baseURL: 'https://user:password@example.test/v1', model: 'ok' }),
   ).toThrow()
+})
+
+test('selecting a native model applies only its advertised parameters', async () => {
+  models.mockResolvedValue([
+    {
+      id: 'test',
+      name: 'Model A',
+      efforts: ['low', 'max'],
+      defaultEffort: 'low',
+      summary: true,
+      verbosity: true,
+      fast: true,
+    },
+  ])
+  const save = show()
+  await screen.findByRole('button', { name: 'Codex' })
+  click('Choose model')
+  await screen.findByRole('button', { name: 'Model A' })
+  click('Model A')
+  fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'max' } })
+  fireEvent.click(screen.getByText('More options'))
+  fireEvent.change(screen.getByLabelText('Verbosity'), { target: { value: 'high' } })
+  fireEvent.change(screen.getByLabelText('Reasoning summary'), { target: { value: 'concise' } })
+  fireEvent.click(screen.getByLabelText('Fast mode'))
+  expect(screen.queryByLabelText('Temperature')).toBeNull()
+  click('Apply')
+  expect(save.mock.calls[0][0]).toMatchObject({
+    agent: 'codex',
+    model: 'test',
+    options: { effort: 'max', verbosity: 'high', summary: 'concise', fast: true },
+  })
+})
+
+test('switching OpenCode variants and assistants cannot leak incompatible options', async () => {
+  agents.mockResolvedValue({ agents: [...enabled.agents, { id: 'agy', callable: true }] })
+  models.mockResolvedValue([
+    { id: 'provider/a', name: 'provider/a', efforts: ['high', 'persistent'] },
+    { id: 'provider/b', name: 'provider/b', efforts: [] },
+  ])
+  const save = show()
+  await screen.findByRole('button', { name: 'OpenCode' })
+  click('OpenCode')
+  click('Choose model')
+  await screen.findByRole('button', { name: 'provider/a' })
+  click('provider/a')
+  fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'persistent' } })
+  click('Antigravity (agy)')
+  expect(screen.queryByLabelText('Reasoning effort')).toBeNull()
+  click('OpenCode')
+  expect(screen.getByLabelText('Reasoning effort')).toHaveProperty('value', 'persistent')
+  click('Choose model')
+  await screen.findByRole('button', { name: 'provider/b' })
+  click('provider/b')
+  click('Apply')
+  expect(save.mock.calls[0][0].options).toBeUndefined()
+})
+
+test('custom catalog loads on demand and drops stale responses after a credential change', async () => {
+  let finish: (ids: string[]) => void = () => {}
+  apiModels
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    .mockResolvedValue(['fresh'])
+  show({ ...blank, apiKey: 'fixture' })
+  await screen.findByLabelText('API key')
+  expect(apiModels).not.toHaveBeenCalled()
+  click('Load models')
+  fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'new-key' } })
+  finish(['stale'])
+  click('Load models')
+  await screen.findByRole('button', { name: 'fresh' })
+  expect(screen.queryByText('stale')).toBeNull()
+  click('fresh')
+  expect(screen.getByLabelText('Model ID')).toHaveProperty('value', 'fresh')
 })

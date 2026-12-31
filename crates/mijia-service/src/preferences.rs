@@ -128,6 +128,21 @@ impl Group {
     }
 }
 
+pub fn validate_aliases(aliases: &[String], names: &mut HashSet<String>) -> Result<()> {
+    if aliases.len() > 32 {
+        return Err(Error::Invalid("设备别名最多 32 个"));
+    }
+    for alias in aliases {
+        if !text(alias, 64) || alias.contains('/') {
+            return Err(Error::Invalid("设备别名须为 1 至 64 个字符，不能包含斜杠"));
+        }
+        if !names.insert(alias.to_lowercase()) {
+            return Err(Error::Conflict("同一中枢下的设备别名不能重复"));
+        }
+    }
+    Ok(())
+}
+
 impl Preferences {
     fn read(document: &Value, key: &str) -> Result<Self> {
         let invalid = || Error::Storage("invalid device preferences");
@@ -153,18 +168,10 @@ impl Preferences {
             if !text(id, 256)
                 || id == "$serde_json::private::Number"
                 || (!device.category.is_empty() && !text(&device.category, 64))
-                || device.aliases.len() > 32
             {
-                return Err(Error::Invalid("设备 ID、分类或别名数量无效"));
+                return Err(Error::Invalid("设备 ID 或分类无效"));
             }
-            for alias in &device.aliases {
-                if !text(alias, 64) || alias.contains('/') {
-                    return Err(Error::Invalid("设备别名须为 1 至 64 个字符，不能包含斜杠"));
-                }
-                if !names.insert(alias.to_lowercase()) {
-                    return Err(Error::Conflict("同一中枢下的设备别名不能重复"));
-                }
-            }
+            validate_aliases(&device.aliases, &mut names)?;
         }
         let mut groups = HashSet::new();
         for (name, group) in &self.groups {

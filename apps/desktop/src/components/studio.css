@@ -1,0 +1,137 @@
+.viewport[hidden],
+.studio-library [data-slot='tabs-content'][data-state='inactive'] {
+  display: none;
+}
+.studio-library {
+  container-type: inline-size;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.studio-library > .library-tabs {
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+  position: relative;
+}
+.studio-library .library-tabs > [data-slot='tabs-list'] {
+  height: 49px;
+  align-items: end;
+  gap: 18px;
+  padding: 0 202px 0 18px;
+}
+.studio-library .library-tabs > [data-slot='tabs-content'] {
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  flex: 1;
+}
+.studio-library .studio-stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.studio-library .studio-stage[data-state='active'] {
+  overflow: hidden;
+}
+.geek-studio {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+/* The editor measures its own viewport, including the collapsible palette. */
+.studio-frame {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.geek-studio iframe {
+  display: block;
+  border: 0;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  width: 100%;
+  background: var(--paper);
+}
+.studio-readonly {
+  font-size: 12px;
+  color: var(--muted);
+  margin-inline-end: 6px;
+  cursor: pointer;
+}
+.studio-offline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 16px;
+  font-size: 13px;
+  border-block: 1px solid var(--line);
+  background: var(--paper);
+}
+.studio-offline button {
+  flex: none;
+}
+.studio-controls {
+  position: absolute;
+  top: 7px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.studio-pending {
+  position: absolute;
+  inset: 49px 0 0;
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 20px;
+  gap: 14px;
+  text-align: center;
+}
+.studio-pending p {
+  margin: 0;
+  color: var(--muted);
+}
+.geek-studio[data-focus='true'] {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  background: var(--paper);
+}
+.geek-studio[data-focus='true'] .studio-controls {
+  position: static;
+  justify-content: flex-end;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 10px;
+}
+@container (max-width:650px) {
+  .studio-library .library-tabs > [data-slot='tabs-list'] {
+    padding-inline: 9px;
+    gap: 14px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .studio-library .library-tabs > [data-slot='tabs-list'] [data-slot='tabs-trigger'] {
+    font-size: 13px;
+  }
+  .studio-library .studio-controls {
+    position: static;
+    justify-content: end;
+    padding: 4px 8px;
+  }
+  .studio-library .studio-pending {
+    inset-block-start: 90px;
+  }
+}

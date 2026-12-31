@@ -10,7 +10,7 @@ import {
   FileText,
   Lightbulb,
   LoaderCircle,
-  MessagesSquare,
+  Wind,
   Plus,
   RotateCcw,
   Square,
@@ -18,16 +18,23 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { LivingRoom } from './LivingRoom'
 import { Button } from './ui/button'
-import { AgentChooser, agentName, normalizeModel } from './AgentChooser'
+import { AgentChooser, agentName, applyCheckedModel } from './AgentChooser'
 import { Switch } from './ui/switch'
 import { Sheet } from './Fields'
 import type { ChatMessage, ChatConfig } from '@/lib/chat'
 import type { Draft, Text } from '@/lib/model'
 
-export type Thread = { id: string; name: string; messages: ChatMessage[]; candidate?: Draft }
+export type Thread = {
+  id: string
+  name: string
+  messages: ChatMessage[]
+  candidate?: Draft
+  provider?: string
+}
 export type Progress = { question: string; text: string; tools: string[] }
-export type Model = ChatConfig & { allowReads: boolean }
+export type Model = ChatConfig
 const RichText = lazy(() => import('./RichText'))
 export function ModelEditor({
   config,
@@ -55,11 +62,13 @@ export function ModelEditor({
     >
       <form
         className="stack agent-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault()
           try {
-            save(normalizeModel(form), share && !form.allowReads)
-            close()
+            await applyCheckedModel(form, (next) => {
+              save(next, !!draft && share)
+              close()
+            })
           } catch {
             toast.error(
               t(
@@ -78,28 +87,12 @@ export function ModelEditor({
             set(v)
           }}
         />
-        <label className="toggle">
-          {t('允许模型查阅家庭数据', 'Allow home data queries')}
-          <Switch
-            checked={form.allowReads}
-            onCheckedChange={(v) => {
-              permit(false)
-              set({ ...form, allowReads: v })
-            }}
-          />
-        </label>
-        {draft && !form.allowReads && (
+        {draft && (
           <label className="toggle">
             {t('仅分享附加的草稿', 'Share the attached draft only')}
             <Switch checked={share} onCheckedChange={permit} />
           </label>
         )}
-        <p className="subtle">
-          {t(
-            '开启家庭查询可读取设备、规则、变量、日志和草稿。',
-            'Home queries include devices, rules, variables, logs and drafts.',
-          )}
-        </p>
         <div className="end">
           <Button type="button" variant="outline" onClick={close}>
             {t('取消', 'Cancel')}
@@ -229,8 +222,16 @@ export function Chat({
     <div className={'chat ' + (empty ? 'welcome' : 'ongoing')}>
       {empty ? (
         <div className="welcome-title">
-          <img src="/mark.svg" alt="" width="44" height="44" />
-          <h1>{t('想让家里自动做些什么？', 'What should your home do?')}</h1>
+          <div>
+            <h1>{t('想让家里自动做些什么？', 'What should your home do?')}</h1>
+            <p>
+              {t(
+                '说说你的想法，或者一起找找哪条规则出了问题。',
+                'Plan a routine or work out why something went wrong.',
+              )}
+            </p>
+          </div>
+          <LivingRoom />
         </div>
       ) : (
         <div
@@ -315,7 +316,10 @@ export function Chat({
             rows={2}
             value={ask}
             aria-label={t('消息', 'Message')}
-            placeholder={t('描述你想创建或修改的米家自动化…', 'Describe a Xiaomi Home automation…')}
+            placeholder={t(
+              '比如，睡前帮我检查门窗有没有关好…',
+              'For example, check the doors and windows at bedtime…',
+            )}
             onChange={(e) => write(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -339,7 +343,9 @@ export function Chat({
             <Button variant="ghost" size="sm" disabled={!!progress} onClick={edit}>
               <span className="model-name" title={config.agent ? config.model : undefined}>
                 {config.agent
-                  ? agentName(config.agent) + (config.model ? ' · ' + config.model : '')
+                  ? [agentName(config.agent), config.selected?.name || config.model, config.options?.effort]
+                      .filter(Boolean)
+                      .join(' · ')
                   : config.model || t('设置模型', 'Set up model')}
               </span>
               <ChevronDown />
@@ -364,9 +370,14 @@ export function Chat({
         </div>
         {empty ? (
           <div className="starters">
-            <button onClick={sample}>
-              <Lightbulb />
-              {t('试试走廊灯预演', 'Simulate a hallway light')}
+            <button onClick={sample} aria-label={t('试试走廊灯预演', 'Simulate a hallway light')}>
+              <i>
+                <Lightbulb />
+              </i>
+              <span>
+                <b>{t('试试走廊灯预演', 'Simulate a hallway light')}</b>
+                <small>{t('看看调长延时会怎样', 'Compare two delays')}</small>
+              </span>
               <ArrowUpRight />
             </button>
             <button
@@ -379,8 +390,13 @@ export function Chat({
                 )
               }
             >
-              <Workflow />
-              {t('排查误关灯', 'Troubleshoot a rule')}
+              <i>
+                <Workflow />
+              </i>
+              <span>
+                <b>{t('排查误关灯', 'Troubleshoot a rule')}</b>
+                <small>{t('看电影时，灯怎么灭了？', 'Why did the lights go out?')}</small>
+              </span>
               <CornerDownLeft />
             </button>
             <button
@@ -393,16 +409,21 @@ export function Chat({
                 )
               }
             >
-              <MessagesSquare />
-              {t('设计浴室排风', 'Plan a bathroom fan')}
+              <i>
+                <Wind />
+              </i>
+              <span>
+                <b>{t('设计浴室排风', 'Plan a bathroom fan')}</b>
+                <small>{t('洗完澡，等湿度降了再关', 'Wait for the steam to clear')}</small>
+              </span>
               <CornerDownLeft />
             </button>
           </div>
         ) : (
           <p className="footnote">
             {t(
-              '试用版只查阅和预演，不会改动中枢规则。',
-              'This preview can inspect and simulate rules. No changes are sent to the hub.',
+              '对话中可以查看和预演自动化，不会改动中枢里的规则。',
+              'Chat can inspect and simulate rules without changing them on the hub.',
             )}
           </p>
         )}

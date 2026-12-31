@@ -84,8 +84,14 @@ impl Operations {
         )
         .await?;
         if args["execute"] == true {
+            let mut sent = std::collections::HashSet::new();
             for item in result["items"].as_array().into_iter().flatten() {
-                if let Some(did) = item["did"].as_str() {
+                if matches!(
+                    item["status"].as_str(),
+                    Some("verified" | "accepted" | "uncertain" | "mismatch")
+                ) && let Some(did) = item["did"].as_str()
+                    && sent.insert(did)
+                {
                     session.telemetry.invalidate_device(did);
                 }
             }

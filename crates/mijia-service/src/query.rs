@@ -353,7 +353,7 @@ pub fn describe_devices(
     result
 }
 
-fn device_role(node: &Value) -> Option<&'static str> {
+pub(crate) fn device_role(node: &Value) -> Option<&'static str> {
     match node["type"].as_str()? {
         "deviceInput" | "deviceInputSetVar" => Some("trigger"),
         "deviceGet" | "deviceGetSetVar" => Some("read"),
@@ -580,10 +580,18 @@ fn summary(node: &Value) -> Value {
 pub fn shape(graph: &Graph, args: &Value, ctx: &Context) -> Result<Value> {
     let revisions = graph.revisions()?;
     let nodes = graph.nodes();
-    if args["ifNoneMatch"] == revisions.hash.as_str() {
-        return Ok(json!({"id":graph.id(),"unchanged":true,"hash":revisions.hash}));
-    }
     let mut out = json!({"id":graph.id(),"name":graph.name(),"enable":graph.enabled(),"hash":revisions.hash,"layoutHash":revisions.layout_hash,"nodeCount":nodes.len()});
+    // ifNoneMatch is a node-content hash only. Return fresh layout and
+    // metadata even when we can omit the much larger graph body.
+    if args["ifNoneMatch"] == out["hash"] {
+        // Legacy callers without an explicit projection require the exact
+        // compact envelope, even for an empty rule.
+        if args.get("detail").is_none() && args.get("format").is_none() {
+            return Ok(json!({"id":graph.id(),"unchanged":true,"hash":revisions.hash}));
+        }
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
     let focus = strings(&args["focus"])?;
     let ids = strings(&args["node_ids"])?;
     let text_output = !focus.is_empty() || args["format"] == "text";
@@ -722,6 +730,49 @@ pub async fn diagnostic(
     Ok(json!({"method":method,"params":params,"result":result}))
 }
 
+pub(crate) struct LogEntry<'a> {
+    pub at: u64,
+    pub kind: &'a str,
+    pub rule: &'a str,
+    pub source: &'a str,
+    pub payload: &'a str,
+}
+
+pub(crate) fn log_entry(line: &str) -> Result<Option<LogEntry<'_>>> {
+    let mut fields = line.splitn(6, '|');
+    let (_, time, kind) = (fields.next(), fields.next(), fields.next());
+    let Some(kind) = kind else {
+        return Err(Error::Protocol("incomplete log"));
+    };
+    if !matches!(kind, "i" | "l") {
+        return Ok(None);
+    }
+    let at = time
+        .and_then(|n| n.parse::<u64>().ok())
+        .ok_or(Error::Protocol("invalid log timestamp"))?;
+    let rule = fields
+        .next()
+        .filter(|id| !id.is_empty())
+        .ok_or(Error::Protocol("missing log graph"))?;
+    let source = fields
+        .next()
+        .filter(|id| !id.is_empty())
+        .ok_or(Error::Protocol("missing log source"))?;
+    let tail = fields.next().ok_or(Error::Protocol("incomplete log"))?;
+    let payload = if kind == "l" {
+        tail.split('|').next().unwrap_or_default()
+    } else {
+        tail
+    };
+    Ok(Some(LogEntry {
+        at,
+        kind,
+        rule,
+        source,
+        payload,
+    }))
+}
+
 pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
     let minutes = query
         .get("minutes")
@@ -737,39 +788,29 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
     let graph = query["graph"].as_str().filter(|s| !s.is_empty());
     let ids = strings(&query["nodes"])?;
     let summary = query["summary"] == true;
-    let mut lines = VecDeque::new();
+    let mut lines = std::collections::BTreeMap::new();
     let mut counts = Map::new();
     let mut activity = Map::new();
     fn endpoint(name: &str) -> &str {
         name.rsplit_once('.').map_or(name, |(node, _)| node)
     }
     let mut total = 0u64;
-    for line in raw.lines() {
-        let mut fields = line.splitn(6, '|');
-        let (_, Some(time), Some(kind), Some(rule), Some(source)) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
+    for (seq, line) in raw.lines().enumerate() {
+        let Ok(Some(LogEntry {
+            at,
+            kind,
+            rule,
+            source,
+            payload: tail,
+        })) = log_entry(line)
+        else {
             continue;
         };
-        let Ok(time) = time.parse::<i64>() else {
-            continue;
-        };
-        if (time as f64) < since || graph.is_some_and(|g| g != rule) {
+        if at > now || (at as f64) < since || graph.is_some_and(|g| g != rule) {
             continue;
         }
-        let Ok(timestamp) = Timestamp::from_millisecond(time) else {
-            continue;
-        };
-        let tail = fields.next().unwrap_or_default();
-        let target = tail.split('|').next().unwrap_or_default();
+        let target = tail;
         let selected = |id: &str| ids.is_empty() || ids.iter().any(|item| item == id);
-        if !matches!(kind, "i" | "l") {
-            continue;
-        }
         let hit = if kind == "l" {
             selected(endpoint(source)) || selected(endpoint(target))
         } else {
@@ -778,7 +819,7 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
         if !hit {
             continue;
         }
-        if kind == "i" && tail != "success" {
+        if summary && kind == "i" && tail != "success" {
             let count = counts.entry(format!("{rule}/{source}")).or_insert(json!(0));
             *count = json!(count.as_u64().unwrap() + 1);
             total += 1;
@@ -806,31 +847,40 @@ pub fn logs(raw: &str, query: &Value, now: u64) -> Result<Value> {
             }
             continue;
         }
-        let date = Offset::constant(8).to_datetime(timestamp);
-        let label = if graph.is_some() {
-            String::new()
-        } else {
-            format!("{rule} ")
+        let Some(timestamp) = i64::try_from(at)
+            .ok()
+            .and_then(|t| Timestamp::from_millisecond(t).ok())
+        else {
+            continue;
         };
-        let detail = if kind == "l" {
-            format!("{source} -> {target}")
-        } else {
-            format!("{source} = {tail}")
-        };
-        if lines.len() == limit {
-            lines.pop_front();
+        total += 1;
+        lines.insert((at, seq), (timestamp, rule, source, kind, tail));
+        if lines.len() > limit {
+            lines.pop_first();
         }
-        lines.push_back(format!(
-            "{}.{:03} {label}{detail}",
-            date.strftime("%Y-%m-%d %H:%M:%S"),
-            date.millisecond()
-        ));
     }
     if summary {
-        Ok(json!({"total":total,"counts":counts,"activity":activity}))
-    } else {
-        Ok(json!({"total":lines.len(),"lines":lines.make_contiguous().join("\n")}))
+        return Ok(json!({"total":total,"counts":counts,"activity":activity}));
     }
+    let display = lines
+        .into_values()
+        .map(|(timestamp, rule, source, kind, tail)| {
+            let date = Offset::constant(8).to_datetime(timestamp);
+            let label = if graph.is_some() {
+                String::new()
+            } else {
+                format!("{rule} ")
+            };
+            let separator = if kind == "l" { " -> " } else { " = " };
+            format!(
+                "{}.{:03} {label}{source}{separator}{tail}",
+                date.strftime("%Y-%m-%d %H:%M:%S"),
+                date.millisecond()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(json!({"total":total,"lines":display}))
 }
 
 pub async fn search(inventory: &Inventory, query: &Value) -> Result<Value> {

@@ -53,28 +53,7 @@ fn pending(path: &Path) -> PathBuf {
     name.push(".pending");
     PathBuf::from(name)
 }
-pub(crate) fn read(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
-    let fail = || Error::Storage("private Xiaomi credentials unavailable");
-    let meta = path.symlink_metadata().map_err(|_| fail())?;
-    if !meta.is_file() || meta.len() > 8192 {
-        return Err(fail());
-    }
-    let f = std::fs::File::open(path).map_err(|_| fail())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let file = f.metadata().map_err(|_| fail())?;
-        if file.mode() & 0o077 != 0 || file.dev() != meta.dev() || file.ino() != meta.ino() {
-            return Err(fail());
-        }
-    }
-    let mut data = Zeroizing::new(Vec::with_capacity(8193));
-    f.take(8193).read_to_end(&mut data).map_err(|_| fail())?;
-    if data.is_empty() || data.len() > 8192 {
-        return Err(fail());
-    }
-    Ok(data)
-}
+pub(crate) use mijia_state::private_file::read_grant as read;
 
 pub struct Automatic {
     path: PathBuf,

@@ -1043,7 +1043,30 @@ async fn delete_cleanup_follows_confirmation_and_reports_partial_success() {
     let mut stale = record.clone();
     stale.confirmed = !stale.confirmed;
     assert!(service.acknowledge_partial(&stale).await.is_err());
-    service.acknowledge_partial(&record).await.unwrap();
+    let review = service
+        .review_deletion(record.operation, None)
+        .await
+        .unwrap();
+    assert_eq!(review["remaining"], json!(["x"]));
+    let key = review["checkpoint"].as_str().unwrap();
+    assert!(
+        service
+            .review_deletion(record.operation, Some("stale"))
+            .await
+            .is_err()
+    );
+    fake.data.lock().unwrap().vars[0]["id"] = json!("y");
+    assert!(
+        service
+            .review_deletion(record.operation, Some(key))
+            .await
+            .is_err()
+    );
+    fake.data.lock().unwrap().vars[0]["id"] = json!("x");
+    service
+        .review_deletion(record.operation, Some(key))
+        .await
+        .unwrap();
     assert!(service.pending().await.unwrap().is_empty());
     let data = fake.data.lock().unwrap();
     assert!(data.graph.is_none());

@@ -39,6 +39,33 @@ pub enum WriteMethod {
     DeleteVariable,
 }
 
+/// Editor facilities that have no equivalent in the rule editing tools.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorMethod {
+    SetVarConfig,
+    SetBackupConfig,
+    CreateBackup,
+    DeleteBackup,
+    DownloadBackup,
+    GenerateBackup,
+    LoadBackup,
+}
+
+impl EditorMethod {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SetVarConfig => "setVarConfig",
+            Self::SetBackupConfig => "setBackupConfig",
+            Self::CreateBackup => "createBackup",
+            Self::DeleteBackup => "deleteBackup",
+            Self::DownloadBackup => "downloadBackup",
+            Self::GenerateBackup => "generateBackup",
+            Self::LoadBackup => "loadBackup",
+        }
+    }
+}
+
 pub trait HubReader: Send + Sync {
     fn read(&self, method: ReadMethod, params: Value, timeout: Duration) -> Operation<'_, Value>;
 }
@@ -51,6 +78,14 @@ pub trait Hub: HubReader {
     }
     fn is_connected(&self) -> bool;
     fn close(&self) -> Operation<'_, ()>;
+    fn editor(
+        &self,
+        _method: EditorMethod,
+        _params: Value,
+        _timeout: Duration,
+    ) -> Operation<'_, Value> {
+        Box::pin(async { Err(Error::NotSent("editor operation unavailable")) })
+    }
     /// Only NotSent, Busy and Invalid guarantee that no bytes were dispatched.
     /// Rejected is a definite peer refusal. A generic disconnect or timeout
     /// may follow a successful write and must never allow blind resubmission.

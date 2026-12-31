@@ -20,15 +20,6 @@ fn backup(summary: &Value) -> bool {
     name.ends_with("备份") || name.to_ascii_uppercase().ends_with("BAK")
 }
 
-fn role(node: &Value) -> Option<&'static str> {
-    match node["type"].as_str()? {
-        "deviceInput" | "deviceInputSetVar" => Some("trigger"),
-        "deviceGet" | "deviceGetSetVar" => Some("read"),
-        "deviceOutput" => Some("write"),
-        _ => None,
-    }
-}
-
 async fn devices(inventory: &Inventory, refresh: bool) -> Result<Map<String, Value>> {
     let listed = if refresh {
         inventory.refresh_devices().await?
@@ -109,27 +100,12 @@ async fn activity(
     let mut active = HashSet::new();
     let mut recognized = false;
     for line in log.lines().filter(|line| !line.trim().is_empty()) {
-        let mut fields = line.splitn(6, '|');
-        let (_, timestamp, kind, graph, source, data) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        );
-        if !matches!(kind, Some("i" | "l")) {
+        let Some(crate::query::LogEntry {
+            at: time, rule: id, ..
+        }) = crate::query::log_entry(line)?
+        else {
             continue;
-        }
-        let Some(time) = timestamp.and_then(|s| s.parse::<u64>().ok()) else {
-            return Err(Error::Protocol("invalid log timestamp"));
         };
-        let Some(id) = graph.filter(|g| !g.is_empty()) else {
-            return Err(Error::Protocol("missing log graph"));
-        };
-        if source.is_none_or(str::is_empty) || data.is_none() {
-            return Err(Error::Protocol("incomplete log"));
-        }
         recognized = true;
         if (since..=now).contains(&time) {
             active.insert(id.to_owned());
@@ -214,7 +190,7 @@ impl Report {
                     issues.push(json!({"type":"missing_node_id"}));
                     continue;
                 };
-                let role = role(node);
+                let role = query::device_role(node);
                 let Some(did) = node["props"]["did"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())

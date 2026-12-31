@@ -1,6 +1,7 @@
 //! One explicitly enrolled rule-local slot per binding. The graph may
 //! request a preset, never supply a DID, method, or arbitrary command value.
 use super::{Arc, Connected, Error, Operations, Result, Value, json};
+use futures_util::{StreamExt, stream};
 use mijia_rules::{ContentRevision, GraphId, VariableId, validation::validate_property_write};
 use mijia_service::query;
 use serde::Deserialize;
@@ -127,11 +128,12 @@ impl Binding {
         session: &Arc<Connected>,
         state: &mut Seen,
         feeds: &Feeds,
+        request: Option<Result<u64>>,
     ) -> Result<()> {
         let hub = ops.pinned(session)?;
         let guard = |at| fresh(ops.clock.millis(), at) && hub.is_current(&feeds.epoch);
         if let Some(target) = &self.value {
-            let stamp = self.request(session).await?;
+            let stamp = request.ok_or(BAD)??;
             if !state.consume(stamp, ops.clock.millis()) {
                 return Ok(());
             }
@@ -326,11 +328,33 @@ impl Operations {
                 states.fill_with(Seen::default);
                 generation = Some(current);
             }
-            for (binding, state) in bindings.iter().zip(&mut states) {
-                if self.clock.millis() < state.retry_after {
-                    continue;
-                }
-                if binding.tick(&self, &session, state, &feeds).await.is_err() {
+            // Only initial timestamp reads are independent. Keep dispatch
+            // order and recheck freshness and identity inside the writer lock.
+            let now = self.clock.millis();
+            let active: Vec<_> = (0..bindings.len())
+                .filter(|&i| now >= states[i].retry_after)
+                .collect();
+            let reads = stream::iter(active)
+                .map(|i| {
+                    let (session, binding) = (&session, &bindings[i]);
+                    async move {
+                        let stamp = if binding.value.is_some() {
+                            Some(binding.request(session).await)
+                        } else {
+                            None
+                        };
+                        (i, stamp)
+                    }
+                })
+                .buffered(mijia_service::inventory::SCAN_LIMIT);
+            tokio::pin!(reads);
+            while let Some((i, stamp)) = reads.next().await {
+                let (binding, state) = (&bindings[i], &mut states[i]);
+                if binding
+                    .tick(&self, &session, state, &feeds, stamp)
+                    .await
+                    .is_err()
+                {
                     *state = Seen {
                         retry_after: self.clock.millis().saturating_add(60_000),
                         ..Default::default()

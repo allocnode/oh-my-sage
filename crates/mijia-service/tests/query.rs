@@ -26,6 +26,15 @@ fn split_detail_focus_and_full_revisions() {
         shape(&graph, &json!({"ifNoneMatch":summary["hash"]}), &ctx).unwrap(),
         json!({"id":"demo","unchanged":true,"hash":summary["hash"]})
     );
+    assert_eq!(
+        shape(
+            &graph,
+            &json!({"ifNoneMatch":summary["hash"],"detail":"summary"}),
+            &ctx
+        )
+        .unwrap(),
+        json!({"id":"demo","unchanged":true,"hash":summary["hash"],"name":summary["name"],"enable":summary["enable"],"layoutHash":summary["layoutHash"],"nodeCount":summary["nodeCount"]})
+    );
     let nodes = parse(
         "a onLoad -> b\nb delay 1s -> c\nc delay 2s\n<<< memo\n# id: ignored\n>>>",
         &ctx,
@@ -93,7 +102,7 @@ fn log_counts_include_the_entire_window_and_use_utc_plus_eight() {
     let last = logs(&log, &json!({"limit":1,"nodes":["b"]}), now).unwrap();
     assert_eq!(
         last,
-        json!({"total":1,"lines":"2026-01-01 20:00:00.000 g1 b = 1"})
+        json!({"total":2,"lines":"2026-01-01 20:00:00.000 g1 b = 1"})
     );
     assert_eq!(
         logs(&log, &json!({"summary":true,"limit":1,"graph":"g1"}), now).unwrap(),
@@ -102,6 +111,19 @@ fn log_counts_include_the_entire_window_and_use_utc_plus_eight() {
             "g1/b":{"incoming":1,"outgoing":0,"values":1,"success":0,"failure":0},
             "g1/c":{"incoming":0,"outgoing":0,"values":1,"success":1,"failure":0}
         }})
+    );
+}
+
+#[test]
+fn log_limit_uses_timestamps_and_excludes_future_rows() {
+    let records = "3|120|i|a|light|latest\n3|10|i|a|light|older\n3|140|i|a|light|future";
+    let result = logs(records, &json!({"limit":1}), 130).unwrap();
+    assert_eq!(result["total"], 2);
+    assert!(
+        result["lines"]
+            .as_str()
+            .unwrap()
+            .ends_with("light = latest")
     );
 }
 

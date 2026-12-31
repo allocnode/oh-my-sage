@@ -107,6 +107,15 @@ pub enum VariableEdit {
 
 #[derive(Clone)]
 pub enum Intent {
+    /// The graphical editor owns the layout, tags and viewport. It still uses
+    /// the normal validation, revision check and commit journal.
+    Canvas {
+        id: GraphId,
+        base: Option<Base>,
+        cfg: Value,
+        nodes: Option<Vec<Value>>,
+        variables: Vec<Declaration>,
+    },
     Create {
         id: GraphId,
         name: String,
@@ -125,7 +134,9 @@ pub enum Intent {
 impl Intent {
     pub fn id(&self) -> Option<&GraphId> {
         match self {
-            Self::Create { id, .. } | Self::Existing { id, .. } => Some(id),
+            Self::Create { id, .. } | Self::Existing { id, .. } | Self::Canvas { id, .. } => {
+                Some(id)
+            }
             Self::Variable(_) => None,
         }
     }
@@ -252,6 +263,65 @@ pub fn candidate(
     if ctx.scope != id.scope() {
         return Err(Error::Invalid("graph scope"));
     }
+    let normalized;
+    let mut canvas_cfg = None;
+    let intent = if let Intent::Canvas {
+        id,
+        cfg,
+        base,
+        nodes,
+        variables,
+    } = intent
+    {
+        if !cfg.is_object() || cfg["id"] != id.as_str() {
+            return Err(Error::Invalid("rule configuration"));
+        }
+        let name = cfg["userData"]
+            .get("name")
+            .map(|v| {
+                v.as_str()
+                    .filter(|n| !n.trim().is_empty())
+                    .map(str::to_owned)
+                    .ok_or(Error::Invalid("rule name"))
+            })
+            .transpose()?;
+        let enable = cfg
+            .get("enable")
+            .map(|v| v.as_bool().ok_or(Error::Invalid("rule status")))
+            .transpose()?;
+        normalized = if let Some(base) = base {
+            if !variables.is_empty() {
+                return Err(Error::Invalid("variable declaration on existing graph"));
+            }
+            let edit = if nodes.is_none() {
+                let previous = current.as_ref().ok_or(Error::Conflict("missing rule"))?;
+                Edit::Toggle(enable.unwrap_or_else(|| previous.enabled()))
+            } else {
+                Edit::Replace {
+                    nodes: nodes.clone(),
+                    name,
+                    enable,
+                }
+            };
+            Intent::Existing {
+                id: id.clone(),
+                base: base.clone(),
+                edit,
+            }
+        } else {
+            Intent::Create {
+                id: id.clone(),
+                name: name.ok_or(Error::Invalid("new rule name"))?,
+                enable: enable.unwrap_or(true),
+                nodes: nodes.clone().ok_or(Error::Invalid("new rule nodes"))?,
+                variables: variables.clone(),
+            }
+        };
+        canvas_cfg = Some(cfg);
+        &normalized
+    } else {
+        intent
+    };
     let mut vars = vec![];
     let mut mode = Action::Save;
     let mut return_text = false;
@@ -376,6 +446,22 @@ pub fn candidate(
         }
         _ => return Err(Error::Conflict("graph identity or presence changed")),
     };
+    if let Some(cfg) = canvas_cfg {
+        if let Some(user) = cfg.get("userData") {
+            let values = user.as_object().ok_or(Error::Invalid("rule metadata"))?;
+            let data = raw["cfg"]["userData"]
+                .as_object_mut()
+                .ok_or(Error::Invalid("rule metadata"))?;
+            for (k, v) in values {
+                if k != "lastUpdateTime" {
+                    data.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if let Some(kind) = cfg.get("uiType").and_then(Value::as_str) {
+            raw["cfg"]["uiType"] = json!(kind);
+        }
+    }
     let nodes = raw["nodes"].as_array().ok_or(Error::Invalid("nodes"))?;
     check_unknown(before, nodes)?;
     if let Some(issue) = validation::edited_fields(before, nodes).first() {
@@ -387,7 +473,9 @@ pub fn candidate(
     let mut changes = Changes::between(before, nodes)?;
     let mut placed = vec![];
     let mut report = None;
-    if changes.any() || options.mode == Mode::Full {
+    // The original canvas already positions and sizes each card. Reflowing
+    // here would move deliberate groups, overlapping notes and bent wires.
+    if canvas_cfg.is_none() && (changes.any() || options.mode == Mode::Full) {
         let layout = layout::arrange(nodes, &options)?;
         check_unknown(before, &layout.nodes)?;
         changes = Changes::between(before, &layout.nodes)?;

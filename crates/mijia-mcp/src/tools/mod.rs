@@ -3,6 +3,7 @@ use mijia_rules::language::msg;
 use mijia_rules::localized_format;
 mod devices;
 mod display;
+mod editor;
 mod standby;
 use mijia_service::{
     commit::camera::Camera,
@@ -124,6 +125,26 @@ impl Operations {
         }
     }
 
+    pub(crate) async fn recover(&self, request: &crate::client::Recovery) -> Result<Value> {
+        use crate::client::Recovery::*;
+        let session = self.connected()?;
+        let writer = &session.writer;
+        match request {
+            Pending => Ok(
+                json!({"pending":writer.pending().await?.iter().map(|r|json!({"operation":r.operation,"detail":r.description()})).collect::<Vec<_>>()}),
+            ),
+            Reconcile { operation } => {
+                writer.reconcile(*operation).await?;
+                Ok(json!({"released":true}))
+            }
+            Review { operation } => writer.review_deletion(*operation, None).await,
+            Keep {
+                operation,
+                checkpoint,
+            } => writer.review_deletion(*operation, Some(checkpoint)).await,
+        }
+    }
+
     fn connected(&self) -> Result<Arc<Connected>> {
         let lease = self.connections.active().ok_or(Error::Disconnected)?;
         let mut cache = self
@@ -220,6 +241,11 @@ impl Operations {
         }
         if let Some(fields) = contract.definition.input_schema["properties"].as_object() {
             for (key, field) in fields {
+                // A bare conditional read uses the legacy compact receipt.
+                // Leave absent projection fields distinguishable from explicit ones.
+                if name == "mijia_get_graph" && matches!(key.as_str(), "detail" | "format") {
+                    continue;
+                }
                 if args.get(key).is_none()
                     && let Some(default) = field.get("default")
                 {

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>米家自动化极客版</title>
+<script src="surface.js"></script>
+<script src="layout.js"></script>
+<link rel="stylesheet" href="lib/983.91755c.css">
+<link rel="stylesheet" href="ai-config-v5/ai-config-v5.c2b5ac.css">
+<script defer src="react/react.7769e3.js"></script>
+<script defer src="gateway/gateway.6cbc85.js"></script>
+<script defer src="lib/280.774602.js"></script>
+<script defer src="lib/983.e3370b.js"></script>
+<script defer src="lib/664.75c173.js"></script>
+<script defer src="ai-config-v5/ai-config-v5.014a13.js"></script>
+<style>
+  html body #app { min-width:0 }
+  #app .app-body .main-content { min-width:0 }
+  .graph-toolbar .graph-toolbar-name-wapper { min-width:0 }
+  .graph-toolbar .graph-toolbar-name { max-width:calc(100% - 70px); text-overflow:ellipsis }
+  .graph-toolbar .graph-toolbare-status { flex-shrink:0 }
+  .sage-cards { display:none }
+  .graph-toolbar .graph-toolbar-action { flex:none }
+  @media (max-width:980px) {
+    .graph-toolbar { padding-inline:12px }
+    .graph-toolbar .graph-toolbar-action-item + .graph-toolbar-action-item,
+    .graph-toolbar .graph-toolbar-action-save-btn,
+    .graph-toolbar .graph-toolbar-action-scale { margin-left:12px }
+    .graph-toolbar .graph-toolbar-divider { margin:0 12px }
+    .graph-ele { padding-inline:10px }
+    .graph-ele .graph-ele-list { margin-right:0 }
+    .graph-ele .ele-list .ele-item { max-width:100% }
+  }
+  #app .rule-list-item .rule-list-item-left { min-width:0; width:auto }
+  #app .rule-list-item-left-content-timestamp { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  @media (max-width:1100px) {
+    #app .rule-list-item { padding:14px 16px }
+    #app .sider:not(.sider-collapsed) { padding-inline:10px }
+    #app .rule-list { grid-template-columns: repeat(auto-fill,minmax(min(310px,100%),1fr)); padding: 12px 16px; gap:12px }
+    #app .rule-list-head-filter { padding:0 18px; flex-wrap:wrap; gap:8px }
+  }
+  @media (max-width:620px) {
+    #app .app-body .common-page:has(.sider) { flex-direction:column }
+    #app .common-page .sider {
+      display:flex; width:100%; flex:none; padding:4px 8px; gap:2px; justify-content:space-around;
+      overflow-x:auto; transition:none
+    }
+    #app .common-page .sider .sider-toggle-menu { display:none }
+    #app .common-page .sider .sider-item { height:36px; font-size:13px; padding:6px; margin:0; flex:none }
+    #app .common-page .sider .sider-item-title { display:block; margin-left:4px }
+    #app .common-page:has(.sider) .main-content { min-height:0; padding-right:0 }
+    #app .main-content .common-filter { flex-wrap:wrap; gap:6px; padding:4px 12px 10px; height:auto }
+    #app .common-filter .common-filter-left { min-width:145px }
+    #app .common-filter .common-filter-right { margin-left:auto }
+    #app .main-content .content-scroll-wrapper { min-height:0; padding-top:12px }
+    #app .main-content .automation-rule-page .ant-spin-container { display:flex; flex-direction:column; min-height:0 }
+    #app .rule-list { padding:12px; grid-auto-rows:80px; grid-template-rows:none }
+    #app .rule-list-item { height:80px; padding:12px }
+    #app .rule-list-head-filter { padding:0 14px; font-size:13px; line-height:18px }
+    #app .rule-list-head-filter-left { flex-shrink:0 }
+  }
+  @media (max-width:980px), (max-height:670px) {
+    #app .device-page-container .content-scroll-wrapper { min-height:0; overflow:auto }
+    #app .device-page-container .device-list-wrap { flex:none; margin-top:16px; overflow:visible; padding:0 16px 20px }
+    #app .device-page-container .device-tag-filter { flex:none; padding:0 16px }
+    #app .device-page-container .device-tag-filter-item {
+      display:grid; grid-template-columns:52px minmax(0,1fr); align-items:start; margin:0 0 8px
+    }
+    #app .device-page-container .device-tag-filter-item .item-title { min-height:24px }
+    #app .device-page-container .tag-list { margin:0 }
+    #app .device-page-container .tag-cell { max-width:100%; overflow-wrap:anywhere }
+    #app .device-page-container .device-list { gap:10px; grid-template-columns:repeat(auto-fill,minmax(min(228px,100%),1fr)) }
+  }
+  @media (max-width:365px) {
+    #app .sider .sider-item .anticon { display:none }
+    #app .common-page .sider .sider-item-title { margin:0 }
+  }
+  @media (max-width:620px) {
+    .graph-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:42px 42px;
+        align-items:center; column-gap:8px; padding:0 10px }
+    .graph-toolbar .graph-toolbar-action { grid-column:1/-1; justify-content:space-between; min-width:0 }
+    .graph-toolbar .graph-toolbar-action-item + .graph-toolbar-action-item,
+    .graph-toolbar .graph-toolbar-action-save-btn,
+    .graph-toolbar .graph-toolbar-action-scale { margin-left:0 }
+    .graph-toolbar .graph-toolbar-divider { margin:0 3px }
+    .sage-cards { display:block; color:var(--primary-color); background:var(--bg);
+        border:1px solid var(--border-color); border-radius:7px; padding:5px 10px; font:inherit; font-size:13px; cursor:pointer }
+    .graph-ele { display:none; width:184px; z-index:8; padding:14px; background:var(--bg-grey);
+        box-shadow:2px 5px 12px #1112 }
+    .sage-show-cards .graph-ele { display:block }
+    .sage-show-cards .sage-cards { background:var(--primary-color); color:white }
+  }
+  .ant-modal .modal-detail-content { max-height:calc(100dvh - 122px) }
+  @media (max-height:670px) {
+    .ant-modal-root .ant-modal-wrap .ant-modal { top:8px; padding-bottom:8px }
+    .ant-modal-root .ant-modal-wrap .ant-modal .ant-modal-content { max-height:calc(100dvh - 24px); overflow:auto }
+    .ant-modal-root .ant-modal-wrap .ant-modal .ant-modal-footer { position:sticky; bottom:0;
+        padding:8px 0; background:var(--bg); z-index:2 }
+    .device-modal .device-modal-content .device-filter-list { max-height:max(140px,calc(100dvh - 254px)) }
+  }
+  @media (max-width:620px) {
+    .ant-modal .device-detail-modal .modal-detail-content,
+    .device-detail-modal .modal-detail-content { flex-direction:column; min-height:0 }
+    .device-detail-modal .modal-detail-content .content-side-menu { display:flex; gap:4px; padding:6px; overflow-x:auto }
+    .device-detail-modal .modal-detail-content .content-side-menu .menu-item {
+      width:auto; min-width:max-content; margin:0; padding:8px 7px; font-size:13px
+    }
+    .device-detail-modal .modal-detail-content .content-main { min-height:0; border-left:0; padding:4px 12px 16px }
+    .device-detail-modal .modal-detail-content .content-main .ant-divider { margin:16px 0 }
+    .device-detail-modal .modal-detail-content .spec-group .spec-item { white-space:normal; overflow-wrap:anywhere }
+    .device-modal .device-modal-content .device-filter-list { margin-right:0; padding-right:0; grid-template-columns:minmax(0,1fr) }
+  }
+  .device-detail-modal .modal-detail-content .no-content-tips {
+    padding:16px; text-align:center; font-size:14px; line-height:1.6; color:var(--text-color-level2)
+  }
+  .sage-retry { border:0; border-radius:8px; background:var(--primary-color); color:white;
+    padding:6px 18px; font:inherit; cursor:pointer }
+  .sage-retry:disabled { opacity:.65; cursor:wait }
+  .sage-load-error, .sage-log-error { color:var(--text-color-level2); background:var(--bg); text-align:center }
+  .sage-load-error {
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:12px; padding:16px
+  }
+  .sage-load-error h3, .sage-load-error p { margin:0; line-height:1.5 }
+  .sage-load-error h3 { color:var(--text-color-level1) }
+  .sage-log-error {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+    gap:8px; padding:10px 12px 16px; font-size:14px; border-top:1px solid var(--border-color)
+  }
+  /* Keep both step buttons on screen even when the optional marked-event
+     controls are visible. The palette, not the window, determines free space. */
+  .panel-log { container:log / inline-size }
+  .panel-log .panel-log-header { height:auto; min-height:64px; padding:10px 12px 16px }
+  .panel-log .panel-log-header-left {
+    flex:1; flex-wrap:wrap; justify-content:center; gap:6px; min-width:0
+  }
+  .panel-log .panel-log-header-left > * { flex:none; margin:0!important }
+  .panel-log .panel-log-header-left .panel-log-header-current { width:108px }
+  .panel-log .panel-log-header-left .panel-log-date-picker { width:118px; padding:6px 5px 6px 9px }
+  .panel-log .panel-log-header-left .ant-input-affix-wrapper.panel-log-date-picker { width:104px }
+  @container log (max-width:780px) {
+    .panel-log-header-left::before { content:""; flex-basis:100%; order:1; margin-block:-3px }
+    .panel-log-header-left > :is(.panel-log-header-go-left,.panel-log-header-current,.panel-log-header-go-right) { order:2 }
+  }
+  @container log (max-width:545px) {
+    .panel-log .panel-log-header-left { max-width:278px; margin:auto }
+    .panel-log-header-left .panel-log-date-picker-separator { width:24px }
+    .panel-log .panel-log-header { padding:8px 4px 12px }
+  }
+  .graph-toolbar .sage-find {
+    font:inherit; font-size:14px; color:var(--text-color-level2); cursor:pointer;
+    border:0; background:transparent; padding:6px; margin-right:12px; white-space:nowrap; border-radius:6px
+  }
+  .sage-overview .sage-find, .graph-toolbar .sage-find:hover {
+    color:var(--primary-color); background:var(--bg)
+  }
+  @media (max-width:700px) {
+    .graph-toolbar .sage-find { padding:4px 0; margin:0 6px 0 0; font-size:13px }
+  }
+  @media (max-width:375px) {
+    .graph-toolbar .graph-toolbar-action-save-btn { padding-inline:8px }
+    .graph-toolbar .graph-toolbar-divider { display:none }
+    .graph-toolbar .graph-toolbar-action-item { font-size:20px }
+  }
+  .sage-finder {
+    box-sizing:border-box; width:min(480px,94vw); margin:auto; padding:14px; border-radius:12px; border:1px solid var(--border-color);
+    background:var(--bg); color:var(--text-color-level1); font:inherit; box-shadow:0 8px 24px #0002
+  }
+  .sage-finder[open] { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:center }
+  .sage-finder::backdrop { background:#0005 }
+  .sage-finder input, .sage-finder button {
+    border:0; background:transparent; padding:8px; border-radius:6px; color:inherit; font:inherit; font-size:14px
+  }
+  .sage-finder input { min-width:0 }
+  .sage-finder button { cursor:pointer }
+  .sage-finder input, .sage-finder button:hover, .sage-finder button:focus-visible { background:var(--bg-grey) }
+  .sage-finder :focus-visible { outline:2px solid var(--primary-color); outline-offset:-2px }
+  .sage-finder p, .sage-results { grid-column:1/-1 }
+  .sage-finder p { color:var(--text-color-level3); padding:8px }
+  .sage-results { max-height:min(50vh,384px); overflow:auto; overscroll-behavior:contain }
+  .sage-results button { width:100%; text-align:left; line-height:1.5; overflow-wrap:anywhere }
+  .sage-overview .panel .card-title { font-size:18px }
+  /* Card dimensions are part of the gateway graph. Fit long labels within
+     the existing slots without moving any connectors. */
+  .panel .card .card-content .card-content-header-device .card-content-header-device-name,
+  .panel .card .ant-select-single .ant-select-selector .ant-select-selection-item {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    white-space:normal; overflow-wrap:anywhere; overflow:hidden; text-wrap:balance
+  }
+  .panel .card .ant-select-single .ant-select-selector .ant-select-selection-item {
+    line-height:15px; align-self:center
+  }
+  .panel .card .card-content-header-device-desc {
+    container:device-label / inline-size; height:40px; display:flex; flex-direction:column; justify-content:space-evenly
+  }
+  .panel .card .card-content .card-content-header-device .card-content-header-device-name {
+    line-height:14px; flex:none
+  }
+  .panel .card .card-content .card-content-header-device .card-content-header-device-meta {
+    line-height:12px; flex:none
+  }
+  @container device-label (max-width:250px) {
+    .panel .card .card-content .card-content-header-device .card-content-header-device-name {
+      font-size:13px
+    }
+  }
+  .card-device-service-dropdown .card-device-service-dropdown-list .card-device-service-dropdown-list-content .card-device-service-dropdown-list-content-text {
+    height:auto; min-height:32px; padding-block:6px; white-space:normal; overflow-wrap:anywhere; line-height:20px
+  }
+</style>
+</head>
+<body><div id="app"></div></body>
+</html>

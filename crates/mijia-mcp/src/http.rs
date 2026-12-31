@@ -356,6 +356,70 @@ async fn dispatch(State(shared): State<Arc<Shared>>, req: Request) -> Response {
         .map(Body::new)
 }
 
+// Operator recovery is deliberately absent from the MCP tool catalog.
+async fn recovery(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(request): Json<crate::client::Recovery>,
+) -> Response {
+    if !peer.ip().to_canonical().is_loopback()
+        || headers.contains_key(header::ORIGIN)
+        || headers.contains_key("forwarded")
+        || headers.contains_key("x-forwarded-for")
+        || !shared.options.allowed(&headers)
+        || !shared.options.authorized(&headers)
+        || !headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .and_then(authority_host)
+            .is_some_and(|host| host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let result = match shared.handler.operations.recover(&request).await {
+        Ok(value) => value,
+        Err(e) => json!({"error":e.user_message()}),
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response()
+}
+
+async fn editor_request(State(shared): State<Arc<Shared>>, request: Request) -> Response {
+    let headers = request.headers();
+    if !shared.options.allowed(headers)
+        || !shared.options.authorized(headers)
+        || headers.contains_key(header::ORIGIN)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Update {
+        method: String,
+        params: serde_json::Value,
+    }
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), MAX_BODY).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    let Ok(update) = serde_json::from_slice::<Update>(&bytes) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let result = match shared
+        .handler
+        .operations
+        .editor(&update.method, update.params)
+        .await
+    {
+        Ok(value) => json!({"result":value}),
+        Err(e) => json!({"error":match e {
+            mijia_service::Error::Conflict(_)|mijia_service::Error::Revision(_)=>"editor_conflict",
+            mijia_service::Error::Unknown(_)|mijia_service::Error::Reconciled(_)|mijia_service::Error::Partial(_)=>"write_unknown",
+            _=>"editor_rejected"
+        }}),
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response()
+}
+
 async fn health(State(shared): State<Arc<Shared>>) -> impl IntoResponse {
     Json(json!({"ok":true,"connected":shared.handler.connected()}))
 }
@@ -379,6 +443,11 @@ fn build_router(
     let extra = provision::routes(&options, setup, stop.clone());
     Router::new()
         .route("/healthz", get(health))
+        .route(
+            "/local/recovery",
+            axum::routing::post(recovery).layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
+        .route("/desktop/editor", axum::routing::post(editor_request))
         .route("/mcp", any(dispatch))
         .with_state(Arc::new(Shared {
             transport,
@@ -423,10 +492,13 @@ pub async fn serve_managed(
     let app = build_router(handler, options, token.clone(), setup);
     eprintln!("mijia-geek-mcp listening on {address}/mcp");
     ready();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            tokio::select! { _=shutdown => (), _=token.cancelled()=>() }
-            token.cancel();
-        })
-        .await
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        tokio::select! { _=shutdown => (), _=token.cancelled()=>() }
+        token.cancel();
+    })
+    .await
 }

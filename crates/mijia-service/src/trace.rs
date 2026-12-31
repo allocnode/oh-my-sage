@@ -659,27 +659,23 @@ fn history<'a>(
         if line.trim().is_empty() {
             continue;
         }
-        let mut fields = line.splitn(7, '|');
-        let (Some(_), Some(time), Some(kind), Some(rule)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            dropped += 1;
-            continue;
+        let crate::query::LogEntry {
+            at,
+            kind,
+            rule,
+            source,
+            payload,
+        } = match crate::query::log_entry(line) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => continue,
+            Err(_) => {
+                dropped += 1;
+                continue;
+            }
         };
-        if rule != graph.id() || !matches!(kind, "i" | "l") {
+        if rule != graph.id() || !(since..=now).contains(&at) {
             continue;
         }
-        let Ok(at) = time.parse::<u64>() else {
-            dropped += 1;
-            continue;
-        };
-        if !(since..=now).contains(&at) {
-            continue;
-        }
-        let (Some(source), Some(payload)) = (fields.next(), fields.next()) else {
-            dropped += 1;
-            continue;
-        };
         let event = if kind == "l" {
             let Some(&(from, port, to, input)) = edges.get(&(source.to_owned(), payload)) else {
                 dropped += 1;
@@ -702,7 +698,7 @@ fn history<'a>(
                 dropped += 1;
                 continue;
             };
-            let kind = if payload == "success" && fields.next().is_none() {
+            let kind = if payload == "success" {
                 let prior = receipts.entry(node_id).or_insert(at);
                 *prior = at.max(*prior);
                 "receipt"

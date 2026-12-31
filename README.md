@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md) · [安装细节](deploy/README.md) · [版本记录](https://github.com/allocnode/oh-my-sage/releases)
 
-**[下载 Oh My Sage 0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-intel.dmg) · [Linux 和其他安装包](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)
+**[下载 Oh My Sage 0.8.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/Oh-My-Sage_0.8.2_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/Oh-My-Sage_0.8.2_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/Oh-My-Sage_0.8.2_macos-intel.dmg) · [Linux 和其他安装包](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2)
 
 发布页还提供 NAS 离线镜像（AMD64、ARM64）和 SHA256 校验文件。
 
@@ -97,18 +97,16 @@ AI 可以翻中枢留下的记录，查昨晚那段时间，哪条自动化发�
 
 1. **能开「自动化极客版」的米家中枢。** 在米家 App 里点开你的中枢网关，再点右上角「···」，能找到「自动化极客版」就行。找不到，就暂时用不了。
 2. **一台电脑。** 要和中枢连在同一个家庭网络里。平时可以关机，要改自动化时再打开。
-3. **用 MCP 改规则时，需要电脑上的 AI 助手。** 比如 Codex、Claude Code、Cursor 或 OpenCode。只在网页或手机上聊天的 AI 用不了下面的装法。用桌面应用预演，可以跳过这一步。
+3. **想让 AI 直接改规则？** 在电脑上用支持 MCP 的助手，比如 Codex、Claude Code、Cursor 或 OpenCode。想自己动手改，装桌面应用就够了。
 
 Oh My Sage 免费。AI 助手按它自己的套餐收费。
 
-## Oh My Sage 0.8.1 的两种用法
+## Oh My Sage 0.8.2 的两种用法
 
-![接入 AI 助手，可修改中枢里的自动化。桌面应用可预演并保存本地草稿](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@4463bef9f9336b8c14687778774611c004725b74/docs/images/11-two-ways-zh.png)
-
-| | 接入 AI 助手 | 桌面应用 |
+| | 接入 AI 助手（MCP） | 桌面应用 |
 | --- | --- | --- |
-| 适合做什么 | 让 AI 新建、修改或停用自动化 | 改改时间和条件，先看看会发生什么 |
-| 改动存在哪儿 | 米家中枢，保存后就能运行 | 电脑上的草稿，不会改中枢里的规则 |
+| 适合做什么 | 让 AI 新建、修改或停用极客版自动化 | 拖动极客版卡片，或给手机米家 App 的自动化添加设备和动作 |
+| 改动存在哪儿 | 助手可以直接写入中枢 | 你点保存后，极客版规则写入中枢，手机自动化同步到米家。预演留在电脑上 |
 | 第一次怎么连 | 按下面的装法，填中枢地址和 6 位极客版登录码 | 在本机运行，用米家 App 扫码或短信登录，也能连接已有服务 |
 
 ### 接入 AI 助手，用 MCP 改自动化
@@ -165,9 +163,9 @@ npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 
 </details>
 
-### 桌面应用，先预演再保存草稿
+### 用桌面应用自己改自动化
 
-1. 从 [GitHub Release v0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1) 下载适合你电脑的安装包。大多数 Windows 电脑选 x64 EXE。Mac 按芯片选 Apple silicon 或 Intel 版 DMG。
+1. 从 [GitHub Release v0.8.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2) 下载安装包。Windows 通常选 x64 EXE，ARM 电脑选 ARM64。Mac 按芯片选 Apple silicon 或 Intel 版 DMG。Linux 有 x64 和 ARM64 的 DEB、RPM、AppImage。
 2. [核对 SHA256](docs/desktop.md#签名与校验) 后打开安装包。系统可能会提示无法验证开发者。
 3. **先玩一个例子。** 打开后点右上角「先体验一下」，再点「试试走廊灯预演」。不用登录，也不用 AI 助手。
 
@@ -177,11 +175,16 @@ npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 
 这就是「预演」。先在电脑上算一遍，家里的灯不会动。
 
-**想看看自己家的规则？** 点左下角「开始连接米家」，选「在本机运行」。不用设置访问密码，用米家 App 扫码，核对家庭和中枢就行。目前支持中国大陆小米账号和小米中枢网关（型号 `xiaomi.gateway.hub1`）。如果电脑上已经登录了 Codex、OpenCode 或 Claude Code 命令行，可以直接选用，也可以跳过。
+**想改家里的规则？** 点「开始连接米家」，选「在本机运行」。用米家 App 扫码，核对家庭和中枢。支持中国大陆小米账号和已开启极客版的小米中枢网关（`xiaomi.gateway.hub1`）。选助手这一步可以跳过。
 
-打开「自动化」，挑一条有延时的，改改时间，看结果会怎么变。有些卡片还算不了，遇到时应用会提示你。可以把改好的规则另存为本机草稿。设备控制默认关闭，另行配置并授权后，手动确认会操作真设备。
+打开「自动化」，看你平时在哪儿建的规则。
 
-**家里有 NAS？** [第一次安装](docs/desktop.md#安装到-nas)时，自己设一个 8 到 128 个字符的访问密码，再输一遍确认，应用会自动配对。以后换电脑，用服务地址和这个密码就能连。只填 IP 默认用端口 `3790`，安装时选了别的端口就填 `IP:端口`。
+- **米家极客版**。打开规则，在画布上点卡片改条件或延时。点「预演」看看灯会在几点关。满意了，回到画布点「保存」，中枢才会用新规则。
+- **手机米家 App**。选家庭，打开一条自动化，点「添加执行动作」。先选设备，再选它要做的事。点「保存到米家」后，手机上也能看到改动。
+
+桌面应用里的[对话助手](docs/desktop.md#选择对话模型)能帮你查原因、想改法，保存由你在[编辑器](docs/desktop.md#编辑自动化)里完成。
+
+**家里有 NAS？** [通过 SSH 安装](docs/desktop.md#安装到-nas)时，应用会先检查有没有装过。首次安装设一个 8 到 128 个字符的访问密码，应用会自动配对。换电脑时填服务地址和这个密码。只填 IP 默认用端口 `3790`，其他端口填 `IP:端口`。
 
 如果之前记住了连接，应用会先试着连回原来的服务。它也会查找本机 Codex、OpenCode 里的配置。看到「直接连接」时，核对来源和地址再点。也可以手动连接，旧服务的访问令牌填在密码栏，一次性配对码在「高级选项」里。[哪些配置能直接连接？](docs/desktop.md#连接已有服务)
 
@@ -197,7 +200,7 @@ npx -y skills add allocnode/oh-my-sage --skill mijia-automation -g
 
 ## 用之前，先知道这几件事
 
-- **AI 会看到你家的信息。** 它查到的设备名字、自动化内容和运行记录，可能会交给你选择的模型服务商处理。桌面应用默认不让 AI 查这些，要你自己打开。
+- **AI 会看到你家的信息。** 桌面应用连上米家后，助手可以按需查询设备、自动化、变量和日志。你选的模型服务商可能收到对话和查询结果。
 - **小米密码和短信验证码，不要发给 AI。** 扫码请用米家 App。短信验证码只在小米官网登录页填写，别和极客版的 6 位登录码弄混。
 - **自动化删了就找不回来。** 没把握就先停用。要大改之前，先让 AI 把原来那条完整存一份到电脑上。
 - **只在自己家的网络里用。** 不要在路由器上把它开放给外面，免得陌生人也能连进来。

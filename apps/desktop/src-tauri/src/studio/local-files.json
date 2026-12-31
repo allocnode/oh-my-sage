@@ -1,0 +1,274 @@
+[
+  [
+    "beforeUpload:l}",
+    "beforeUpload:function(e){l(e);return false}}"
+  ],
+  [
+    "beforeUpload:function(e){return l(e)}",
+    "beforeUpload:function(e){l(e);return false}"
+  ],
+  [
+    "Jr.kd.generateBackup().then(",
+    "Promise.resolve().then("
+  ],
+  [
+    "\"编辑于 \",R()(n.userData.lastUpdateTime).format(\"MMMDo HH:mm\")",
+    "n.userData.lastUpdateTime?\"编辑于 \"+R()(n.userData.lastUpdateTime).format(\"MMMDo HH:mm\"):null"
+  ],
+  [
+    "\"编辑于 \",R()(t.userData.lastUpdateTime).format(\"MMMDo HH:mm\")",
+    "t.userData.lastUpdateTime?\"编辑于 \"+R()(t.userData.lastUpdateTime).format(\"MMMDo HH:mm\"):null"
+  ],
+  [
+    "e.autoBackupLimit;y(!1===t)})).catch((function(){y(!0)}))",
+    "e.autoBackupLimit;y(!1===t)})).catch((function(){y(!1)}))"
+  ],
+  [
+    "Object.values(r).filter((function(e){return e.specV2Access}))",
+    "Object.values(r).filter((function(e){return e.specV2Access||e.specV3Access||e.sageCatalog}))"
+  ],
+  [
+    "\"不可用\",o.createElement(ho,{title:\"中枢不可探测或不支持标准协议\"",
+    "c.some(e=>e.sageCatalog)?\"家庭设备\":c.some(e=>e.sageDetailNotice)?\"暂不能添加卡片\":\"不可用\",o.createElement(ho,{title:c.some(e=>e.sageCatalog)?\"旧版家庭服务没有提供卡片权限\":c.some(e=>e.sageDetailNotice)?\"设备未连接或当前极客版缺少对应的功能清单\":\"中枢不可探测或不支持标准协议\""
+  ],
+  [
+    "oo.success({content:\"截图完成\"})",
+    "oo.success(\"截图完成\")"
+  ],
+  [
+    "\"setting-mode\"===t.key?location.reload():window.update()",
+    "\"setting-mode\"===t.key?window.sageAppearance():window.update?.()"
+  ],
+  [
+    "oo.warn({content:\"正在截图\",duration:0,key:t,",
+    "oo.warn(\"正在截图\",{duration:0,key:t,"
+  ],
+  [
+    "status:c,value:u,varType:a.dtype,onChange:",
+    "status:c,value:u,varType:ka(a.dtype),onChange:"
+  ],
+  [
+    "t=e.graphConfig.userData.transform;return 0!==e.id&&t?t:function(e)",
+    "t=e.graphConfig.userData.transform;return 0!==e.id&&t?window.sageViewport(t,e.containerSize,this.parent.data):function(e)"
+  ],
+  [
+    "cr(window,\"resize\",(function(){setTimeout(e,350)}))",
+    "cr(window,\"resize\",(function(){window.sageLayout(e)}))"
+  ],
+  [
+    "o.createElement(lm,{name:n,enable:i})",
+    "o.createElement(lm,{name:n,enable:i}),o.createElement(\"button\",{type:\"button\",className:\"sage-cards\",\"aria-expanded\":\"false\",onClick:window.sageToggleCards},\"添加卡片\")"
+  ],
+  [
+    "Jr.ut.getDeviceType(e.urn)",
+    "window.sageDeviceType(Jr.ut,e)"
+  ],
+  [
+    "-1===n.indexOf(e.urn)&&n.push(e.urn)",
+    "!e.sageDetailNotice&&-1===n.indexOf(e.urn)&&n.push(e.urn)"
+  ],
+  [
+    "e.times<=0&&(r.data.devList=r.data.devList.filter((function(t){return t.urn!==e.urn}))),",
+    ""
+  ],
+  [
+    "o.createElement(Zg,{visible:s,device:m,onClose:h})",
+    "o.createElement(Zg,{key:JSON.stringify([m.did,m.urn]),visible:s,device:m,onClose:h})"
+  ],
+  [
+    "e&&e.netStatus===oa&&m(e),L(r.urn)",
+    "r.sageDetailNotice?m({sageNotice:r.sageDetailNotice}):(m(e&&e.netStatus===oa?e:{sageNotice:\"正在读取设备功能…\"}),L(r.urn))"
+  ],
+  [
+    "u(e.t0),oo.error(\"加载失败\")",
+    "m(window.sageDetailFailed)"
+  ],
+  [
+    "o.createElement(\"p\",null,\"设备无此功能\")",
+    "o.createElement(\"p\",null,d.sageNotice||\"设备无此功能\"),d.sageRetry&&o.createElement(\"button\",{type:\"button\",className:\"sage-retry\",disabled:l,onClick:()=>L(r.urn)},l?\"正在读取…\":\"重试\")"
+  ],
+  [
+    "Fe=n(37815)",
+    "Fe=window.sageDeviceImages(n(37815),o)"
+  ],
+  [
+    "title:\"选择执行设备\",onCancel:",
+    "title:({deviceInput:\"选择触发设备\",deviceInputSetVar:\"选择触发设备\",deviceGet:\"选择查询设备\",deviceGetSetVar:\"选择查询设备\"})[Jd.gateway.data.deviceType]||\"选择执行设备\",onCancel:"
+  ],
+  [
+    "o.createElement(\"div\",{className:\"graph-toolbar-action\"},o.createElement(im,{historyData:a})",
+    "o.createElement(\"div\",{className:\"graph-toolbar-action\"},o.createElement(\"button\",{className:\"sage-find\",type:\"button\",onClick:window.sageFindCards},\"找卡片\"),o.createElement(im,{historyData:a})"
+  ],
+  [
+    "if(this.id!==t){e.next=3;break}return Ri(Ti.ADD_TAB,this.graph)",
+    "if(this.id!==t||!Array.isArray(this.getGraph(t))){e.next=3;break}return Ri(Ti.ADD_TAB,this.graph)"
+  ],
+  [
+    "l.setGraph(t.id,n),Jd.resetData(),Jd.versionTool.run()",
+    "l.setGraph(t.id,n),l.id===t.id&&(Jd.resetData(),Jd.versionTool.run())"
+  ],
+  [
+    "e.abrupt(\"return\",i(c));case 16:e.prev=16,e.t0=e.catch(9),u(e.t0);case 19:",
+    "e.abrupt(\"return\",i(c));case 16:e.prev=16;throw e.catch(9);case 19:"
+  ],
+  [
+    "this.fetch(a,r).then(o)",
+    "this.fetch(a,r).then(o).catch(()=>{this.removeCache(a.id);Ri(Ti.REMOVE_CHANGED_TAB,a.id);oo.error(\"没读到原规则，请重新创建副本。\")})"
+  ],
+  [
+    "Jd.reset(),Jd.eventManagerTool.bindEvent();var e=Pi(Ti.TOGGLE_LOG_VISIBLE",
+    "Jd.reset();var e=Pi(Ti.TOGGLE_LOG_VISIBLE"
+  ],
+  [
+    "Jd.eventManagerTool.unBindEvent(),e(),t()",
+    "e(),t()"
+  ],
+  [
+    ",(0,o.useEffect)((function(){m(!0),Vh.setGraphConfig(e).then((function(){m(!1),k()}))}),[e]);var x=e===Vh.id",
+    ";const sageScreen=Vh.useDrawing(e);if(sageScreen)return sageScreen;var x=e===Vh.id"
+  ],
+  [
+    "if(Ri(Ti.REMOVE_CHANGED_TAB,this.id),t=this.graphConfig.id,(n=nf(nf({},this.graphConfig),{},{id:t})).userData.lastUpdateTime=Date.now()",
+    "if(t=this.graphConfig.id,(n=U.cloneDeep(this.graphConfig)).userData.lastUpdateTime=Date.now()"
+  ],
+  [
+    "case 10:o=e.sent,i=o.map((function(e){return e.id})),c=\"\",l=\"\",s=\"\",p=\"卡片配置有误\"",
+    "case 10:if(!this.sageCurrent(t))return e.abrupt(\"return\");o=e.sent,i=o.map((function(e){return e.id})),c=\"\",l=\"\",s=\"\",p=\"卡片配置有误\""
+  ],
+  [
+    "case 13:n.prev=13,n.t2=n.catch(6),u(n.t2);case 16:n.next=3;break",
+    "case 13:n.prev=13;throw n.catch(6);case 16:n.next=3;break"
+  ],
+  [
+    "r.saveAndClean(this.graphConfig.id);case 77:return C=e.sent,(O=C.removedCount)>0&&oo.warn(\"有\".concat(O,\"个未被使用的本规则变量，已将其删除\")),e.next=82,Jr.kd.saveRule(Jd.data,n)",
+    "r.saveUsedVirtualVars(t);case 77:if(!this.sageCurrent(t))return e.abrupt(\"return\");return e.next=82,Jr.kd.saveRule(U.cloneDeep(Jd.data),n)"
+  ],
+  [
+    "case 2:return n=Fa(t),r=this.getBeusedVarsFromGraph(t,!1).map((function(e){return e.id})),e.next=6,Da.saveToGateway(n,r);case 6:return a=Da.clearScopeVars(n),e.next=9,Va(n);case 9:return o=e.sent",
+    "case 2:return n=Fa(t),r=this.getBeusedVarsFromGraph(t,!1).map((function(e){return e.id})),e.next=9,Va(n);case 9:if(!Jd.graphTool.sageCurrent(t))return e.abrupt(\"return\",{removedCount:0});return a=Da.clearScopeVars(n),o=e.sent"
+  ],
+  [
+    "l=u[0],Jd.actionManager.pushVarCleanAction(a.concat(l)),e.abrupt(\"return\",{removedVirtualVars:a",
+    "l=u[0],Jd.graphTool.recordCleanup(t,a.concat(l)),e.abrupt(\"return\",{failedCount:c[1].length,removedVirtualVars:a"
+  ],
+  [
+    "case 82:update(),oo.success(\"保存成功\"),e.next=90;break;case 86:e.prev=86,e.t2=e.catch(73),u(e.t2),oo.error(\"卡片配置有误\");case 90:",
+    "case 82:return e.abrupt(\"return\",n.userData.lastUpdateTime);case 86:e.prev=86;throw e.catch(73);case 90:"
+  ],
+  [
+    "P().then((function(){B()}))",
+    "n||P().then((function(){E.current&&B()}))"
+  ],
+  [
+    "r(!0),u(!1),t=Jd.graphTool.graphConfig",
+    "r(!0),u(!1),E.current=null,h(-1),f({start:0,end:0}),t=Jd.graphTool.graphConfig"
+  ],
+  [
+    "Jr.kd.getLogAnimationCalculator({ruleCfg:Jd.graphTool.graphConfig,log:a})",
+    "Jr.kd.getLogAnimationCalculator({ruleCfg:t,log:a})"
+  ],
+  [
+    "oo.destroy(sh),r(!1),oo.warning(\"获取日志失败\")",
+    "oo.destroy(sh),E.current=null,r(!1)"
+  ],
+  [
+    "o.createElement(\"div\",{className:\"panel-log-header\"},o.createElement(\"div\",{className:\"panel-log-header-left\"}",
+    "!n&&E.current===null?Vh.logError(D):o.createElement(\"div\",{className:\"panel-log-header\"},o.createElement(\"div\",{className:\"panel-log-header-left\"}"
+  ],
+  [
+    "g?o.createElement(dh,{selectedCards:i",
+    "g?o.createElement(dh,{key:e,selectedCards:i"
+  ],
+  [
+    "className:\"rule-list-item-right-switch\",checked:t.enable,onChange:n}),o.createElement(fo,{menu:{items:[",
+    "className:\"rule-list-item-right-switch\",checked:t.enable,onChange:n,disabled:window.sageCatalogOnly}),o.createElement(fo,{menu:{items:window.sageMenu(["
+  ],
+  [
+    "\"删除\"),key:\"delete\"}]}},o.createElement(We.Z,{className:\"rule-list-item-right-more",
+    "\"删除\"),key:\"delete\"}],[\"tag\"])}},o.createElement(We.Z,{className:\"rule-list-item-right-more"
+  ],
+  [
+    "menu:{items:[{key:\"backup\",label:",
+    "menu:{items:window.sageMenu([{key:\"backup\",label:"
+  ],
+  [
+    "\"恢复备份\")}]},onOpenChange:function(){y(!1)}",
+    "\"恢复备份\")}],[\"backup\",\"backupsetting\",\"upload\"])},onOpenChange:function(){y(!1)}"
+  ],
+  [
+    "o.createElement(Q.ZP,null,\"恢复与备份\")",
+    "o.createElement(Q.ZP,{disabled:window.sageCatalogOnly},\"恢复与备份\")"
+  ],
+  [
+    "Jr.kd.backupManager.getBackupConfig({from:\"fds\"}).then((function(e){var t=e.autoBackup",
+    "if(window.sageLegacy)return;Jr.kd.backupManager.getBackupConfig({from:\"fds\"}).then((function(e){var t=e.autoBackup"
+  ],
+  [
+    "onChange:u,items:Sg",
+    "onChange:u,items:Sg.map(e=>e.key===\"autoBackup\"&&window.sageLegacy?{...e,disabled:true}:e)"
+  ],
+  [
+    "key:\"recover\",type:\"link\",onClick:",
+    "key:\"recover\",type:\"link\",disabled:window.sageLegacy,onClick:"
+  ],
+  [
+    "key:\"export\",type:\"link\",onClick:",
+    "key:\"export\",type:\"link\",disabled:window.sageLegacy,onClick:"
+  ],
+  [
+    "key:\"delete\",type:\"link\",onClick:",
+    "key:\"delete\",type:\"link\",disabled:window.sageLegacy,onClick:"
+  ],
+  [
+    "if(u)return Da.updateVar({scope:t,id:n,name:a,value:o});return Promise.all(",
+    "if(window.sageCatalogOnly||window.sageLegacy&&!u&&s.varName!==a){window.sageUnsupported();throw new Error(\"当前家庭服务不支持此修改\")}if(u)return Da.updateVar({scope:t,id:n,name:a,value:o});return Promise.all("
+  ],
+  [
+    "value:o===Ea.number?Number(c):c},Oa(S));case 11:",
+    "value:o===Ea.number?Number(c):c},{rawData:M});case 11:"
+  ],
+  [
+    "o.createElement(jn.Z,{placeholder:\"请输入变量名称\"})",
+    "o.createElement(jn.Z,{placeholder:\"请输入变量名称\",disabled:window.sageLegacy&&V&&!Oa(S),title:window.sageLegacy&&V&&!Oa(S)?\"升级家庭服务后可以修改名称\":void 0})"
+  ],
+  [
+    "className:\"var-action\"},c?o.createElement(fo,",
+    "className:\"var-action\"},window.sageCatalogOnly?null:c?o.createElement(fo,"
+  ],
+  [
+    "open:O,title:H,onCancel:Z,onOk:function(){R.validateFields()",
+    "open:O,title:H,onCancel:Z,okButtonProps:{disabled:window.sageCatalogOnly},onOk:function(){if(window.sageCatalogOnly)return window.sageUnsupported();R.validateFields()"
+  ],
+  [
+    "type:\"primary\",className:\"ant-btn-with-icon\",style:Ir(",
+    "type:\"primary\",className:\"ant-btn-with-icon\",disabled:window.sageCatalogOnly,style:Ir("
+  ],
+  [
+    "className:\"rule-add-button\",icon:",
+    "className:\"rule-add-button\",disabled:window.sageCatalogOnly,icon:"
+  ],
+  [
+    "u.length?o.createElement(\"div\",{className:\"app-header-menu-item app-header-menu-add\"",
+    "u.length&&!window.sageCatalogOnly?o.createElement(\"div\",{className:\"app-header-menu-item app-header-menu-add\""
+  ],
+  [
+    "className:\"graph-toolbar-action-save-btn\",type:\"primary\"",
+    "className:\"graph-toolbar-action-save-btn\",type:\"primary\",disabled:window.sageCatalogOnly"
+  ],
+  [
+    "className:\"graph-toolbar-name\",value:i,onMouseEnter:",
+    "className:\"graph-toolbar-name\",value:i,readOnly:window.sageCatalogOnly,onMouseEnter:"
+  ],
+  [
+    "l?{key:\"save\",title:\"保存\",onClick:",
+    "l&&!window.sageCatalogOnly?{key:\"save\",title:\"保存\",onClick:"
+  ],
+  [
+    "className:(0,Ge.Z)(\"card-content-header-device-name\",{error:r.error})},r.name),o.createElement(\"div\",{className:\"card-content-header-device-meta\"}",
+    "className:(0,Ge.Z)(\"card-content-header-device-name\",{error:r.error}),title:r.name},r.name),o.createElement(\"div\",{className:\"card-content-header-device-meta\",title:au(r)}"
+  ],
+  [
+    "l?{key:\"bat\",title:\"创建副本\",onClick:",
+    "l&&!window.sageCatalogOnly?{key:\"bat\",title:\"创建副本\",onClick:"
+  ]
+]

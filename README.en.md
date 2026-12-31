@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English** · [Setup guide](deploy/README.en.md) · [Releases](https://github.com/allocnode/oh-my-sage/releases)
 
-**[Download Oh My Sage 0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.1/Oh-My-Sage_0.8.1_macos-intel.dmg) · [Linux and other installers](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1)
+**[Download Oh My Sage 0.8.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2)** · [Windows x64 EXE](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/Oh-My-Sage_0.8.2_windows-x64.exe) · [Mac Apple silicon DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/Oh-My-Sage_0.8.2_macos-arm64.dmg) · [Mac Intel DMG](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/Oh-My-Sage_0.8.2_macos-intel.dmg) · [Linux and other installers](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2)
 
 The release also includes offline NAS images for AMD64 and ARM64, plus SHA256 checksums.
 
@@ -97,18 +97,16 @@ AI can misunderstand a request. And even if the hub acknowledges a command, the 
 
 1. **A Xiaomi Home hub with Geek Mode.** In the Xiaomi Home app, open your hub and tap **···** in the top right. Look for **自动化极客版** (Geek Mode). If it’s missing, you can’t use Oh My Sage with that hub yet.
 2. **A computer on the same home network as the hub.** You only need it on when you want to check or change a rule.
-3. **To edit rules through MCP, install an AI assistant on your computer.** Codex, Claude Code, Cursor, and OpenCode are a few options. The setup below won’t work with a chat app that only runs in a browser or on your phone. You can skip this step if you just want to simulate a rule in the desktop app.
+3. **Want AI to edit rules for you?** Use an assistant that supports MCP on your computer, such as Codex, Claude Code, Cursor, or OpenCode. You can also edit automations yourself in the desktop app without an assistant.
 
 Oh My Sage is free. Your assistant’s usual charges still apply.
 
-## Two ways to use Oh My Sage 0.8.1
+## Two ways to use Oh My Sage 0.8.2
 
-![Your assistant can edit rules on the hub through MCP. The desktop app simulates changes and saves drafts on your computer.](https://cdn.jsdelivr.net/gh/allocnode/oh-my-sage@4463bef9f9336b8c14687778774611c004725b74/docs/images/11-two-ways-en.png)
-
-| | Connect your AI assistant | Desktop app |
+| | Connect your assistant via MCP | Desktop app |
 | --- | --- | --- |
-| What can I do? | Ask your assistant to create, edit, or disable automations | Try different delays and conditions to see what happens |
-| Where do changes go? | Your hub can run the rule as soon as it’s saved. | Drafts stay on your computer. The rule on the hub stays as it was. |
+| What can I do? | Ask your assistant to create, edit, or disable Geek mode automations. | Drag cards on the Geek mode canvas or choose devices and actions for Xiaomi Home app automations. |
+| Where do changes go? | Your assistant can write directly to the hub. | When you save, Geek mode rules go to the hub and phone automations sync to Xiaomi Home. Simulations stay on your computer. |
 | How do I connect? | The setup below uses your hub’s address and a six-digit Geek Mode code. | Run locally and sign in by QR code or SMS, or connect to an existing service. |
 
 ### Set up MCP in your assistant to edit automations
@@ -166,9 +164,9 @@ The first command lets your assistant connect to the hub. The second teaches it 
 
 </details>
 
-### Simulate changes and save drafts in the desktop app
+### Edit automations in the desktop app
 
-1. Download the installer for your computer from [GitHub Release v0.8.1](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.1). Most Windows PCs use the x64 EXE. On a Mac, choose the DMG for Apple silicon or Intel.
+1. Download an installer from [GitHub Release v0.8.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2). Most Windows PCs use the x64 EXE. Choose ARM64 for a Windows PC with an Arm processor. On a Mac, choose the DMG for Apple silicon or Intel. Linux packages come in DEB, RPM, and AppImage formats for x64 and ARM64.
 2. [Check the SHA256 checksum](docs/desktop.md#desktop-app), then open the installer. Your computer may warn that it can’t verify the developer.
 3. **Try the example.** Open the app, click **Explore first** in the top right, then **Simulate a hallway light**. You don’t need to sign in or set up an AI assistant.
 
@@ -178,11 +176,16 @@ You walk down the hall for a glass of water at 23:59 and come back at 00:02. Wit
 
 That’s a simulation. Your computer works out the timing and the lights in your home stay as they are.
 
-**Want to try one of your own rules?** Click **Connect Xiaomi Home** in the bottom left and choose **Run locally**. You don’t need an access password. Scan the QR code with Xiaomi Home and check the home and hub. Sign-in requires a mainland China Xiaomi account and a Xiaomi Home hub with the model number `xiaomi.gateway.hub1`. If you’re signed in to the Codex, OpenCode, or Claude Code command-line app on this computer, you can use that account or skip the assistant.
+**Ready to edit your own rules?** Click **Connect Xiaomi Home**, then **Run locally**. Scan the QR code with Xiaomi Home and check the home and hub. You’ll need a mainland China Xiaomi account and a `xiaomi.gateway.hub1` hub with Geek mode enabled. You can skip the assistant setup.
 
-Open **Automations**, pick a rule with a delay, and change the timing to see what happens. The app tells you if it finds a card it can’t simulate. Save your changes as a draft on your computer. Device controls are off by default. If you set them up separately and grant access, confirming a command by hand will operate a real device.
+Open **Automations** and choose where you created the rule.
 
-**Using a NAS?** When you [install the service](docs/desktop.md#install-on-nas), choose an access password of 8 to 128 characters and enter it twice. The app pairs automatically. To connect another computer, enter the service address and that password. An IP address alone uses port `3790`. If you installed on a different port, enter `IP:port`.
+- **Geek mode**. Open a rule and select a card on the canvas to change a condition or delay. Click **Preview** to see when the light would turn off. Return to the canvas and save to update the rule on the hub.
+- **Xiaomi Home app**. Choose a home, open an automation, and click **Add action**. Pick a device, then choose what it should do. Click **Save to Xiaomi Home** to sync the change to your phone.
+
+The [chat assistant](docs/desktop.md#choose-a-chat-model) can help you figure out why a rule failed and suggest changes. You make and save those changes in the [editor](docs/desktop.md#edit-automations).
+
+**Using a NAS?** The [SSH installer](docs/desktop.md#install-on-nas) checks for an existing service first. For a new installation, choose an access password of 8 to 128 characters. The app pairs automatically. To connect another computer, enter the service address and that password. An IP address alone uses port `3790`. For other ports, enter `IP:port`.
 
 The app tries to restore your saved connection first. It also looks for local Codex and OpenCode settings. If you see **Connect directly**, check the source and address before clicking. For manual setup, enter an older server’s access token in the password field or use a one-time code under **Advanced options**. [Which settings allow a direct connection?](docs/desktop.md#connect-to-an-existing-service)
 
@@ -198,7 +201,7 @@ The app tries to restore your saved connection first. It also looks for local Co
 
 ## Before you start
 
-- **Your assistant can see information about your home.** Your chosen AI provider may process device names, rules, and log entries. In the desktop app, you have to turn on access to home data yourself.
+- **Your assistant can see information about your home.** Once the desktop app connects, the assistant can look up devices, automations, variables, and logs as needed. Your model provider may receive your messages and the results of those queries.
 - **Keep your Xiaomi password and SMS codes out of chat.** Scan QR codes with Xiaomi Home. Enter SMS codes only on Xiaomi’s own sign-in page. The six-digit Geek Mode code you get from the hub is a separate code.
 - **You can’t undo a deletion.** If you’re unsure, disable the rule for now. Before a big change, ask your assistant to save a complete copy of the original rule on your computer.
 - **Keep Oh My Sage on your home network.** Don’t open a port on your router to let people connect from the internet.

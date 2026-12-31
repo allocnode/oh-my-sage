@@ -129,7 +129,7 @@ test('多步文本以空行分隔，不再重复保存为 thinking；工具事�
 
         const streamed = outputs.filter((o): o is Extract<AgentOutput, { type: 'thinking' }> => o.type === 'thinking').map((o) => o.content).join('');
         assert.equal(streamed, '先查一下\n\n完成');
-        assert.deepEqual(outputs.find((o) => o.type === 'complete'), { type: 'complete', message: '先查一下\n\n完成' });
+        assert.deepEqual(outputs.find((o) => o.type === 'complete'), { type: 'complete', message: '先查一下\n\n完成', userSeq: 0 });
         const start = outputs.find((o) => o.type === 'tool_start') as Extract<AgentOutput, { type: 'tool_start' }>;
         const result = outputs.find((o) => o.type === 'tool_result') as Extract<AgentOutput, { type: 'tool_result' }>;
         assert.equal(start.toolCallId, 'call_1');

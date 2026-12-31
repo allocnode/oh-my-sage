@@ -10,6 +10,13 @@ use std::{io::ErrorKind, path::Path};
 const RECORD: &str = "camera-calibration.json";
 const COOLDOWN_MS: u64 = 5 * 60 * 1000;
 impl FileState {
+    /// Avoid opening a camera connection during cooldown. The reservation after
+    /// connecting still performs its own check under the process-wide lock.
+    pub async fn calibration_ready(&self) -> Result<bool> {
+        let path = self.root.join(RECORD);
+        blocking(move || ready(&path, WallClock.millis())).await
+    }
+
     /// Reserve before sending. Even an uncertain dispatch keeps the cooldown.
     pub async fn reserve_calibration(&self) -> Result<bool> {
         let root = self.root.clone();
@@ -25,12 +32,21 @@ fn reserve(root: &Path, now: impl FnOnce() -> u64) -> Result<bool> {
     })?;
     let _guard = Reservation { file, draft: None };
     let path = root.join(RECORD);
+    let now = now();
+    if !ready(&path, now)? {
+        return Ok(false);
+    }
+    atomic::replace(&path, &json!({"reservedAtMs": now}))?;
+    Ok(true)
+}
+
+fn ready(path: &Path, now: u64) -> Result<bool> {
     // atomic::load treats a missing document as {}. An existing {} is corrupt.
     let last = match path.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(_) => return Err(Error::Storage("cannot inspect calibration record")),
         Ok(_) => {
-            let record = atomic::load(&path)?;
+            let record = atomic::load(path)?;
             let last = record["reservedAtMs"]
                 .as_u64()
                 .filter(|&t| t > 0 && record == json!({"reservedAtMs": t}))
@@ -38,12 +54,7 @@ fn reserve(root: &Path, now: impl FnOnce() -> u64) -> Result<bool> {
             Some(last)
         }
     };
-    let now = now();
-    if now == 0 || last.is_some_and(|t| now.saturating_sub(t) < COOLDOWN_MS) {
-        return Ok(false);
-    }
-    atomic::replace(&path, &json!({"reservedAtMs": now}))?;
-    Ok(true)
+    Ok(now > 0 && last.is_none_or(|t| now.saturating_sub(t) >= COOLDOWN_MS))
 }
 
 #[cfg(test)]
@@ -56,7 +67,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("private");
         let state = FileState::new(root.clone());
+        assert!(state.calibration_ready().await.unwrap());
+        assert!(!root.exists());
         assert!(state.reserve_calibration().await.unwrap());
+        assert!(!state.calibration_ready().await.unwrap());
         let other = FileState::new(root.clone());
         assert!(!other.reserve_calibration().await.unwrap());
         let _guard = atomic::lock(&root.join(format!("{RECORD}.lock")), false).unwrap();

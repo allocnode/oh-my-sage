@@ -46,13 +46,14 @@ pub async fn access_bound(
         return Err(INVALID);
     }
     let request = Request::parse(op, args)?;
+    let piid = if matches!(request.operation, Operation::Goto(_)) {
+        2
+    } else {
+        1
+    };
+    let authorized = enabled && hub.allows(&address(did, piid));
     let _guard = if request.execute {
-        let piid = if matches!(request.operation, Operation::Goto(_)) {
-            2
-        } else {
-            1
-        };
-        if !enabled || !hub.allows(&address(did, piid)) {
+        if !authorized {
             return Err(DENIED);
         }
         Some(
@@ -70,6 +71,10 @@ pub async fn access_bound(
         epoch: hub.generation(did, model).ok_or(UNAVAILABLE)?,
     };
     let mut response = run(&io, did, request).await?;
+    if response["status"] == "preview" && !authorized {
+        response["authorized"] = json!(false);
+        response["reason"] = json!("not_authorized");
+    }
     response["transport"] = json!("native_mips");
     Ok(response)
 }
@@ -92,7 +97,6 @@ enum Operation<'a> {
     },
     Edit {
         index: u8,
-        base_hash: &'a str,
         change: Change<'a>,
     },
 }
@@ -107,6 +111,7 @@ enum Change<'a> {
 
 struct Request<'a> {
     operation: Operation<'a>,
+    base_hash: Option<&'a str>,
     execute: bool,
 }
 
@@ -117,7 +122,7 @@ impl<'a> Request<'a> {
             || fields.keys().any(|key| match key.as_str() {
                 "op" | "execute" | "did" => false,
                 "index" => !matches!(op, "goto" | "update" | "delete"),
-                "baseHash" => !matches!(op, "update" | "delete"),
+                "baseHash" => !matches!(op, "goto" | "update" | "delete"),
                 "name" | "angle" | "elevation" => !matches!(op, "add" | "update"),
                 _ => true,
             })
@@ -154,6 +159,20 @@ impl<'a> Request<'a> {
             }
             Ok(name)
         };
+        let base_hash = if matches!(op, "update" | "delete") || fields.contains_key("baseHash") {
+            Some(
+                args["baseHash"]
+                    .as_str()
+                    .filter(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                    .ok_or("supply baseHash from the latest preset list")?,
+            )
+        } else {
+            None
+        };
         let operation = match op {
             "list" if !execute => Operation::List,
             "goto" => Operation::Goto(index()?),
@@ -164,14 +183,6 @@ impl<'a> Request<'a> {
             },
             "update" | "delete" => {
                 let index = index()?;
-                let base_hash = args["baseHash"]
-                    .as_str()
-                    .filter(|s| {
-                        s.len() == 64
-                            && s.bytes()
-                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                    })
-                    .ok_or("supply baseHash from the latest preset list")?;
                 let change = if op == "delete" {
                     Change::Delete
                 } else {
@@ -187,15 +198,15 @@ impl<'a> Request<'a> {
                     }
                     Change::Update { name, position }
                 };
-                Operation::Edit {
-                    index,
-                    base_hash,
-                    change,
-                }
+                Operation::Edit { index, change }
             }
             _ => return Err(INVALID),
         };
-        Ok(Self { operation, execute })
+        Ok(Self {
+            operation,
+            execute,
+            base_hash,
+        })
     }
 }
 
@@ -532,6 +543,9 @@ async fn read(io: &impl Transport, did: &str) -> PresetResult<Table> {
 
 async fn run(io: &impl Transport, did: &str, request: Request<'_>) -> PresetResult<Value> {
     let before = read(io, did).await?;
+    if request.base_hash.is_some_and(|hash| hash != before.hash) {
+        return Err(CHANGED);
+    }
     let mut edit = None;
     let (piid, target, wire) = match request.operation {
         Operation::List => return Ok(before.list()),
@@ -547,14 +561,7 @@ async fn run(io: &impl Transport, did: &str, request: Request<'_>) -> PresetResu
             let (item, raw) = before.append(name, angle, elevation)?;
             (1_u8, json!(item), Value::String(raw))
         }
-        Operation::Edit {
-            index,
-            base_hash,
-            change,
-        } => {
-            if before.hash != base_hash {
-                return Err(CHANGED);
-            }
+        Operation::Edit { index, change } => {
             let op = match &change {
                 Change::Update { .. } => "update",
                 Change::Delete => "delete",
@@ -566,9 +573,11 @@ async fn run(io: &impl Transport, did: &str, request: Request<'_>) -> PresetResu
     };
     let mut response = target.clone();
     response["preset"] = target;
+    if piid == 2 || edit.is_some() {
+        response["baseHash"] = json!(before.hash);
+    }
     if let Some((op, old)) = edit {
         response["op"] = json!(op);
-        response["baseHash"] = json!(before.hash);
         response["before"] = json!(old);
     }
     if !request.execute {
@@ -1016,6 +1025,26 @@ mod tests {
             let result = mock.call(op, args).await.unwrap();
             assert_eq!(result["status"], "preview");
             assert_eq!(result["index"], index);
+            assert!(mock.writes.borrow().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn goto_rejects_a_reassigned_slot_between_list_preview_and_confirmation() {
+        let mock = Mock::new([Ok(snapshot(EXISTING, 2))]);
+        let preview = mock.call("goto", json!({"index":2})).await.unwrap();
+        assert!(preview["baseHash"].is_string());
+        for execute in [false, true] {
+            let changed = snapshot(&EXISTING.replace("10,20", "50,20"), 2);
+            let mock = Mock::new([Ok(changed)]);
+            assert_eq!(
+                mock.call(
+                    "goto",
+                    json!({"index":2,"baseHash":preview["baseHash"],"execute":execute})
+                )
+                .await,
+                Err(CHANGED)
+            );
             assert!(mock.writes.borrow().is_empty());
         }
     }

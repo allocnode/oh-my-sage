@@ -634,6 +634,12 @@
               "cooldown"
             ]
           },
+          "authorized": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
           "message": {
             "type": "string"
           }
@@ -776,7 +782,7 @@
     {
       "name": "mijia_camera_presets",
       "title": "管理摄像机常看位",
-      "description": "仅限服务端绑定的摄像机。list 读取米家常看位编号、名称、设备坐标和表版本 baseHash。update 和 delete 需同时传 index 及 baseHash。更新可改名或同时改两个坐标，保留倍率。禁止删除 1 号位及 3 Pro 的 2 号位。goto 按 index 切换。add 根据 name、angle、elevation 追加常看位，最多 6 个，拒绝重名、重复坐标和覆盖。写入前请先预览，仅 execute=true 执行。verified 表示已回读设备属性，仍需看画面确认物理位置。unknown 时先重新读表，不自动重发。",
+      "description": "仅限服务端绑定的摄像机。list 读取米家常看位编号、名称、设备坐标和表版本 baseHash。update 和 delete 需同时传 index 及 baseHash。更新可改名或同时改两个坐标，保留倍率。禁止删除 1 号位及 3 Pro 的 2 号位。goto 按 index 切换，请传入列表或预览中的 baseHash，防止在确认前常看位发生变化。add 根据 name、angle、elevation 追加常看位，最多 6 个，拒绝重名、重复坐标和覆盖。写入前请先预览，仅 execute=true 执行。verified 表示已回读设备属性，仍需看画面确认物理位置。unknown 时先重新读表，不自动重发。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -857,8 +863,7 @@
               },
               "name": false,
               "angle": false,
-              "elevation": false,
-              "baseHash": false
+              "elevation": false
             },
             "required": [
               "op",

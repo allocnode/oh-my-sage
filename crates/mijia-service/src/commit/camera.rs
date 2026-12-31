@@ -22,6 +22,9 @@ pub enum Status {
 /// Only return an error for a definite failure before dispatch. A lost
 /// response after attempting a write is Status::Unknown.
 pub trait CalibrationPort: Send + Sync {
+    fn calibration_allowed(&self) -> bool {
+        true
+    }
     fn control<'a>(&'a self, _did: &'a str, _args: &'a Value) -> Operation<'a, Value> {
         Box::pin(async { Err(Error::Unavailable("camera controls disabled")) })
     }
@@ -182,6 +185,11 @@ impl Coordinator {
             Status::Unknown if execute => "校准结果未知，请查看实时画面确认，切勿自动重试。",
             Status::Unknown => "预检结果未知，未发送校准指令。",
         };
+        if !execute && !camera.port.calibration_allowed() {
+            return Ok(
+                json!({"status":status,"message":"未授权云台校准，未发送指令。","authorized":false,"reason":"not_authorized"}),
+            );
+        }
         Ok(json!({"status":status, "message":message}))
     }
 }

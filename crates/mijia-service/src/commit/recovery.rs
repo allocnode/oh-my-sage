@@ -418,7 +418,32 @@ impl Record {
         self
     }
 
-    pub(super) fn description(&self) -> String {
+    pub(super) fn deleted_rule(&self) -> Option<&GraphId> {
+        let Expected::AbsentGraph(id) = &self.expected else {
+            return None;
+        };
+        (!self.terminal
+            && self.draft.is_none()
+            && self.acknowledged.is_empty()
+            && self.resources.contains(&Resource::Scope(id.scope()))
+            && !self
+                .resources
+                .iter()
+                .any(|r| matches!(r, Resource::Creation(_))))
+        .then_some(id)
+    }
+
+    pub(super) fn review_key(&self, variables: &[String]) -> Result<String> {
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&(self, variables))
+                    .map_err(|_| Error::Protocol("checkpoint"))?
+            )
+        ))
+    }
+
+    pub fn description(&self) -> String {
         let draft = self
             .draft
             .map(|id| format!("draft {id}, "))

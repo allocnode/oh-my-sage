@@ -34,6 +34,7 @@ fn main() -> ExitCode {
                 "mijia-geek-mcp setup begin|wait|bind|cancel|status\n",
                 "mijia-geek-mcp rules pull [ID...] [--dir PATH]\n",
                 "mijia-geek-mcp rules status [--dir PATH]\n",
+                "mijia-geek-mcp rules recovery [reconcile ID | review ID | keep ID CHECKPOINT]\n",
                 "mijia-geek-mcp rules push FILE... [--dry-run]\n",
                 "mijia-geek-mcp rules call TOOL [JSON]\n",
                 "mijia-geek-mcp rules check [ID...]\n",
@@ -44,6 +45,7 @@ fn main() -> ExitCode {
             ),
             msg(
                 concat!(
+                    "recovery 只限服务所在机器，地址使用 127.0.0.1。reconcile 核对结果，review 列出已删规则的剩余变量，keep 保留变量并解除记录。不会重发写入。\n",
                     "pull 保留与中枢内容不同的本地文件，同步前请先检查差异。\n",
                     "simulate 和 compare 仅读取本地 JSON 文件，输出预计动作，不连接中枢或执行设备指令。\n",
                     "scan 对照设备规格和已存卡片。仅 --local 会通过已配对的 Rust 服务读取本地属性。\n",
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
                     "联网的规则命令使用 OH_MY_SAGE_URL 和 OH_MY_SAGE_TOKEN。"
                 ),
                 concat!(
+                    "Recovery requires 127.0.0.1 on the service host. Reconcile confirms outcomes. Review lists variables of a deleted rule. Keep retains them and releases its journal without replay.\n",
                     "Pull keeps files whose rule bodies differ from the hub. Review those edits before syncing.\n",
                     "Simulate and compare read local JSON files only. They preview intents without contacting a hub or sending commands.\n",
                     "Scan compares specifications and saved cards. Only --local requests property reads through a paired Rust service.\n",

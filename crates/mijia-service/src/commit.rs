@@ -3,6 +3,7 @@
 use mijia_rules::language::msg;
 use mijia_rules::localized_format;
 pub mod camera;
+mod editor;
 mod recovery;
 
 use futures_util::{StreamExt, stream};
@@ -179,6 +180,10 @@ impl Coordinator {
             .map_err(|_| Error::Busy("mutation queue"))?;
         let _turn = self.connections.writer().lock().await;
         let _writer = self.journal.0.claim_writer().await?;
+        self.acknowledge_locked(reviewed).await
+    }
+
+    async fn acknowledge_locked(&self, reviewed: &Record) -> Result<()> {
         if reviewed.terminal || !self.pending().await?.contains(reviewed) {
             return Err(Error::Conflict("missing or changed partial operation"));
         }
@@ -188,6 +193,60 @@ impl Coordinator {
         self.clear_confirmed(reviewed).await
     }
 
+    async fn remaining(&self, scope: &Scope) -> Result<Vec<String>> {
+        let hub = self.hub()?;
+        let mut variables = Vec::new();
+        if scope_list(hub).await?.contains(scope.as_str()) {
+            for var in query::variable_list(hub, scope.as_str()).await? {
+                variables.push(
+                    var["id"]
+                        .as_str()
+                        .ok_or(Error::Protocol("variable ID"))?
+                        .to_owned(),
+                );
+            }
+            variables.sort();
+        }
+        Ok(variables)
+    }
+
+    /// Review a confirmed deletion with retained variables. Acknowledging
+    /// releases the journal only; neither branch repeats a gateway mutation.
+    pub async fn review_deletion(&self, operation: Uuid, keep: Option<&str>) -> Result<Value> {
+        let _slot = self
+            .capacity
+            .try_acquire()
+            .map_err(|_| Error::Busy("mutation queue"))?;
+        let _turn = self.connections.writer().lock().await;
+        let _writer = self.journal.0.claim_writer().await?;
+        let record = self
+            .pending()
+            .await?
+            .into_iter()
+            .find(|r| r.operation == operation)
+            .ok_or(Error::Unavailable("operation on this hub"))?;
+        let id = record
+            .deleted_rule()
+            .ok_or(Error::Conflict("not an interrupted deletion"))?;
+        let scope = id.scope();
+        let variables = self.remaining(&scope).await?;
+        if variables.is_empty() {
+            return Err(Error::Conflict("scope empty; run rules recovery reconcile"));
+        }
+        let checkpoint = record.review_key(&variables)?;
+        if let Some(key) = keep {
+            if key != checkpoint {
+                return Err(Error::Conflict("checkpoint changed; review again"));
+            }
+            self.acknowledge_locked(&record).await?;
+            return Ok(json!({"released":true,"retained":variables}));
+        }
+        if !self.confirm(&record).await {
+            return Err(Error::Unknown(record.description()));
+        }
+        Ok(json!({"deleted":id,"scope":scope,"remaining":variables,"checkpoint":checkpoint}))
+    }
+
     async fn reconcile_locked(&self, record: &Record) -> Result<()> {
         if !self.confirm(record).await {
             return Err(Error::Unknown(record.description()));
@@ -195,22 +254,9 @@ impl Coordinator {
         if !record.terminal {
             // 规则已删除但清理作用域中断。若原网关回读证明两个目标都已完成，
             // 只解除对应记录，不重复删除。补偿、建图和草稿使用各自的恢复流程。
-            if let Expected::AbsentGraph(id) = &record.expected
-                && record.draft.is_none()
-                && record.acknowledged.is_empty()
-                && record.resources.contains(&Resource::Scope(id.scope()))
-                && !record
-                    .resources
-                    .iter()
-                    .any(|r| matches!(r, Resource::Creation(_)))
-            {
+            if let Some(id) = record.deleted_rule() {
                 let scope = id.scope();
-                let hub = self.hub()?;
-                let remaining = if scope_list(hub).await?.contains(scope.as_str()) {
-                    query::variable_list(hub, scope.as_str()).await?
-                } else {
-                    vec![]
-                };
+                let remaining = self.remaining(&scope).await?;
                 if !self.confirm(record).await {
                     return Err(Error::Unknown(record.description()));
                 }
@@ -218,8 +264,8 @@ impl Coordinator {
                     return self.clear_confirmed(record).await;
                 }
                 return Err(Error::Partial(localized_format!(
-                    "规则 {id} 已删除，{scope} 仍有 {} 个变量。可用 mijia_get_variables 查看该作用域，未重发删除请求",
-                    "Rule {id} has been deleted. Scope {scope} still contains {} variables. Check with mijia_get_variables. The delete request was not repeated.",
+                    "规则 {id} 已删除，{scope} 仍有 {} 个变量。在服务所在机器用 rules recovery 查看恢复选项。未重发删除请求",
+                    "Rule {id} has been deleted. Scope {scope} still contains {} variables. Run rules recovery on the service host. The delete request was not repeated.",
                     remaining.len()
                 )));
             }
@@ -333,8 +379,10 @@ impl Coordinator {
         let id = intent.id().ok_or(Error::Invalid("missing graph ID"))?;
         let hub = self.hub()?;
         let previous = match intent {
-            Intent::Existing { .. } => Some(query::graph(hub, id).await?),
-            Intent::Create { .. } => {
+            Intent::Existing { .. } | Intent::Canvas { base: Some(_), .. } => {
+                Some(query::graph(hub, id).await?)
+            }
+            Intent::Create { .. } | Intent::Canvas { base: None, .. } => {
                 self.require_unused(id).await?;
                 None
             }

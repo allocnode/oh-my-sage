@@ -5,11 +5,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::Reply;
 
 const FAILED: &str = "export_failed";
-const LIMIT: usize = 8 * 1024 * 1024;
+const LIMIT: usize = 26 * 1024 * 1024;
 
-fn save(path: &Path, content: &str) -> Reply<()> {
-    save_file(path, content, "json")
-}
 fn save_file(path: &Path, content: &str, extension: &str) -> Reply<()> {
     if path
         .extension()
@@ -28,7 +25,10 @@ fn save_file(path: &Path, content: &str, extension: &str) -> Reply<()> {
 
 #[tauri::command]
 pub async fn export_draft(app: tauri::AppHandle, content: String) -> Reply<bool> {
-    if content.len() > LIMIT || serde_json::from_str::<serde_json::Value>(&content).is_err() {
+    if content.len() > LIMIT {
+        return Err("too_large");
+    }
+    if serde_json::from_str::<serde_json::Value>(&content).is_err() {
         return Err(FAILED);
     }
     choose(app, content, "json", "oh-my-sage-draft.json").await
@@ -58,15 +58,9 @@ async fn choose(
         return Ok(false);
     };
     let path = file.into_path().map_err(|_| FAILED)?;
-    tokio::task::spawn_blocking(move || {
-        if extension == "json" {
-            save(&path, &content)
-        } else {
-            save_file(&path, &content, extension)
-        }
-    })
-    .await
-    .map_err(|_| FAILED)??;
+    tokio::task::spawn_blocking(move || save_file(&path, &content, extension))
+        .await
+        .map_err(|_| FAILED)??;
     Ok(true)
 }
 
@@ -78,8 +72,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("example.json");
         let content = r#"{"name":"客厅"}"#;
-        save(&path, content).unwrap();
+        save_file(&path, content, "json").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), content.as_bytes());
-        assert_eq!(save(&path.with_extension("txt"), content), Err(FAILED));
+        assert_eq!(
+            save_file(&path.with_extension("txt"), content, "json"),
+            Err(FAILED)
+        );
     }
 }

@@ -24,6 +24,7 @@ mod tests;
 pub enum Command {
     Pull(PathBuf, Vec<String>),
     Status(PathBuf),
+    Recovery(mijia_mcp::client::Recovery),
     Push(Vec<PathBuf>, bool),
     Call(String, Value),
     Check(Vec<String>),
@@ -38,7 +39,7 @@ pub enum Command {
 
 struct Rule {
     id: String,
-    name: String,
+    name: Option<String>,
     enabled: Option<bool>,
     base: String,
     layout: Option<String>,
@@ -79,26 +80,30 @@ fn has_body(text: &str) -> bool {
     })
 }
 
+// Preserve the original body and identify reserved headers without a full
+// encode/parse round-trip. Notes after the first card are part of the body.
+fn split_headers(mut rest: &str) -> Result<(HashMap<&str, &str>, &str)> {
+    let mut header = HashMap::new();
+    while !rest.is_empty() {
+        let (line, next) = rest.split_once('\n').unwrap_or((rest, ""));
+        let line = line.trim();
+        if !line.is_empty() && !line.starts_with('#') {
+            break;
+        }
+        if let Some((key, value)) = line.strip_prefix("# ").and_then(|s| s.split_once(':'))
+            && matches!(key, "id" | "name" | "enable" | "base" | "layout")
+            && header.insert(key, value.trim()).is_some()
+        {
+            return Err(Error::Invalid("ambiguous rule file header"));
+        }
+        rest = next;
+    }
+    Ok((header, rest.trim_end()))
+}
+
 impl Rule {
     fn parse(source: &str) -> Result<Self> {
-        let source = source.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-        let mut lines = source.lines().peekable();
-        let mut header = HashMap::new();
-        while let Some(line) = lines.peek().copied() {
-            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
-                break;
-            }
-            lines.next();
-            if let Some((key, value)) = line
-                .trim()
-                .strip_prefix("# ")
-                .and_then(|line| line.split_once(':'))
-                && matches!(key, "id" | "name" | "enable" | "base" | "layout")
-                && header.insert(key, value.trim()).is_some()
-            {
-                return Err(Error::Invalid("ambiguous rule file header"));
-            }
-        }
+        let (header, body) = split_headers(source.trim_start_matches('\u{feff}'))?;
         let id = header
             .get("id")
             .copied()
@@ -113,13 +118,13 @@ impl Rule {
                     .map_err(|_| Error::Invalid("invalid enable header"))
             })
             .transpose()?;
-        let text = lines.collect::<Vec<_>>().join("\n").trim_end().to_owned();
+        let text = body.replace("\r\n", "\n");
         if !has_body(&text) {
             return Err(Error::Invalid("rule file has no cards"));
         }
         Ok(Self {
             id: id.into(),
-            name: header.get("name").copied().unwrap_or(id).into(),
+            name: header.get("name").copied().map(str::to_owned),
             enabled,
             base,
             layout,
@@ -148,33 +153,33 @@ impl Rule {
         {
             return Err(Error::Protocol("invalid rule metadata"));
         }
-        let text = data["text"]
-            .as_str()
-            .filter(|s| has_body(s))
-            .ok_or(Error::Protocol("empty receipt body"))?
-            .to_owned();
+        let text = Self::receipt_text(data)?.to_owned();
         let name = data["name"]
             .as_str()
-            .or_else(|| previous.map(|p| p.name.as_str()))
-            .unwrap_or(id)
-            .replace(['\n', '\r'], " ");
+            .or_else(|| previous.and_then(|p| p.name.as_deref()))
+            .map(|s| s.replace(['\n', '\r'], " ").trim().to_owned());
         let enabled = data["enable"]
             .as_bool()
             .or_else(|| previous.and_then(|p| p.enabled));
-        let rule = Self {
+        Ok(Self {
             id: id.to_owned(),
             name,
             enabled,
             base,
             layout,
             text,
-        };
-        // A leading comment in the body must not supply an omitted header.
-        let parsed = Rule::parse(&rule.encode())?;
-        if parsed.layout != rule.layout || parsed.enabled != rule.enabled {
+        })
+    }
+
+    fn receipt_text(data: &Value) -> Result<&str> {
+        let text = data["text"]
+            .as_str()
+            .filter(|s| has_body(s))
+            .ok_or(Error::Protocol("empty receipt body"))?;
+        if !split_headers(text)?.0.is_empty() {
             return Err(Error::Protocol("unexpected metadata in rule body"));
         }
-        Ok(rule)
+        Ok(text)
     }
 
     fn matches_status(&self, data: &Value) -> Result<bool> {
@@ -189,8 +194,40 @@ impl Rule {
         Ok(self.base == base && (self.layout.is_none() || self.layout == layout))
     }
 
+    fn metadata_matches(&self, data: &Value) -> bool {
+        // Old rule files may omit one or both metadata headers.
+        self.name.as_deref().is_none_or(|name| {
+            data.get("name").is_none_or(|raw| {
+                raw.as_str()
+                    .is_some_and(|s| s.replace(['\n', '\r'], " ").trim() == name)
+            })
+        }) && self
+            .enabled
+            .is_none_or(|enabled| data.get("enable").is_none_or(|v| *v == enabled))
+    }
+
+    fn status(&self, data: &Value) -> Result<&'static str> {
+        if !self.matches_status(data)? {
+            return Ok(msg("中枢版本已变", "hub revision changed"));
+        }
+        let saved = Self::receipt_text(data)?;
+        if !self.metadata_matches(data) {
+            return Ok(msg(
+                "名称或启用状态与中枢不同",
+                "name or enabled state differs from hub",
+            ));
+        }
+        if self.text != saved.trim_end().replace("\r\n", "\n") {
+            return Ok(msg("本地正文未提交", "local edits not pushed"));
+        }
+        Ok(msg("未变更", "unchanged"))
+    }
+
     fn encode(&self) -> String {
-        let mut header = format!("# id: {}\n# name: {}\n", self.id, self.name);
+        let mut header = format!("# id: {}\n", self.id);
+        if let Some(name) = &self.name {
+            header.push_str(&format!("# name: {name}\n"));
+        }
         if let Some(value) = self.enabled {
             header.push_str(&format!("# enable: {value}\n"));
         }
@@ -333,6 +370,7 @@ impl Command {
         match command.as_str() {
             "pull" => Ok(Self::Pull(dir, items)),
             "status" if items.is_empty() => Ok(Self::Status(dir)),
+            "recovery" => mijia_mcp::client::Recovery::parse(&items).map(Self::Recovery),
             "push" if !items.is_empty() => Ok(Self::Push(
                 items.into_iter().map(PathBuf::from).collect(),
                 preview,
@@ -383,7 +421,12 @@ impl Command {
     pub async fn run(&self) -> Result<()> {
         let endpoint = std::env::var("OH_MY_SAGE_URL")
             .map_err(|_| Error::Invalid(msg("缺少 OH_MY_SAGE_URL", "missing OH_MY_SAGE_URL")))?;
-        let client = Client::connect(&endpoint, std::env::var("OH_MY_SAGE_TOKEN").ok()).await?;
+        let token = std::env::var("OH_MY_SAGE_TOKEN").ok();
+        if let Self::Recovery(request) = self {
+            println!("{}", request.run(&endpoint, token).await?);
+            return Ok(());
+        }
+        let client = Client::connect(&endpoint, token).await?;
         let result = if matches!(self, Self::Scan { shared: true, .. }) {
             match shared::Reader::new(client.shared_reader()) {
                 Ok(reader) => self.execute(&reader).await,
@@ -398,6 +441,7 @@ impl Command {
 
     async fn execute(&self, client: &dyn Tools) -> Result<()> {
         match self {
+            Self::Recovery(_) => return Err(Error::Invalid("local recovery only")),
             Self::Pull(dir, ids) => {
                 fs::create_dir_all(dir)
                     .map_err(|_| Error::Storage("cannot create rules directory"))?;
@@ -430,7 +474,7 @@ impl Command {
                         ));
                     }
                     save(&rule, &path, prior.as_deref())?;
-                    println!("{} {}", rule.id, rule.name);
+                    println!("{} {}", rule.id, rule.name.as_deref().unwrap_or(&rule.id));
                 }
             }
             Self::Status(dir) => {
@@ -446,24 +490,32 @@ impl Command {
                 {
                     let rule = Rule::parse(&read(&path)?)?;
                     let data = client
-                        .call("mijia_get_graph", json!({"id":rule.id,"detail":"summary"}))
+                        .call("mijia_get_graph", json!({"id":rule.id,"format":"text"}))
                         .await?;
-                    let same = rule.matches_status(&data)?;
-                    println!(
-                        "{} {}",
-                        if same {
-                            msg("未变更", "unchanged")
-                        } else {
-                            msg("已修改", "changed")
-                        },
-                        path.display()
-                    );
+                    println!("{} {}", rule.status(&data)?, path.display());
                 }
             }
             Self::Push(paths, preview) => {
                 for path in paths {
                     let source = read(path)?;
                     let rule = Rule::parse(&source)?;
+                    // Text replacement cannot change metadata. Reject stale or edited
+                    // headers before sending anything, including a dry run.
+                    let saved = client
+                        .call("mijia_get_graph", json!({"id":rule.id,"detail":"summary"}))
+                        .await?;
+                    if !rule.matches_status(&saved)? {
+                        return Err(Error::Conflict(msg(
+                            "中枢版本已变，请先核对本地改动",
+                            "hub revision changed, review local edits",
+                        )));
+                    }
+                    if !rule.metadata_matches(&saved) {
+                        return Err(Error::Conflict(msg(
+                            "文件头的名称和启用状态与中枢不符。请单独修改规则名称或启用状态，再同步文件头",
+                            "name or enabled state differs from hub. Edit these separately and sync headers",
+                        )));
+                    }
                     let data = client
                         .call("mijia_put_graph_text", rule.arguments(*preview))
                         .await?;

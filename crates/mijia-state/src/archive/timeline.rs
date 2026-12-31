@@ -19,7 +19,10 @@ fn valid(v: &Value) -> bool {
         Some("gap") => {
             (m.len() == 2 && m.contains_key("at"))
                 || (m.len() == 4
-                    && matches!(v["source"].as_str(), Some("all" | "signals" | "logs"))
+                    && matches!(
+                        v["source"].as_str(),
+                        Some("all" | "signals" | "logs" | "properties")
+                    )
                     && v["from"]
                         .as_u64()
                         .zip(v["at"].as_u64())

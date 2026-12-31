@@ -6,12 +6,21 @@ import { App } from '../src/App'
 import type { ChatEvent, ChatOptions } from '../src/lib/chat'
 import { offline, type Comparison, type Draft, type Report } from '../src/lib/model'
 
-const { compare, status, stream } = vi.hoisted(() => ({
+const { compare, restore, status, stream } = vi.hoisted(() => ({
   compare: vi.fn<(draft: Draft) => Promise<Comparison>>(),
   status: vi.fn(),
+  restore: vi.fn(),
   stream: vi.fn<(options: ChatOptions) => AsyncIterable<ChatEvent>>(),
 }))
-vi.mock('../src/lib/native', () => ({ native: { status, compare } }))
+vi.mock('../src/lib/native', () => ({
+  native: {
+    status,
+    compare,
+    restore,
+    startup: async () => false,
+    silentStart: async () => false,
+  },
+}))
 vi.mock('../src/lib/chat', () => ({ streamChat: stream }))
 
 declare const jsdom: { window: Window }
@@ -27,13 +36,20 @@ function open(remember = false) {
   render(<App />)
 }
 
-const homeDataSwitch = () => screen.getByRole('switch', { name: 'Allow home data queries' })
-function configure(allowReads = false) {
+async function openConnected() {
+  localStorage.setItem('sage.setup.v1', 'nas')
+  localStorage.setItem('sage.desktop.preferences.v1', JSON.stringify({ language: 'en' }))
+  restore.mockResolvedValue({ mode: 'shared', connected: true, responsive: true })
+  render(<App />)
+  await screen.findByLabelText('Message')
+}
+
+function configure() {
   expect(screen.getByRole('dialog', { name: 'Chat model' })).toBeTruthy()
   input('Base URL', 'https://example.invalid/v1/')
   input('Model ID', 'test-model')
   input('API key', key)
-  if (allowReads) fireEvent.click(homeDataSwitch())
+  expect(screen.queryByRole('switch', { name: 'Allow home data queries' })).toBeNull()
   click('Apply')
 }
 
@@ -90,11 +106,11 @@ function changeDelay(value: string) {
   fireEvent.blur(field)
 }
 
-test('the toolbar and settings show the desktop package version', async () => {
+test('the sidebar and settings show the desktop package version', async () => {
   open()
   expect(await screen.findByText(version)).toBeTruthy()
   click('Settings')
-  expect(await screen.findByText(`Oh My Sage · ${version} Preview`)).toBeTruthy()
+  expect((await screen.findByRole('dialog')).querySelector('.prefs-signature span')?.textContent).toBe(version)
 })
 
 test('an offline example compares a new delay, keeps the original and attaches the edited draft', async () => {
@@ -197,7 +213,7 @@ test('a missing model opens settings without sending or discarding the message',
   expect(localStorage.getItem(historyKey)).not.toContain(question)
 })
 
-test('imported home rules stay out of chat until the user explicitly allows queries', async () => {
+test('offline imported rules can be shared separately without enabling hub queries', async () => {
   compare.mockRejectedValue(Error('simulation_failed'))
   open()
   click('Set up model')
@@ -212,7 +228,7 @@ test('imported home rules stay out of chat until the user explicitly allows quer
   await screen.findByRole('heading', { name: 'private.json' })
   click('Discuss')
   click('Send')
-  const allow = homeDataSwitch()
+  const allow = screen.getByRole('switch', { name: 'Share the attached draft only' })
   expect(allow.getAttribute('aria-checked')).toBe('false')
   expect(stream).not.toHaveBeenCalled()
   fireEvent.click(allow)
@@ -221,29 +237,47 @@ test('imported home rules stay out of chat until the user explicitly allows quer
   click('Send')
   await screen.findByRole('button', { name: 'Manage chat' })
   expect(stream.mock.calls[0][0]).toMatchObject({
-    allowReads: true,
+    allowReads: false,
+    allowDraft: true,
     draft: { example: false, before: imported },
   })
 })
 
-test('a provider change clears the old key and revokes home access before the next request', async () => {
-  open()
+test('a provider change clears the old key and keeps reads available while connected', async () => {
+  await openConnected()
   click('Set up model')
-  configure(true)
+  configure()
   click('test-model')
   expect(screen.getByLabelText('API key')).toHaveProperty('value', key)
-  expect(homeDataSwitch().getAttribute('aria-checked')).toBe('true')
   input('Base URL', 'https://another.invalid/v1')
   expect(screen.getByLabelText('API key')).toHaveProperty('value', '')
-  expect(homeDataSwitch().getAttribute('aria-checked')).toBe('false')
+  expect(screen.queryByRole('switch')).toBeNull()
   click('Apply')
   input('Message', 'Hello')
   click('Send')
   await screen.findByRole('button', { name: 'Manage chat' })
   expect(stream.mock.calls[0][0]).toMatchObject({
     config: { baseURL: 'https://another.invalid/v1', apiKey: '' },
-    allowReads: false,
+    allowReads: true,
   })
+})
+
+test('a restored assistant can query a connected hub and loses read access when disconnected', async () => {
+  localStorage.setItem('sage.assistant.v1', JSON.stringify({ agent: 'codex', model: '' }))
+  await openConnected()
+  expect(stream).not.toHaveBeenCalled()
+  input('Message', 'Which lights are on?')
+  click('Send')
+  await screen.findByRole('button', { name: 'Which lights are on?' })
+  expect(stream.mock.calls[0][0]).toMatchObject({ config: { agent: 'codex' }, allowReads: true })
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  expect(status).toHaveBeenCalled()
+  input('Message', 'Explain my example')
+  click('Send')
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(2))
+  expect(stream.mock.calls[1][0].allowReads).toBe(false)
 })
 
 test('an incomplete stream restores the prompt and retry succeeds without saving history by default', async () => {
@@ -332,4 +366,50 @@ test('switching model services cannot silently forward an existing transcript', 
   click('Send')
   await screen.findByRole('button', { name: 'Different provider' })
   expect(stream.mock.calls[1][0].messages).toEqual([])
+})
+
+test('corrupt rows and malformed drafts do not blank the app or erase adjacent chats', async () => {
+  localStorage.setItem(
+    historyKey,
+    JSON.stringify([
+      null,
+      {
+        id: 'sample',
+        name: 'History sample',
+        messages: [
+          null,
+          { role: 'user', content: 'survivor', seq: 1, timestamp: '' },
+          { role: 'assistant', content: 'invalid tool', seq: 2, timestamp: '', toolCalls: [null] },
+        ],
+        candidate: { before: null },
+      },
+      {
+        id: 'other',
+        name: 'Other thread',
+        messages: [{ role: 'user', content: 'still here', seq: 1, timestamp: '' }],
+      },
+    ]),
+  )
+  open(true)
+  expect(screen.getByText('survivor')).toBeTruthy()
+  expect(screen.getByText('Other thread')).toBeTruthy()
+  expect(screen.queryByText('invalid tool')).toBeNull()
+})
+
+test('reopening a different provider’s old chat never forwards its contents', async () => {
+  open(true)
+  click('Set up model')
+  configure()
+  input('Message', 'Private earlier question')
+  click('Send')
+  await screen.findByRole('button', { name: 'Private earlier question' })
+  click('test-model')
+  input('Base URL', 'https://second.invalid/v1')
+  click('Apply')
+  click('Private earlier question')
+  input('Message', 'New question')
+  click('Send')
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(2))
+  expect(stream.mock.calls[1][0].messages).toEqual([])
+  expect(localStorage.getItem(historyKey)).toContain('Private earlier question')
 })

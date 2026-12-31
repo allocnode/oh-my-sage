@@ -24,3 +24,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## Open Design desktop startup
+
+The desktop startup screen adapts the progress animation and pixel sweep from
+[Open Design 0.27.4](https://github.com/nexu-io/open-design), using the Oh My Sage
+wordmark, a single Canvas 2D pass, localized stages and reduced motion.
+See [the bundled Apache 2.0 license](apps/desktop/public/OpenDesign-LICENSE.txt).

@@ -9,6 +9,58 @@ use tokio::{
     process::Command,
 };
 
+#[path = "agent_run/agy.rs"]
+mod agy;
+#[path = "agent_run/codex.rs"]
+mod codex;
+#[path = "agent_run/copilot.rs"]
+mod copilot;
+#[path = "agent_run/doubao.rs"]
+mod doubao;
+#[path = "agent_run/dsh.rs"]
+mod dsh;
+#[path = "agent_run/qwen.rs"]
+mod qwen;
+
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ModelInfo {
+    id: String,
+    name: String,
+    efforts: Vec<String>,
+    default_effort: Option<String>,
+    verbosity: bool,
+    summary: bool,
+    fast: bool,
+}
+
+impl ModelInfo {
+    fn named(id: &str, levels: &[&str]) -> Self {
+        Self {
+            id: id.into(),
+            name: id.into(),
+            efforts: levels.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentOptions {
+    effort: Option<String>,
+    verbosity: Option<String>,
+    summary: Option<String>,
+    fast: Option<bool>,
+}
+
+fn effort_ok(level: &str) -> bool {
+    matches!(
+        level,
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent"
+    )
+}
+
 const FAILED: &str = "agent_unavailable";
 const INVALID: &str = "invalid_request";
 const UNSAFE: &str = "agent_permissions";
@@ -27,6 +79,15 @@ fn model_ok(name: &str) -> bool {
 // In particular, do not forward the desktop's hub settings, API keys,
 // inherited server IDs, plugin paths, startup scripts or terminal session.
 fn command(path: &Path, cwd: &Path, agent: &str) -> Command {
+    #[cfg(windows)]
+    let mut cmd = if path.extension().is_some_and(|e| e == "js") {
+        let mut node = Command::new(super::node(&super::search_paths()).unwrap_or_default());
+        node.arg(path);
+        node
+    } else {
+        Command::new(path)
+    };
+    #[cfg(not(windows))]
     let mut cmd = Command::new(path);
     cmd.current_dir(cwd)
         .env_clear()
@@ -191,10 +252,147 @@ fn model_names(bytes: &[u8]) -> Reply<Vec<String>> {
     Ok(names)
 }
 
-pub(super) async fn list_models(path: &Path, cwd: &Path) -> Reply<Vec<String>> {
+fn variant_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && !id.starts_with('-')
+        && id.trim() == id
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b))
+}
+
+fn opencode_models(bytes: &[u8]) -> Reply<Vec<ModelInfo>> {
+    let raw: Value = serde_json::from_slice(bytes).map_err(|_| FAILED)?;
+    let mut models = std::collections::BTreeMap::new();
+    for row in raw["data"].as_array().ok_or(FAILED)?.iter().take(2048) {
+        let (Some(provider), Some(model)) = (row["providerID"].as_str(), row["id"].as_str()) else {
+            continue;
+        };
+        if row["enabled"] == false
+            || provider.is_empty()
+            || model.is_empty()
+            || provider.contains('/')
+        {
+            continue;
+        }
+        let id = format!("{provider}/{model}");
+        if !model_ok(&id) || id.contains('#') || id.contains("://") {
+            continue;
+        }
+        let mut item = ModelInfo::named(&id, &[]);
+        for level in row["variants"].as_array().into_iter().flatten() {
+            if let Some(v) = level["id"].as_str()
+                && variant_ok(v)
+                && level["disabled"] != true
+                && !item.efforts.iter().any(|s| s == v)
+            {
+                item.efforts.push(v.into());
+            }
+        }
+        models.insert(id, item);
+    }
+    Ok(models.into_values().collect())
+}
+
+async fn open_catalog(path: &Path, cwd: &Path) -> Reply<Vec<ModelInfo>> {
+    // The plain list omits the variant IDs used by OpenCode 2's --model.
+    if let Some(home) = env::home_dir() {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair(
+                "location[directory]",
+                &home.to_string_lossy().replace('\\', "/"),
+            )
+            .finish();
+        let mut api = command(path, cwd, "opencode-catalog");
+        for key in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR"] {
+            if let Some(value) = env::var_os(key) {
+                api.env(key, value);
+            }
+        }
+        api.args(["api", "get", &format!("/api/model?{query}")]);
+        if let Ok(Ok(bytes)) =
+            tokio::time::timeout(std::time::Duration::from_secs(12), run(api, "")).await
+            && let Ok(models) = opencode_models(&bytes)
+            && !models.is_empty()
+        {
+            return Ok(models);
+        }
+    }
     let mut cmd = command(path, cwd, "opencode");
     cmd.args(["models", "--standalone"]);
-    model_names(&run(cmd, "").await?)
+    Ok(model_names(&run(cmd, "").await?)?
+        .into_iter()
+        .map(|id| ModelInfo::named(&id, &[]))
+        .collect())
+}
+
+pub(super) async fn list_models(
+    path: &Path,
+    cwd: &Path,
+    agent: &str,
+    refresh: bool,
+) -> Reply<Vec<ModelInfo>> {
+    match agent {
+        "codex" => codex::catalog(path, cwd, refresh).await,
+        "opencode" => open_catalog(path, cwd).await,
+        "doubao" => doubao::catalog(path, cwd).await,
+        "copilot" => copilot::catalog(path, cwd).await,
+        "agy" => agy::catalog(path, cwd).await,
+        "qwen" => qwen::catalog(path, cwd).await,
+        "claude" => Ok(vec![
+            ModelInfo::named("sonnet", &["low", "medium", "high"]),
+            ModelInfo::named("opus", &["low", "medium", "high", "xhigh", "max"]),
+            ModelInfo::named("haiku", &[]),
+        ]),
+        "dsh" => Ok(dsh::catalog()),
+        _ => Err(INVALID),
+    }
+}
+
+fn configure(request: &mut Command, agent: &str, model: &str, opts: &AgentOptions) -> Reply<()> {
+    let mut selected = model.to_owned();
+    if let Some(level) = opts.effort.as_deref() {
+        match agent {
+            "opencode" if variant_ok(level) && !model.is_empty() && !model.contains('#') => {
+                selected = format!("{model}#{level}")
+            }
+            "codex" if effort_ok(level) => {
+                request.args(["--effort", level]);
+            }
+            "claude"
+                if matches!(
+                    level,
+                    "low" | "medium" | "high" | "xhigh" | "max" | "ultracode"
+                ) =>
+            {
+                request.args(["--effort", level]);
+            }
+            _ => return Err(INVALID),
+        }
+    }
+    if let Some(level) = opts.verbosity.as_deref() {
+        if agent != "codex" || !matches!(level, "low" | "medium" | "high") {
+            return Err(INVALID);
+        }
+        request.args(["--verbosity", level]);
+    }
+    if let Some(level) = opts.summary.as_deref() {
+        if agent != "codex" || !matches!(level, "auto" | "concise" | "detailed" | "none") {
+            return Err(INVALID);
+        }
+        request.args(["--reasoning-summary", level]);
+    }
+    if opts.fast == Some(true) {
+        if agent != "codex" {
+            return Err(INVALID);
+        }
+        request.args(["--service-tier", "fast"]);
+    }
+    if !selected.is_empty() {
+        request.arg("--model").arg(selected);
+    }
+    Ok(())
 }
 
 pub(super) async fn answer(
@@ -203,12 +401,31 @@ pub(super) async fn answer(
     agent: &str,
     model: &str,
     prompt: &str,
+    options: AgentOptions,
 ) -> Reply<String> {
-    if !model_ok(model) || prompt.is_empty() || prompt.len() > MAX_INPUT || prompt.contains('\0') {
+    if prompt.len() > MAX_INPUT {
+        return Err("stream_limit");
+    }
+    if !model_ok(model) || prompt.is_empty() || prompt.contains('\0') {
+        return Err(INVALID);
+    }
+    if (agent != "codex"
+        && (options.summary.is_some() || options.verbosity.is_some() || options.fast == Some(true)))
+        || (agent == "qwen" && options.effort.is_some())
+    {
         return Err(INVALID);
     }
     let mut request = command(path, cwd, agent);
     match agent {
+        "dsh" => return dsh::answer(path, cwd, model, options.effort.as_deref(), prompt).await,
+        "doubao" => {
+            return doubao::answer(path, cwd, model, options.effort.as_deref(), prompt).await;
+        }
+        "copilot" => {
+            return copilot::answer(path, cwd, model, options.effort.as_deref(), prompt).await;
+        }
+        "agy" => return agy::answer(path, cwd, model, options.effort.as_deref(), prompt).await,
+        "qwen" => return qwen::answer(path, cwd, model, prompt).await,
         "codex" => {
             request.args([
                 "exec",
@@ -277,9 +494,7 @@ pub(super) async fn answer(
         }
         _ => return Err(INVALID),
     }
-    if !model.is_empty() {
-        request.arg("--model").arg(model);
-    }
+    configure(&mut request, agent, model, &options)?;
     if agent == "codex" {
         request.arg("-");
     }
@@ -347,6 +562,45 @@ fn parse(agent: &str, bytes: &[u8]) -> Reply<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_and_variant_round_trip() {
+        let rows=opencode_models(br#"{"data":[{"id":"chat","providerID":"demo","variants":[{"id":"high"},{"id":"high"},{"id":"--invalid"}]},{"id":"legacy","providerID":"demo","enabled":false}]}"#).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].efforts, ["high"]);
+        let mut cmd = Command::new("opencode");
+        let opts = AgentOptions {
+            effort: Some("high".into()),
+            ..Default::default()
+        };
+        configure(&mut cmd, "opencode", &rows[0].id, &opts).unwrap();
+        assert_eq!(cmd.as_std().get_args().last().unwrap(), "demo/chat#high");
+        assert!(configure(&mut cmd, "opencode", "", &opts).is_err());
+        let mut cmd = Command::new("codex");
+        let opts = AgentOptions {
+            verbosity: Some("low".into()),
+            summary: Some("auto".into()),
+            fast: Some(true),
+            ..opts
+        };
+        configure(&mut cmd, "codex", "model", &opts).unwrap();
+        assert_eq!(
+            cmd.as_std().get_args().collect::<Vec<_>>(),
+            [
+                "--effort",
+                "high",
+                "--verbosity",
+                "low",
+                "--reasoning-summary",
+                "auto",
+                "--service-tier",
+                "fast",
+                "--model",
+                "model"
+            ]
+        );
+        assert!(configure(&mut cmd, "claude", "opus", &opts).is_err());
+    }
 
     #[test]
     fn requires_final_responses_and_discards_reasoning_and_extra_actions() {
