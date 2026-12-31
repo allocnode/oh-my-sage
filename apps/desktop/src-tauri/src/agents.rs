@@ -182,19 +182,30 @@ fn has_skill(root: &Path) -> bool {
 
 fn inspect<'a>(
     paths: &[PathBuf],
-    shared: Option<&Path>,
+    home: Option<&Path>,
     agents: impl IntoIterator<Item = (&'a str, Option<PathBuf>)>,
 ) -> Value {
-    let shared_skill = shared.is_some_and(has_skill);
     let agents: Vec<_> = agents
         .into_iter()
         .map(|(id, root)| {
             let callable = locate(paths, id).is_some();
+            let global = CATALOG.get(id).and_then(|info| {
+                let relative = Path::new(info["skillsDir"].as_str()?);
+                if let (Some(folder), Some(_)) = (info["config"].as_str(), root.as_ref())
+                    && relative.starts_with(folder)
+                {
+                    // Respect configuration overrides instead of also looking in the old home.
+                    return None;
+                }
+                Some(home?.join(relative).join("mijia-automation/SKILL.md"))
+            });
+            let skill =
+                global.is_some_and(|path| path.is_file()) || root.as_deref().is_some_and(has_skill);
             json!({
                 "id":id,
                 "installed":callable || present(paths, id),
                 "callable":callable,
-                "skill":shared_skill || root.as_deref().is_some_and(has_skill)
+                "skill":skill
             })
         })
         .collect();
@@ -289,7 +300,7 @@ pub async fn detect_agents() -> Value {
         let paths = search_paths();
         inspect(
             &paths,
-            home.as_ref().map(|p| p.join(".agents")).as_deref(),
+            home.as_deref(),
             CATALOG
                 .iter()
                 .map(|(id, info)| (id.as_str(), config_root(id, info, home.as_deref()))),
@@ -355,6 +366,34 @@ mod tests {
         assert_eq!(state["agents"][1]["skill"], false);
         assert_eq!(state["cli"], false);
         assert!(!state.to_string().contains("example"));
+    }
+
+    #[test]
+    fn shared_skill_is_only_reported_for_agents_that_read_its_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".agents/skills/mijia-automation");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("SKILL.md"), "fixture").unwrap();
+        let state = inspect(
+            &[],
+            Some(home.path()),
+            [
+                ("grok", None),
+                ("claude", None),
+                ("dsh", None),
+                ("doubao", None),
+                ("agy", None),
+            ],
+        );
+        for (row, expected) in state["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip([true, false, false, false, true])
+        {
+            assert_eq!(row["skill"], expected);
+            assert_eq!(row["callable"], false);
+        }
     }
 
     #[test]

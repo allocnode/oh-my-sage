@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "build": "tsc --noEmit && vite build",
+    "build": "node ../../scripts/desktop-packages.mjs agents && tsc --noEmit && vite build",
     "test": "vitest run --maxWorkers=2",
     "tauri": "tauri"
   },
@@ -40,6 +40,7 @@
     "@vitejs/plugin-react": "^5",
     "jsdom": "^26",
     "prettier": "^3.10.3",
+    "skills": "1.13.1",
     "tailwindcss": "^4",
     "typescript": "^5.9",
     "vite": "^7",

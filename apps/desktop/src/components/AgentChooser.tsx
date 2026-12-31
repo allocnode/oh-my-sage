@@ -52,6 +52,7 @@ export function AgentIcon({ id }: { id?: string }) {
 }
 
 export function agentName(id: string) {
+  if (id === 'agy') return assistants.agy.name + ' (agy)'
   return Object.hasOwn(assistants, id) ? assistants[id as LocalAgent].name : id
 }
 

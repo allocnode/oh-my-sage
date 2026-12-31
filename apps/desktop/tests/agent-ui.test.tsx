@@ -178,7 +178,7 @@ test('switching OpenCode variants and assistants cannot leak incompatible option
   await screen.findByRole('button', { name: 'provider/a' })
   click('provider/a')
   fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'persistent' } })
-  click('Antigravity (agy)')
+  click('Antigravity CLI (agy)')
   expect(screen.queryByLabelText('Reasoning effort')).toBeNull()
   click('OpenCode')
   expect(screen.getByLabelText('Reasoning effort')).toHaveProperty('value', 'persistent')

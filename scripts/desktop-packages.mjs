@@ -1,8 +1,10 @@
 // One explicit, native runner per OS/CPU. Keep desktop artifacts out of the npm CLI package.
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve, relative, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const desktop = join(root, 'apps/desktop');
@@ -19,6 +21,35 @@ export const platforms = [
 
 const extensions = { nsis: '.exe', msi: '.msi', deb: '.deb', rpm: '.rpm', appimage: '.AppImage', dmg: '.dmg' };
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
+
+// Vercel supplies the canonical names and global skill locations. Preserve
+// just the matching rows, so installed desktops never need Node or a CLI download.
+async function syncAgents() {
+    const resolveDesktop = createRequire(join(desktop, 'package.json')).resolve;
+    const { getSupportedAgents } = await import(pathToFileURL(resolveDesktop('skills')).href);
+    const path = join(desktop, 'src/lib/assistants.json');
+    const entries = json(path);
+    // Read default paths for the build. The desktop applies each user's overrides at runtime.
+    for (const info of Object.values(entries)) {
+        if (info.configEnv) delete process.env[info.configEnv];
+    }
+    const all = getSupportedAgents();
+    const directory = new Map(all.map(row => [row.id, row]));
+    let matched = 0;
+    for (const [id, entry] of Object.entries(entries)) {
+        const row = directory.get(entry.registry ?? id);
+        if (!row) continue;
+        const dir = row.globalSkillsDir && relative(homedir(), row.globalSkillsDir).split(sep).join('/');
+        if (dir && (!dir.startsWith('.') || dir.startsWith('..'))) throw Error('Non-portable skill path for ' + id);
+        entry.name = row.name;
+        entry.skillsDir = dir;
+        matched++;
+    }
+    const body = '{\n' + Object.entries(entries).map(([id, entry]) =>
+        '  ' + JSON.stringify(id) + ': ' + JSON.stringify(entry)).join(',\n') + '\n}\n';
+    if (readFileSync(path, 'utf8').replaceAll('\r\n', '\n') !== body) writeFileSync(path, body);
+    console.log('Vercel skills: ' + matched + ' matched of ' + all.length);
+}
 
 export function matrix(scope) {
     const include = scope === 'all' ? platforms : platforms.filter(p => p.id === scope);
@@ -125,8 +156,8 @@ export function checksums(out, selection, version, verify = false) {
     console.log(expected.length + ' desktop packages verified');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const [, , cmd, scope = 'all', out = 'dist/desktop'] = process.argv;
+async function main(cmd, scope = 'all', out = 'dist/desktop') {
+    if (cmd === 'agents') return syncAgents();
     const selection = matrix(scope);
     const version = checkVersions();
     if (cmd === 'matrix') {
@@ -137,6 +168,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } else if (cmd === 'checksums' || cmd === 'verify') {
         checksums(out, selection.include, version, cmd === 'verify');
     } else {
-        throw new Error('Expected matrix, collect, checksums or verify');
+        throw new Error('Expected agents, matrix, collect, checksums or verify');
     }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    await main(...process.argv.slice(2));
 }
