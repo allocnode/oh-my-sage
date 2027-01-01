@@ -116,7 +116,7 @@ curl -s http://<服务器 IP>:3790/healthz   # {"ok":true,...} 即启动成功
 
 ## 小米账号登录
 
-若只用原来的六位码，可以跳过本节。普通 npm 命令、本机安装脚本和 Docker 默认继续启动 TypeScript。以下配置适用于中国大陆米家账号、已开启极客版的主中枢（`xiaomi.gateway.hub1`）和能访问中枢的服务器。
+若只用原来的六位码，可以跳过本节。普通 npm 命令、本机安装脚本和 Docker 默认继续启动 TypeScript。以下配置适用于中国大陆米家账号、已开启极客版的主中枢（`xiaomi.gateway.hub1` 或 BE3600 Pro 网线版 `xiaomi.router.rp02`）和能访问中枢的服务器。
 
 1. 按方式三准备 `deploy/.env`。填好 `GATEWAY_URL`、`MCP_ALLOWED_HOSTS` 和 `MCP_AUTH_TOKEN`。给中枢固定一个局域网 IPv4 地址。再用 `openssl rand -hex 32` 单独生成网页密码。
 2. 在同一文件设置下列选项。DID 是主中枢的数字设备 ID，可以从已有米家设备清单核对。多个家庭时须核对家庭、型号和地址。网页聊天另填 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。

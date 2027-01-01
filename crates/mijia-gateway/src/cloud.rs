@@ -707,9 +707,14 @@ fn verify_hub(devices: &Devices, did: &str, ip: Ipv4Addr) -> mijia_service::Resu
         .filter(|d| d.did.as_deref() == Some(did));
     let mismatch = || Error::Conflict("Xiaomi Home gateway identity mismatch");
     let row = matching.next().ok_or_else(mismatch)?;
-    if matching.next().is_some() || row.model.as_deref() != Some(crate::transport::MODEL) {
+    if matching.next().is_some() || crate::transport::hub_model(row.model.as_deref()).is_none() {
         return Err(mismatch());
     }
+    verify_address(row, ip)
+}
+
+fn verify_address(row: &Device, ip: Ipv4Addr) -> mijia_service::Result<()> {
+    let mismatch = || Error::Conflict("Xiaomi Home gateway identity mismatch");
     // Losing the local IP on an offline hub does not revoke the account.
     // A real address mismatch must still stop before requesting a code.
     match row.localip.as_deref() {

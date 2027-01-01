@@ -100,7 +100,7 @@ The default TypeScript service uses port mapping. It reaches the hub over WebSoc
 
 ## Xiaomi account sign-in
 
-The Compose web profile requires the Rust runtime. Automatic code retrieval supports a mainland China Xiaomi Home account and a primary `xiaomi.gateway.hub1` with Geek Mode enabled. Assign the hub a stable private IPv4 address. Verify its numeric device ID (DID), model, address and home in your device inventory.
+The Compose web profile requires the Rust runtime. Automatic code retrieval supports a mainland China Xiaomi Home account and a primary hub (`xiaomi.gateway.hub1` or BE3600 Pro `xiaomi.router.rp02`) with Geek Mode enabled. Assign the hub a stable private IPv4 address. Verify its numeric device ID (DID), model, address and home in your device inventory.
 
 Add these settings to `deploy/.env`. Generate a second independent token for the web app. For web chat, supply an OpenAI-compatible API endpoint, model and API key.
 
