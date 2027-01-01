@@ -38,14 +38,18 @@
       if (event.source !== parent || event.data !== 'sage:editor' || event.ports.length !== 1) return
       window.removeEventListener('message', receive)
       active = event.ports[0]
-      active.onmessage = ({ data }) => {
+      let inserting = false
+      active.onmessage = async ({ data }) => {
         if (data?.kind === 'insert') {
+          if (inserting) return
+          inserting = true
           let ok = false
           try {
-            ok = !directoryOnly && insertCard?.(data) === true
+            ok = !directoryOnly && (await insertCard?.(data)) === true
           } catch {
             ok = false
           }
+          inserting = false
           active.postMessage({ kind: 'inserted', ok })
           return
         }

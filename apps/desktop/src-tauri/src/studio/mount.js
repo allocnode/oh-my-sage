@@ -202,7 +202,7 @@ window.mountSageEditor({
       }
     }
   },
-  insert({ did, role, siid, piid, aiid, eiid }) {
+  async insert({ did, role, siid, piid, aiid, eiid }) {
     if (
       !['deviceInput', 'deviceInputSetVar', 'deviceGet', 'deviceGetSetVar', 'deviceOutput'].includes(role) ||
       !document.querySelector('.graph-toolbar') ||
@@ -215,6 +215,18 @@ window.mountSageEditor({
     const ids = Object.entries({ piid, aiid, eiid }).filter(([, v]) => v != null)
     if (ids.length !== 1 || ![siid, ids[0][1]].every((v) => Number.isSafeInteger(v) && v > 0)) return false
     const props = { siid, [ids[0][0]]: ids[0][1] }
+    // Match the native picker's sequence. Rendering a port before its
+    // specification loads can unmount the entire canvas.
+    const graph = Jd.graphTool.id
+    const cached = Jd.gateway.data.urnMap[device.urn]
+    if (!Array.isArray(cached?.action)) await Jd.gateway.getDeviceDetail(device.urn)
+    if (
+      Jd.graphTool.id !== graph ||
+      Jd.settings.replaceDeviceCardId ||
+      !document.querySelector('.graph-toolbar') ||
+      !Array.isArray(Jd.gateway.data.urnMap[device.urn]?.action)
+    )
+      return false
     const last = Jd.data.at(-1)?.cfg?.pos
     const card = Jd.appendInstance({
       did,

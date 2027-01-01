@@ -478,3 +478,55 @@ test('failure to load a new device offers retry and does not invent an empty act
   expect(first.action).toBeUndefined()
   expect(detailFailed(first)).toEqual(first)
 })
+
+test('device insertion waits for the spec and rejects a late response on a different canvas', async () => {
+  const urn = 'urn:miot-spec-v2:device:light:0000A001:demo-lamp:1'
+  const urnMap: Record<string, Data> = {}
+  const graphTool = { id: 'one' }
+  const added: Data[] = []
+  let insert!: (arg: Data) => Promise<boolean>
+  let release!: () => void
+  const gateway = {
+    data: { devList: [{ urn, did: 'lamp' }], urnMap },
+    getDeviceDetail: () =>
+      new Promise<void>((resolve) => {
+        release = () => {
+          urnMap[urn] = { action: [] }
+          resolve()
+        }
+      }),
+  }
+  const Jd = {
+    graphTool,
+    gateway,
+    settings: {},
+    data: [],
+    appendInstance: (arg: Data) => {
+      added.push(arg)
+      return { id: 'new' }
+    },
+  }
+  runInNewContext(readFileSync(new URL('../src-tauri/src/studio/mount.js', import.meta.url), 'utf8'), {
+    window: {
+      mountSageEditor: (api: { insert: typeof insert }) => {
+        insert = api.insert
+      },
+    },
+    Jd,
+    document: { querySelector: () => true },
+    requestAnimationFrame: () => {},
+  })
+  const args = { role: 'deviceOutput', did: 'lamp', siid: 2, piid: 1 }
+  const late = insert(args)
+  expect(added).toHaveLength(0)
+  graphTool.id = 'two'
+  release()
+  expect(await late).toBe(false)
+  expect(await insert(args)).toBe(true)
+  expect(added).toHaveLength(1)
+  expect(added[0]).toMatchObject({
+    type: 'deviceOutput',
+    did: 'lamp',
+    isTiHuan: { props: { siid: 2, piid: 1 } },
+  })
+})
