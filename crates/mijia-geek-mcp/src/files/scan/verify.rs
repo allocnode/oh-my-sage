@@ -16,6 +16,8 @@ pub(super) struct Checks {
     inferred: usize,
     nonstandard: usize,
     timed_queries: usize,
+    hidden_native: usize,
+    local_only: usize,
     untested: usize,
 }
 
@@ -32,7 +34,8 @@ fn address(item: &Value) -> Option<(u64, &'static str, u64)> {
 
 fn supports(item: &Value, card: &str) -> bool {
     let local = &item["local"];
-    local["routeSource"] == "inferred_native_mips"
+    card != "deviceOutput"
+        && local["routeSource"] == "inferred_native_mips"
         && local["hubRead"] == true
         && (!card.starts_with("deviceInput")
             || (local["hubPush"] == true && local["subscriptionsVerified"] == true))
@@ -103,6 +106,15 @@ impl Checks {
                 self.failed += checks["failed"].as_object().ok_or_else(invalid)?.len();
                 let native = recommended(item, passed, "cards", false);
                 let inferred = recommended(item, passed, "unconfirmedCards", true);
+                if item["visibility"] == "nonstandard" && !native.is_empty() {
+                    self.hidden_native += 1;
+                }
+                if item["localControl"] == "authorized"
+                    && !native.iter().any(|c| c == "deviceOutput")
+                {
+                    item["localControlCandidate"] = json!(true);
+                    self.local_only += 1;
+                }
                 self.native += native.len();
                 self.inferred += inferred.len();
                 if timed_query(item, &native, &inferred) {
@@ -193,6 +205,7 @@ impl Checks {
             "models":self.models.len(),"passedSamples":self.passed,"failedSamples":self.failed,
             "modelSamples":self.model_samples(),
             "untestedItems":self.untested,"nonstandardItems":self.nonstandard,
+            "nonstandardNativeItems":self.hidden_native, "localControlCandidates":self.local_only,
             "nativeCards":self.native,"inferredCards":self.inferred,
             "timedQueryCandidates":self.timed_queries,
             "history":{"minutes":history::MINUTES,"graphs":self.graphs.len(),"unavailable":missing,"limited":capped}
@@ -223,6 +236,27 @@ mod tests {
         assert_eq!(checks.model_samples(), json!({"passed":1,"failed":1}));
     }
     #[test]
+    fn prefer_a_verified_nonstandard_output_to_a_local_candidate() {
+        let mut checks = Checks::default();
+        checks.models.insert(
+            "lamp".into(),
+            HashMap::from([(
+                (2, "piid", 1),
+                json!({"passed":["deviceOutput"],"failed":{}}),
+            )]),
+        );
+        let mut item = json!({"siid":2,"piid":1,"visibility":"nonstandard","localControl":"authorized","cards":["deviceOutput"]});
+        let mut row = json!({"evidence":{"items":[item]}});
+        checks.inspect(&json!({"urn":"lamp"}), &mut row).unwrap();
+        assert_eq!((checks.hidden_native, checks.local_only), (1, 0));
+        item["cards"] = json!([]);
+        row["evidence"]["items"][0] = item;
+        checks.inspect(&json!({"urn":"lamp"}), &mut row).unwrap();
+        assert_eq!((checks.hidden_native, checks.local_only), (1, 1));
+        assert_eq!(row["evidence"]["items"][0]["localControlCandidate"], true);
+    }
+
+    #[test]
     fn no_polling_for_events_or_an_unknown_push_route() {
         let query = vec![json!("deviceGet")];
         let mut p = json!({"piid":1,"access":["read","notify"]});
@@ -241,7 +275,11 @@ mod tests {
         let mut item = json!({"unconfirmedCards":["deviceInput","deviceGet","deviceOutput"],
             "local":{"read":"received","hubRead":true,"hubPush":false,"subscriptionsVerified":true,
                 "routeSource":"inferred_native_mips"}});
-        let passed = vec![json!("deviceGet"), json!("deviceInput")];
+        let passed = vec![
+            json!("deviceGet"),
+            json!("deviceInput"),
+            json!("deviceOutput"),
+        ];
         assert_eq!(
             recommended(&item, &passed, "unconfirmedCards", true),
             vec![json!("deviceGet")]

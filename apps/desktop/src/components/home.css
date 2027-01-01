@@ -496,3 +496,27 @@
 .mobile-login fieldset {
   min-width: 0;
 }
+.trace-analysis .trace-report {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: grid;
+  gap: 5px;
+  background: var(--rail);
+}
+.trace-analysis .home-table {
+  max-height: min(38vh, 360px);
+  overflow: auto;
+}
+.trace-analysis .home-table th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+}
+.trace-analysis .home-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trace-analysis [role='combobox'] {
+  max-width: 100%;
+}

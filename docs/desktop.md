@@ -1,8 +1,8 @@
-# Oh My Sage 桌面应用 · 0.8.2
+# Oh My Sage 桌面应用 · 0.9.2
 
 [English](#desktop-app) · [编辑自动化](#编辑自动化) · [选择对话模型](#选择对话模型) · [连接已有服务](#连接已有服务) · [安装到 NAS](#安装到-nas) · [NAS 离线导入](#offline-image) · [本地开发](#本地开发)
 
-从 [GitHub Release v0.8.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2) 下载 Windows、macOS 或 Linux 安装包和 [SHA256SUMS](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/SHA256SUMS)，打开安装包前先[核对校验值](#签名与校验)。系统可能提示无法验证开发者。
+从 [GitHub Release v0.9.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.9.2) 下载 Windows、macOS 或 Linux 安装包和 [SHA256SUMS](https://github.com/allocnode/oh-my-sage/releases/download/v0.9.2/SHA256SUMS)，打开安装包前先[核对校验值](#签名与校验)。系统可能提示无法验证开发者。
 
 ## 第一次打开
 
@@ -36,9 +36,27 @@
 
 列表打开时每 20 秒同步一次。编辑时暂停自动同步。刚在手机上改完，也可以点「刷新」。
 
+## 检查冲突与恢复历史版本
+
+打开「自动化 → 规则清单」，点「检查冲突」。比如两条规则都在晚上十点控制客厅灯，一条开灯，另一条关灯。点报告里的名称就能找到对应的规则。关联规则会列出哪些规则的动作可能触发另一条。检查只看规则和条件，实际有没有执行要看执行追踪。
+
+从 0.9.0 开始，在这台电脑的极客版画布上修改已有规则时，桌面端会在本机留下修改前的卡片和布局。「历史版本」会列出恢复时要增删或修改的卡片数量。恢复前也会保留当前版本。如果画布有未保存的编辑，先保存再恢复。手机米家场景、变量的实时值、其他客户端做的改动和已删除的规则不在这个恢复入口里。
+
+## 一起预演几条规则
+
+比如想检查「走廊灯关了，小夜灯会不会跟着亮」，先在「自动化 → 米家极客版」打开走廊灯规则，进入「规则预演 → 联合预演」，勾选小夜灯规则。把走廊灯的初始状态设为开，再点「开始预演」。时间线上每个动作都标了规则名。预演假设设备会按指令更新状态，家里的灯不会真的亮灭。
+
+一次可以选 2 到 64 条规则，合计最多 2048 张卡片。命令行也可以用 `rules simulate graphs.json scenario.json --json`，其中第一份文件是规则对象组成的数组。
+
+想查昨晚实际发生了什么，在规则旁点「执行追踪」，选另一条规则对照时间线。这里会分开说明当时的日志、当前没满足的条件和指令回执后的读数。「设备 → 历史」可以按时间和属性筛选，只看发生变化的读数。记录来自已连接的服务，列表会标出采样中断和数据截断。
+
 ## 选择对话模型
 
-打开「设置 → 助手与对话 → 对话模型」。选好助手和模型后，界面会列出可用的选项。比如在 OpenCode 里切换模型后，思考强度的档位也可能跟着变。
+聊天框右下角可以切换助手、搜索模型、调整思考强度。点蓝圈看剩余额度和重置时间。Codex 和 agy 从本机助手读取。使用 OpenCode 时可以展开其他服务商的读数。有多个周期时，圆圈显示剩余比例最低的一个。沿用助手的默认模型时，蓝圈显示各组额度里最低的比例，点开能看到各组的明细。上下文按已知的最小窗口估算。没有读数时显示短横线。自定义 API 单独标注上次请求的速率余量。
+
+点旁边的圆圈看上下文还剩多少。优先用助手上报的用量和窗口。没有用量时按文字估算，没有窗口时参考模型目录。agy 编排模式参考对应的 Neon 或 Carbon 基础模型。估算值标有「约」，也可以手动填写窗口。
+
+要配置 API 或调整其他参数，打开「设置 → 助手与对话 → 对话模型」。选好助手和模型后，界面会列出可用的选项。比如在 OpenCode 里切换模型后，思考强度的档位也可能跟着变。
 
 | 助手 | 模型从哪里来 | 可调选项（取决于模型） |
 | --- | --- | --- |
@@ -74,7 +92,7 @@
 
 ## 设备与控制
 
-连上 0.8.2 的 Rust 服务后，在「设备」里选房间、查本地连接、打开健康检查。给设备取别名、加收藏或设置离线例外，只改这台服务的偏好。比如一个冬天会收起来的插座，可以选「偶尔拔下」。中枢报的离线数仍然可查。型号或中枢变了，例外就失效。连接较早版本的服务时，仅显示它支持的功能。
+连上 0.9.2 的 Rust 服务后，在「设备」里选房间、查本地连接、打开健康检查。给设备取别名、加收藏或设置离线例外，只改这台服务的偏好。比如一个冬天会收起来的插座，可以选「偶尔拔下」。中枢报的离线数仍然可查。型号或中枢变了，例外就失效。连接较早版本的服务时，仅显示它支持的功能。
 
 要查灯为什么没关，可以先看房间传感器的上报时间，再打开规则追踪。快照对比只统计实际采集到的数据。历史空白表示缺少观测，不能据此判断设备关机。桌面托管和新安装的 NAS 服务默认最多保留 7 天、20 万条本地观测。用 `OH_MY_SAGE_HISTORY_DAYS=0` 停止持久记录。独立命令行服务默认只保留会话数据。
 
@@ -93,7 +111,11 @@
 
 ## Desktop app
 
-Download the installer for Windows, macOS or Linux and [SHA256SUMS](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/SHA256SUMS) from [GitHub Release v0.8.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.8.2). Compare your installer’s SHA256 with the matching entry. Use `Get-FileHash -Algorithm SHA256 <path>` on Windows, `shasum -a 256 <path>` on macOS or `sha256sum <path>` on Linux. Your computer may warn that it can’t verify the developer.
+Choose **Run together** from a Geek rule to simulate up to 64 rules with shared device states. **Trace** aligns two rules on the hub timeline and separates recorded activity from current conditions. **Devices → History** filters samples by time and property and marks gaps.
+
+Switch assistants, models and reasoning effort in the composer. The blue ring shows the lowest reported quota across the selected provider’s time windows. OpenCode lists other providers separately. With automatic model selection, the rings show the lowest reported balance and an estimate based on the smallest known window. Custom API rate limits are labeled separately. The adjacent ring shows remaining context. Estimates use chat text or catalog limits and are labeled. A dash means no reading.
+
+Download the installer for Windows, macOS or Linux and [SHA256SUMS](https://github.com/allocnode/oh-my-sage/releases/download/v0.9.2/SHA256SUMS) from [GitHub Release v0.9.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.9.2). Compare your installer’s SHA256 with the matching entry. Use `Get-FileHash -Algorithm SHA256 <path>` on Windows, `shasum -a 256 <path>` on macOS or `sha256sum <path>` on Linux. Your computer may warn that it can’t verify the developer.
 
 1. **Choose where to run.** **Run locally** uses the bundled service. You don’t need an access password. On systems with a tray, you can close the window and quit later from the tray. Launch at sign-in is optional. **Install on NAS** keeps the service available when your computer is off. Existing hub automations run on the hub.
 2. **Sign in.** Use a mainland China Xiaomi account and a supported main hub with Geek mode enabled. Scan with Xiaomi Home or enter the SMS code only on Xiaomi’s website. Check the home and hub before connecting. The session stays on the computer or NAS running the service.
@@ -155,7 +177,7 @@ The app checks your Codex `config.toml` and OpenCode `opencode.jsonc` or `openco
 
 ### Device access
 
-Connect to the 0.8.2 Rust service to browse rooms, open health checks, compare snapshots and trace a rule. An older service only shows the tools it advertises. Favorites, groups, aliases and offline exceptions belong to the selected hub. An exception must match the device ID and model. It does not change the raw offline count.
+Connect to the 0.9.2 Rust service to browse rooms, open health checks, compare snapshots and trace a rule. An older service only shows the tools it advertises. Favorites, groups, aliases and offline exceptions belong to the selected hub. An exception must match the device ID and model. It does not change the raw offline count.
 
 A gap in history means there is no observation for that interval. Managed desktop and new NAS installations retain up to seven days and 200,000 observations. Set `OH_MY_SAGE_HISTORY_DAYS=0` to disable persistence. Standalone servers default to session history.
 
@@ -182,17 +204,17 @@ For a new installation, choose an Oh My Sage access password of 8 to 128 charact
 
 ## Offline image
 
-如果 NAS 拉不到 `ghcr.io/allocnode/oh-my-sage:0.8.2`，请按架构下载下表中同一行的两个文件，放在 NAS 的同一目录。进入该目录，校验并载入镜像后再安装。ARM64 请把命令里的 `amd64` 换成 `arm64`。
+如果 NAS 拉不到 `ghcr.io/allocnode/oh-my-sage:0.9.2`，请按架构下载下表中同一行的两个文件，放在 NAS 的同一目录。进入该目录，校验并载入镜像后再安装。ARM64 请把命令里的 `amd64` 换成 `arm64`。
 
 If the NAS can’t pull the image, download both files for its architecture into the same directory on the NAS. Run the commands below in that directory before installing. On ARM64, replace `amd64` with `arm64`.
 
 | 架构 / Architecture | 镜像 / Image | 校验文件 / Checksum |
 | --- | --- | --- |
-| Linux AMD64 (x64) | [oh-my-sage_0.8.2_linux-amd64.tar.gz](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/oh-my-sage_0.8.2_linux-amd64.tar.gz) | [AMD64 SHA256](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/oh-my-sage_0.8.2_linux-amd64.tar.gz.sha256) |
-| Linux ARM64 | [oh-my-sage_0.8.2_linux-arm64.tar.gz](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/oh-my-sage_0.8.2_linux-arm64.tar.gz) | [ARM64 SHA256](https://github.com/allocnode/oh-my-sage/releases/download/v0.8.2/oh-my-sage_0.8.2_linux-arm64.tar.gz.sha256) |
+| Linux AMD64 (x64) | [oh-my-sage_0.9.2_linux-amd64.tar.gz](https://github.com/allocnode/oh-my-sage/releases/download/v0.9.2/oh-my-sage_0.9.2_linux-amd64.tar.gz) | [AMD64 SHA256](https://github.com/allocnode/oh-my-sage/releases/download/v0.9.2/oh-my-sage_0.9.2_linux-amd64.tar.gz.sha256) |
+| Linux ARM64 | [oh-my-sage_0.9.2_linux-arm64.tar.gz](https://github.com/allocnode/oh-my-sage/releases/download/v0.9.2/oh-my-sage_0.9.2_linux-arm64.tar.gz) | [ARM64 SHA256](https://github.com/allocnode/oh-my-sage/releases/download/v0.9.2/oh-my-sage_0.9.2_linux-arm64.tar.gz.sha256) |
 
 ```sh
-image=oh-my-sage_0.8.2_linux-amd64.tar.gz
+image=oh-my-sage_0.9.2_linux-amd64.tar.gz
 sha256sum -c "$image.sha256" && docker load -i "$image"
 ```
 
@@ -234,8 +256,8 @@ npm --prefix apps/desktop run tauri -- build --bundles nsis,msi -- --locked
 - 推送到 `preview/0.8.0-desktop` 时默认只检查版本、打包脚本和前端。最后一条提交信息含 `[desktop-win]` 时只打 Windows x64 包，含 `[desktop-build]` 时打全部 12 个包。
 - 在同一分支，最后一条提交信息含 `[nas-build]` 时，[desktop-nas.yml](../.github/workflows/desktop-nas.yml) 分别构建 AMD64 和 ARM64 镜像，离线测试首装、配对和重启，再归档镜像和各自的 `.sha256` 文件。分支构建不推送 GHCR。
 - 手动运行 **Desktop packages** 可选表中任一平台或 `all`，只构建和校验安装包。
-- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。0.8.2 的 MSI 版本为 `0.8.2.0`。
-- 推送与源码版本一致的正式标签（如 `v0.8.2`）触发 [release.yml](../.github/workflows/release.yml)。工作流调用桌面、NAS 和原生 CLI 构建。NAS 工作流核对归档和架构，直接用测试过的两个镜像组装多架构镜像，推送到 GHCR 的版本标签，不更新 `latest`。
+- 发布前同步仓库根目录和桌面端的 npm、Cargo 版本与锁文件，以及 `tauri.conf.json`。Windows 的 `bundle.windows.wix.version` 前三段与应用版本一致，四段上限依次为 255、255、65535、65535。0.9.2 的 MSI 版本为 `0.9.2.0`。
+- 推送与源码版本一致的正式标签（如 `v0.9.2`）触发 [release.yml](../.github/workflows/release.yml)。工作流调用桌面、NAS 和原生 CLI 构建。NAS 工作流核对归档和架构，直接用测试过的两个镜像组装多架构镜像，推送到 GHCR 的版本标签，不更新 `latest`。
 - 发布任务等 npm 包、桌面和 NAS 构建通过后，复核 12 个安装包及两份 NAS 镜像的校验值。它通过 npm 可信发布上传已测试的包，若同版本已存在则跳过 npm 上传。GitHub Release 包含 12 个安装包、`SHA256SUMS`、两份 NAS 离线镜像和各自的 `.sha256` 文件。
 - 手动运行 **Release** 默认只演练。补发需选择已有正式标签并启用 `publish`。分支和带预发布后缀的标签不能发布。
 

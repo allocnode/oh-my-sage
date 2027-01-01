@@ -1,3 +1,4 @@
+import { JointRehearsal } from './JointRehearsal'
 import { useState, useRef } from 'react'
 import { useRehearsal } from '@/lib/useRehearsal'
 import { readableNote } from '@/lib/rehearsalText'
@@ -46,6 +47,7 @@ export function Preview({
   discuss: () => void
 }) {
   const file = useRef<HTMLInputElement>(null)
+  const [joint, setJoint] = useState(false)
   const [pane, setPane] = useState(0)
   const [edit, setEdit] = useState('')
   const { inputs, snapshot, view, result, error, loading, run, reload } = useRehearsal(d, connection)
@@ -101,6 +103,11 @@ export function Preview({
                 : t('本地草稿', 'Local draft')}
         </span>
         <span className="spacer" />
+        {connection && !d.example && (
+          <Button size="sm" variant="outline" disabled={loading} onClick={() => setJoint(true)}>
+            {t('联合预演', 'Run together')}
+          </Button>
+        )}
         <input
           hidden
           ref={file}
@@ -270,6 +277,7 @@ export function Preview({
           </Button>
         </>
       )}
+      {joint && connection && <JointRehearsal key={connection} d={d} t={t} close={() => setJoint(false)} />}
       {edit !== '' && (
         <Sheet
           wide

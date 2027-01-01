@@ -2,7 +2,10 @@
 mod assessment;
 mod clock;
 mod expressions;
+mod joint;
 mod net;
+
+pub use joint::joint;
 
 use crate::{language::msg, same_value};
 use clock::Clock;
@@ -131,6 +134,7 @@ struct Engine<'a> {
     warnings: BTreeSet<(usize, &'static str)>,
     timeline: Vec<Value>,
     actions: Vec<Value>,
+    feedback: Option<joint::Feedback>,
     log_count: usize,
     action_bytes: usize,
     budget: usize,
@@ -275,6 +279,7 @@ impl<'a> Engine<'a> {
             warnings,
             timeline: vec![],
             actions: vec![],
+            feedback: None,
             log_count: 0,
             action_bytes: 0,
             budget: WORK,
@@ -514,6 +519,14 @@ impl<'a> Engine<'a> {
         };
         let modified = self.vars.get(&key).is_none_or(|v| !same_value(v, &value));
         if modified {
+            if self
+                .feedback
+                .as_mut()
+                .is_some_and(|f| f.cycling(i, self.at))
+            {
+                self.stop_joint(i, "feedback_cycle");
+                return Ok(false);
+            }
             let prev = self.vars.insert(key.clone(), value);
             self.pending.entry(key).or_insert(prev);
         }
@@ -856,6 +869,11 @@ impl<'a> Engine<'a> {
         if self.action_bytes > 2 * 1024 * 1024 {
             return Err(msg("预计动作参数体积超过上限", "action payload limit exceeded").into());
         }
+        if let Some(feedback) = &mut self.feedback
+            && row.get("piid").is_some()
+        {
+            feedback.reports.push_back((i, self.actions.len()));
+        }
         self.log(i, "intent", json!(self.actions.len()));
         self.actions.push(row);
         Ok(true)
@@ -991,7 +1009,23 @@ impl<'a> Engine<'a> {
 
     fn drain(&mut self) -> Result<()> {
         let mut count = 0;
-        while !self.pulses.is_empty() || !self.pending.is_empty() {
+        while !self.pulses.is_empty()
+            || !self.pending.is_empty()
+            || self
+                .feedback
+                .as_ref()
+                .is_some_and(|f| !f.reports.is_empty())
+        {
+            if self.feedback.is_some() && (count >= 10_000 || self.actions.len() >= LIMIT_ACTIONS) {
+                let node = self
+                    .pulses
+                    .front()
+                    .map(|(i, _)| *i)
+                    .or_else(|| self.feedback.as_ref()?.reports.front().map(|(i, _)| *i))
+                    .unwrap_or(0);
+                self.stop_joint(node, "feedback_limit");
+                return Ok(());
+            }
             count += 1;
             if count > 10_000 {
                 return Err(msg(
@@ -1002,8 +1036,10 @@ impl<'a> Engine<'a> {
             }
             if let Some((i, input)) = self.pulses.pop_front() {
                 self.pulse(i, input)?
-            } else {
+            } else if !self.pending.is_empty() {
                 self.flush_variables()?
+            } else {
+                self.apply_feedback()?
             }
         }
         Ok(())
@@ -1068,7 +1104,7 @@ impl<'a> Engine<'a> {
             .collect::<Vec<_>>();
         let coverage = assessment::coverage(&self);
         let timers = assessment::outstanding(&self);
-        Ok(json!({
+        let mut report = json!({
             "timers":timers,"windowSufficient":timers.is_empty(),
             "coverage":coverage,"variables":self.vars,
             "simulated":true,"execute":false,"disabled":disabled,"untilMs":self.clock.until,
@@ -1077,7 +1113,12 @@ impl<'a> Engine<'a> {
             "actions":self.actions,"actionCount":self.actions.len(),
             "timeline":self.timeline,"timelineCount":self.log_count,"timelineTruncated":self.log_count>LOG_LIMIT,
             "pendingAfterWindow":self.pending_count,
-        }))
+        });
+        if let Some(feedback) = self.feedback {
+            report["assumedFeedback"] = json!(true);
+            report["feedbackCount"] = json!(feedback.count);
+        }
+        Ok(report)
     }
 }
 

@@ -21,7 +21,7 @@ Rust 服务可通过局域网直接向小米中枢读取设备属性，订阅属
 ## 验证与限制
 
 - 缺省或空的 `controls` 只读。写入授权精确到 `did` 字符串、数字 `siid` 和数字 `piid`。动作使用独立的 `aiid` 授权，不能代替 `piid`。Preview 5 的[手动控制](desktop.md#设备与控制)另需 `MIJIA_LOCAL_CONTROL=1` 和对应型号支持。变量桥接仍只允许已绑定的属性，不能执行动作。空调子设备由独立的 VRF 连接处理。
-- 运行时核对家庭、中枢、地址、服务端证书和客户端证书。发现信息无法替换受信绑定。证书到期后停止使用原连接。外部签发方更新 `identity.json` 后，服务自动重新校验并重连。当前版本不签发或续签证书，不使用旧版 `MIJIA_MIPS_AUTO_RENEW`。
+- 运行时核对家庭、中枢、地址、服务端证书和客户端证书。发现信息无法替换受信绑定。证书到期后停止使用原连接。外部签发方更新 `identity.json` 后，服务自动重新校验并重连。默认由外部续签。若已有签发授权，可改用可写的私有目录并设置 `MIJIA_MIPS_AUTO_RENEW=1`。服务启动时及每小时检查一次，仅在到期前三天起申请，失败后十五分钟重新检查。沿用个人版的 `issuer.json`，可使用绑定本中枢的 HA 续签适配器（host、port、hub_did、request_key、reply_key），或选择 direct 并提供独立获批的 `oauth.json`。极客版扫码无法代替签发授权。
 - 读取、事件和写入只走本地中枢。断线时恢复订阅，不补发写入，不转到云端或 Home Assistant。设备可达、订阅成功、实际收到事件、写入回执和设备状态变化是不同证据。一次超时无法判定设备永久不支持该能力。
 
 ## 可选的变量桥接
@@ -65,7 +65,7 @@ The previous Rust layout is supported. Use the independently verified [Xiaomi Ho
 
 Omit `controls` or use an empty array for read-only operation. Each write grant requires an exact string `did`, numeric `siid` and numeric `piid`. An action grant uses `aiid` and never grants property writes. [Manual controls](desktop.md#device-access) also require a supported model and `MIJIA_LOCAL_CONTROL=1`. The variable bridge remains restricted to bound properties. VRF units use a separate connection.
 
-Discovery cannot replace trusted bindings. Expiry ends the connection. An externally renewed `identity.json` is validated and reloaded automatically. This build does not issue or renew certificates and does not use the old `MIJIA_MIPS_AUTO_RENEW` setting. Reconnection restores subscriptions without replaying writes. No device operation falls back to Home Assistant or the cloud. Confirm device feedback separately from a write receipt or a subscription acknowledgement.
+Discovery cannot replace trusted bindings. Expiry ends the connection. An externally renewed `identity.json` is validated and reloaded automatically. For managed renewal, mount the private directory writable and set `MIJIA_MIPS_AUTO_RENEW=1`. Provide an existing renewal-only `issuer.json` for the paired HA adapter or an approved direct issuer with `oauth.json`. Checks run on startup and hourly, retrying after 15 minutes on errors. Issuance starts three days before expiry. Geek login alone cannot issue certificates. Reconnection restores subscriptions without replaying writes. No device operation falls back to Home Assistant or the cloud. Confirm device feedback separately from a write receipt or a subscription acknowledgement.
 
 ### Optional variable bridge
 

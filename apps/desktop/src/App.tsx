@@ -77,7 +77,17 @@ function loadHistory(): Thread[] {
           id: a.id,
           name: a.name,
           messages,
+          tokens: Number.isSafeInteger(a.tokens) && a.tokens > 0 ? a.tokens : undefined,
           provider: typeof a.provider === 'string' ? a.provider : undefined,
+          rate:
+            a.rate &&
+            ['tokens', 'requests'].includes(a.rate.name) &&
+            Number.isFinite(a.rate.remaining) &&
+            a.rate.remaining >= 0 &&
+            a.rate.remaining <= 100 &&
+            Number.isSafeInteger(a.rate.at)
+              ? a.rate
+              : undefined,
         }
         if (a.candidate)
           try {
@@ -157,7 +167,7 @@ function Workspace({
           selected:
             choice.selected?.id === choice.model &&
             typeof choice.selected?.name === 'string' &&
-            Array.isArray(choice.selected.efforts)
+            (Array.isArray(choice.selected.efforts) || Number.isFinite(choice.selected.contextWindow))
               ? choice.selected
               : undefined,
           options: choice.options,
@@ -305,6 +315,8 @@ function Workspace({
     setQuestion('')
     const status = { question: message, text: '', tools: [] as string[] }
     setProgress(status)
+    let rate: Thread['rate']
+    let tokens: number | undefined
     let all: ChatMessage[] = []
     let candidate = different ? undefined : thread.candidate
     let problem = ''
@@ -319,6 +331,12 @@ function Workspace({
         signal: flight.signal,
         allowReads: connected,
         allowDraft,
+        onRateLimit: (v) => {
+          rate = v
+        },
+        onUsage: (v) => {
+          tokens = v
+        },
         onMessages: (v) => {
           all = v
         },
@@ -341,6 +359,8 @@ function Workspace({
       store((prev) => [
         {
           id: target,
+          rate,
+          tokens,
           name: (!different && thread.name) || message.slice(0, 40),
           messages: all,
           candidate,
@@ -676,6 +696,12 @@ function Workspace({
                   allow((p) => ({ ...p, [id]: undefined }))
                   compare(false)
                 }}
+                changeModel={(next) =>
+                  applyModel(
+                    next,
+                    providerOf(next) === providerOf(config) && !!attached && shared[id] === attached,
+                  )
+                }
                 edit={() => show('model')}
                 stop={() => abort.current?.abort()}
                 attach={() => show('attach')}

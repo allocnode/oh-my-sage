@@ -30,6 +30,15 @@ try {
     assert.equal(report.execute, false)
     return report
   })
+  await page.exposeFunction('jointOffline', async ({ graphs, scenario }) => {
+    const files = ['graphs', 'scenario'].map((name) => resolve(output, name + '.json'))
+    await Promise.all([graphs, scenario].map((v, i) => writeFile(files[i], JSON.stringify(v))))
+    const report = JSON.parse(
+      execFileSync(cli, ['rules', 'simulate', ...files, '--json'], { encoding: 'utf8', windowsHide: true }),
+    )
+    assert.equal(report.execute, false)
+    return report
+  })
   await page.addInitScript(() => {
     window.isTauri = true
     window.__TAURI_INTERNALS__ = {
@@ -104,11 +113,21 @@ try {
         if (command === 'compare_rules') return window.compareOffline(args)
         if (command === 'service_status') return { mode: 'offline', connected: false, responsive: false }
         if (command === 'detect_agents') return { cli: false, agents: window.testAgents || [] }
+        if (command === 'assistant_quota')
+          return {
+            remaining: 72,
+            source: 'fixture',
+            windows: [
+              { name: '5h', remaining: 72 },
+              { name: '7d', remaining: 96 },
+            ],
+          }
         if (command === 'agent_models')
           return [
             {
               id: 'demo',
               name: 'Demo',
+              contextWindow: 128000,
               efforts: ['low', 'medium', 'high'],
               defaultEffort: 'medium',
               summary: true,
@@ -260,12 +279,31 @@ try {
       installed: true,
     }))
   })
-  await button('设置模型').click()
+  await button('助手').click()
+  await button('OpenCode').click()
+  await button('默认模型').click()
+  await page.getByRole('button', { name: /^Demo 128,000$/ }).click()
+  await button('剩余额度 72%').click()
+  await page.locator('.meter-tip').getByText('96%').waitFor()
+  await snap('quota')
+  await page.keyboard.press('Escape')
+  await page.locator('.quick-meter').last().click()
+  await page
+    .locator('.meter-tip')
+    .getByText(/128,000/)
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.quick-active').click()
+  await page.locator('.quick-track button').last().click()
+  assert.match(await page.locator('.quick-active').innerText(), /高/)
+  await page.keyboard.press('Escape')
+  await page.locator('.quick-pill').first().click()
+  await button('助手与 API 设置').click()
   await page.getByRole('dialog').waitFor()
   await button('Grok Build').click()
   await button('Codex').click()
   await button('选择模型').click()
-  await button('Demo').click()
+  await page.getByRole('button', { name: /^Demo 128,000$/ }).click()
   await page.getByText('更多参数', { exact: true }).click()
   await page.getByLabel('思考强度').selectOption('high')
   await snap('model')
@@ -423,6 +461,11 @@ try {
         properties: [{ ...lamp, name: 'on', dtype: 'bool', value: false, source: 'hub' }],
       },
     ]
+    devices.push({
+      did: 'fixture-night',
+      name: '小夜灯',
+      properties: [{ ...lamp, did: 'fixture-night', name: 'on', dtype: 'bool', value: false, source: 'hub' }],
+    })
     const graph = {
       id: 'entry',
       cfg: { id: 'entry', enable: true, userData: { name: '走廊灯延时关闭' } },
@@ -437,9 +480,29 @@ try {
         { id: 'off', type: 'deviceOutput', props: { ...lamp, value: false }, outputs: { output: [] } },
       ],
     }
+    const other = {
+      id: 'night',
+      cfg: { id: 'night', enable: true, userData: { name: '熄灯后打开小夜灯' } },
+      nodes: [
+        {
+          id: 'lightOn',
+          type: 'deviceInput',
+          props: { ...lamp, dtype: 'bool', operator: '=', v1: false },
+          outputs: { output: ['off.trigger'] },
+        },
+        {
+          id: 'off',
+          type: 'deviceOutput',
+          props: { ...lamp, did: 'fixture-night', value: true },
+          outputs: { output: [] },
+        },
+      ],
+    }
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === 'list_graphs')
-        return { graphs: [{ id: graph.id, name: graph.cfg.userData.name, enable: true }] }
+        return { graphs: [graph, other].map((g) => ({ id: g.id, name: g.cfg.userData.name, enable: true })) }
+      if (command === 'joint_rehearsal') return window.jointOffline(args)
+      if (command === 'get_graph' && args.id === other.id) return { graph: other }
       if (command === 'get_graph' && args.id === graph.id) return { graph }
       if (command === 'home_read' && ['mijia_get_device', 'mijia_get_properties'].includes(args.name))
         return { devices }
@@ -457,6 +520,17 @@ try {
   await button('刷新状态').click()
   await forecast.getByText('关闭走廊壁灯').waitFor()
   await snap('hub-rehearsal')
+  await button('联合预演').click()
+  await dialog.getByRole('checkbox', { name: '熄灯后打开小夜灯' }).check()
+  await dialog.getByRole('button', { name: /设置模拟场景/ }).click()
+  await button('开始预演').click()
+  await dialog.getByText('预计执行 · 2').waitFor()
+  assert.deepEqual(await dialog.locator('section > ol > li strong').allTextContents(), [
+    '走廊灯延时关闭',
+    '熄灯后打开小夜灯',
+  ])
+  await snap('joint')
+  await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 390, height: 540 })
   await button('模拟场景').click()
   await button('查看执行过程').click()

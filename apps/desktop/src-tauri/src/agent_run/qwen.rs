@@ -26,15 +26,25 @@ fn models(settings: &Value) -> Vec<ModelInfo> {
         .into_iter()
         .flatten()
         .filter(|row| row["realtimeOnly"] != true)
-        .filter_map(|row| row["id"].as_str());
-    let current = settings["model"]["name"].as_str();
+        .filter_map(|row| Some((row["id"].as_str()?, row)));
+    let current = settings["model"]["name"].as_str().map(|id| {
+        choices
+            .clone()
+            .find(|(key, _)| *key == id)
+            .unwrap_or((id, &settings["model"]))
+    });
     let mut seen = HashSet::new();
     current
         .into_iter()
         .chain(choices)
-        .filter(|id| !id.is_empty() && model_ok(id) && !id.contains("://") && seen.insert(*id))
+        .filter(|(id, _)| !id.is_empty() && model_ok(id) && !id.contains("://") && seen.insert(*id))
         .take(2048)
-        .map(|id| ModelInfo::named(id, &[]))
+        .map(|(id, row)| {
+            let mut item = ModelInfo::named(id, &[]);
+            item.limits(row);
+            item.limits(&row["generationConfig"]);
+            item
+        })
         .collect()
 }
 
@@ -77,13 +87,24 @@ fn arguments(model: &str) -> Reply<Vec<&str>> {
     Ok(args)
 }
 
-pub(super) async fn answer(path: &Path, cwd: &Path, model: &str, prompt: &str) -> Reply<String> {
+pub(super) async fn answer(
+    path: &Path,
+    cwd: &Path,
+    model: &str,
+    prompt: &str,
+    report: impl FnOnce(u64) + Send,
+) -> Reply<String> {
     let mut request = command(path, cwd, "qwen");
     if let Some(home) = qwen_home() {
         request.env("QWEN_HOME", home);
     }
     request.args(arguments(model)?);
-    parse(&run(request, prompt).await?)
+    let bytes = run(request, prompt).await?;
+    let text = parse(&bytes)?;
+    if let Some(count) = super::reported_usage(&bytes) {
+        report(count)
+    }
+    Ok(text)
 }
 
 fn parse(bytes: &[u8]) -> Reply<String> {

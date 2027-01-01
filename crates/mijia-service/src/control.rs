@@ -112,6 +112,10 @@ async fn resolve(inv: &Inventory, prefs: &Value, tokens: &[String]) -> Result<Ve
         .collect()
 }
 
+pub(crate) fn policy_limits(model: &str, port: &Value) -> Option<Value> {
+    policy::rule(model, port).map(policy::Rule::limits)
+}
+
 struct Routes<'a> {
     reader: Option<&'a dyn Reader>,
     local: HashMap<String, String>,
@@ -121,12 +125,22 @@ struct Routes<'a> {
 impl<'a> Routes<'a> {
     async fn load(inv: &Inventory, source: Option<&'a dyn Reader>) -> Self {
         let reader = source.filter(|r| paired(inv, *r));
+        let reply = match reader {
+            Some(r) => {
+                tokio::time::timeout(Duration::from_secs(8), r.fetch(json!({"op":"routes"})))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+            }
+            None => None,
+        };
+        Self::from_snapshot(reader, &reply.unwrap_or_default())
+    }
+
+    fn from_snapshot(reader: Option<&'a dyn Reader>, reply: &Value) -> Self {
         let mut local = HashMap::new();
         let mut transport = None;
-        if let Some(r) = reader
-            && let Ok(Ok(reply)) =
-                tokio::time::timeout(Duration::from_secs(8), r.fetch(json!({"op":"routes"}))).await
-            && reply["connected"] == true
+        if reply["connected"] == true
             && reply["hubTransport"] == "native_mips"
             && reply["providerError"] != true
             && let Some(devices) = reply["devices"].as_array()
@@ -161,9 +175,17 @@ impl<'a> Routes<'a> {
     }
 
     fn check(&self, device: &Value, address: &Address) -> std::result::Result<(), &'static str> {
-        if device["online"] != true {
+        self.check_route(device["online"] == true, self.matches(device), address)
+    }
+    fn check_route(
+        &self,
+        online: bool,
+        routed: bool,
+        address: &Address,
+    ) -> std::result::Result<(), &'static str> {
+        if !online {
             Err("device_offline_or_unknown")
-        } else if !self.matches(device) {
+        } else if !routed {
             Err("no_local_route")
         } else if !self.reader.is_some_and(|r| r.allows(address)) {
             Err("not_authorized")
@@ -175,6 +197,36 @@ impl<'a> Routes<'a> {
 
 /// Candidate ports are derived from the current specification. A local route
 /// and private grant establish eligibility, never evidence of a successful write.
+/// Reuse the exact same grant evaluation as preview, without a second hub request.
+pub fn annotate_evidence(
+    inv: &Inventory,
+    source: Option<&dyn Reader>,
+    snapshot: &Value,
+    result: &mut Value,
+) {
+    let routes = Routes::from_snapshot(source.filter(|r| paired(inv, *r)), snapshot);
+    for device in result["devices"].as_array_mut().into_iter().flatten() {
+        let did = device["did"].as_str().unwrap_or_default().to_owned();
+        let online = device["online"] == true;
+        let routed = routes.matches(device);
+        if let Some(report) = device.get_mut("evidence") {
+            for item in report["items"].as_array_mut().into_iter().flatten() {
+                if item.get("controlLimits").is_none() {
+                    continue;
+                }
+                if let Some(address) = Address::from_port(&did, item) {
+                    item["localControl"] = json!(
+                        routes
+                            .check_route(online, routed, &address)
+                            .err()
+                            .unwrap_or("authorized")
+                    );
+                }
+            }
+        }
+    }
+}
+
 pub async fn capabilities(
     inv: &Inventory,
     prefs: &Value,

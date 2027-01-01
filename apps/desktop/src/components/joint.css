@@ -1,0 +1,70 @@
+.joint,
+.joint fieldset,
+.joint section {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.joint-bar,
+.joint-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.joint-bar {
+  justify-content: space-between;
+}
+.joint-bar span,
+.joint time,
+.joint section p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.joint-pills button {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  max-width: 100%;
+}
+.joint-pills button[aria-pressed='true'] {
+  color: var(--green);
+  background: var(--mint);
+  border-color: transparent;
+}
+.joint-list {
+  max-height: min(44vh, 390px);
+  overflow: auto;
+}
+.joint-list label,
+.joint li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 11px 5px;
+}
+.joint-list label:hover {
+  background: var(--rail);
+}
+.joint-list input {
+  accent-color: var(--green);
+}
+.joint time {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.joint summary {
+  cursor: pointer;
+  color: var(--green);
+}
+.joint h3 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.joint section {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}

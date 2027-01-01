@@ -57,13 +57,15 @@ fn models(bytes: &[u8]) -> Reply<Vec<ModelInfo>> {
                 .as_str()
                 .filter(|s| efforts.iter().any(|v| v == s))
                 .map(str::to_owned);
-            Some(ModelInfo {
+            let mut item = ModelInfo {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 efforts,
                 default_effort,
                 ..Default::default()
-            })
+            };
+            item.limits(row);
+            Some(item)
         })
         .take(2048)
         .collect())
@@ -105,13 +107,19 @@ pub(super) async fn answer(
     model: &str,
     effort: Option<&str>,
     prompt: &str,
+    report: impl FnOnce(u64) + Send,
 ) -> Reply<String> {
     if prompt.chars().count() > 262_144 {
         return Err("stream_limit");
     }
     let mut cmd = command(path, cwd, "doubao");
     cmd.args(arguments(model, effort)?);
-    parse(&run(cmd, prompt).await?)
+    let bytes = run(cmd, prompt).await?;
+    let text = parse(&bytes)?;
+    if let Some(count) = super::reported_usage(&bytes) {
+        report(count)
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

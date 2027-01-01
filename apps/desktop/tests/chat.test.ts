@@ -499,3 +499,25 @@ test('local options reach the CLI and API defaults remain unset', async () => {
     reasoning_effort: 'low',
   })
 })
+test('custom API reports header rate and last real usage across fragmented SSE', async () => {
+  const onRateLimit = vi.fn()
+  const onUsage = vi.fn()
+  const rate = { name: 'tokens', remaining: 42.5, at: 1700000000000 }
+  invoke.mockImplementation(async (command, { channel }) => {
+    expect(command).toEqual('model_stream')
+    channel.onmessage(rate)
+    const events = [
+      { choices: [{ index: 0, delta: { content: '你好' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+      { usage: { prompt_tokens: 101, completion_tokens: 9 }, choices: [] },
+    ]
+    const input =
+      events.map((v) => 'data: ' + JSON.stringify(v) + '\r\n\r\n').join('') + 'data: [DONE]\r\n\r\n'
+    for (const b of new TextEncoder().encode(input)) channel.onmessage([b])
+    channel.onmessage([])
+  })
+  const events = await send({ onUsage, onRateLimit })
+  expect(events.at(-1)).toMatchObject({ message: '你好' })
+  expect(onUsage).toHaveBeenCalledWith(110)
+  expect(onRateLimit).toHaveBeenCalledWith(rate)
+})

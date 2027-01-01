@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::{sync::LazyLock, time::Duration};
 use tauri::State;
 
+#[path = "versions.rs"]
+pub(crate) mod versions;
 const UPDATE: &str = "editor_update";
 const FAILED: &str = "editor_rejected";
 const UNKNOWN: &str = "write_unknown";
@@ -566,7 +568,7 @@ pub async fn editor_call(
     if !known(&method) || params.to_string().len() > mijia_mcp::http::MAX_BODY {
         return Err(INVALID);
     }
-    dispatch(live, &method, params).await
+    versions::save(&app, live, &method, params).await
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! Use each CLI's supported non-interactive mode. The CLI performs its own
 //! authentication. The desktop only passes a prompt on stdin and receives a
 //! completed turn, never a shell command, provider token or MCP credential.
+#[path = "quota.rs"]
+pub(crate) mod quota;
 use crate::Reply;
 use serde_json::{Value, json};
 use std::{env, path::Path, process::Stdio};
@@ -15,6 +17,8 @@ mod acp;
 mod agy;
 #[path = "agent_run/codex.rs"]
 mod codex;
+#[path = "agent_run/context.rs"]
+mod context;
 #[path = "agent_run/copilot.rs"]
 mod copilot;
 #[path = "agent_run/doubao.rs"]
@@ -29,6 +33,11 @@ mod qwen;
 pub(crate) struct ModelInfo {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_window: Option<u64>,
+    catalog_estimate: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_context_window: Option<u64>,
     efforts: Vec<String>,
     default_effort: Option<String>,
     verbosity: bool,
@@ -36,7 +45,38 @@ pub(crate) struct ModelInfo {
     fast: bool,
 }
 
+// Compare only limits advertised by this provider. The same model may
+// have a different window when routed through another subscription.
+fn tokens(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+}
+
 impl ModelInfo {
+    fn limits(&mut self, row: &Value) {
+        self.context_window = [
+            &row["limit"]["context"],
+            &row["context_window"],
+            &row["contextWindow"],
+            &row["totalContextTokens"],
+            &row["capabilities"]["limits"]["max_context_window_tokens"],
+        ]
+        .into_iter()
+        .find_map(tokens)
+        .or(self.context_window);
+        self.max_context_window = row["contextWindows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(tokens)
+            .chain(tokens(&row["max_context_window"]))
+            .chain(tokens(&row["maxContextWindow"]))
+            .chain(self.max_context_window)
+            .chain(self.context_window)
+            .max();
+    }
+
     fn named(id: &str, levels: &[&str]) -> Self {
         Self {
             id: id.into(),
@@ -138,6 +178,13 @@ fn command(path: &Path, cwd: &Path, agent: &str) -> Command {
         }
     }
     match agent {
+        "opencode-catalog" => {
+            for key in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR"] {
+                if let Some(value) = env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+        }
         "grok" => {
             cmd.env("GROK_DISABLE_AUTOUPDATER", "1");
             for key in [
@@ -297,6 +344,7 @@ fn opencode_models(bytes: &[u8]) -> Reply<Vec<ModelInfo>> {
             continue;
         }
         let mut item = ModelInfo::named(&id, &[]);
+        item.limits(row);
         for level in row["variants"].as_array().into_iter().flatten() {
             if let Some(v) = level["id"].as_str()
                 && variant_ok(v)
@@ -321,11 +369,7 @@ async fn open_catalog(path: &Path, cwd: &Path) -> Reply<Vec<ModelInfo>> {
             )
             .finish();
         let mut api = command(path, cwd, "opencode-catalog");
-        for key in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR"] {
-            if let Some(value) = env::var_os(key) {
-                api.env(key, value);
-            }
-        }
+
         api.args(["api", "get", &format!("/api/model?{query}")]);
         if let Ok(Ok(bytes)) =
             tokio::time::timeout(std::time::Duration::from_secs(12), run(api, "")).await
@@ -365,6 +409,17 @@ fn grok_names(bytes: &[u8]) -> Reply<Vec<ModelInfo>> {
 }
 
 pub(super) async fn list_models(
+    path: &Path,
+    cwd: &Path,
+    agent: &str,
+    refresh: bool,
+) -> Reply<Vec<ModelInfo>> {
+    let mut rows = discover_models(path, cwd, agent, refresh).await?;
+    context::enrich(agent, &mut rows, refresh).await;
+    Ok(rows)
+}
+
+async fn discover_models(
     path: &Path,
     cwd: &Path,
     agent: &str,
@@ -495,6 +550,7 @@ pub(super) async fn answer(
     model: &str,
     prompt: &str,
     options: AgentOptions,
+    report: impl FnOnce(u64) + Send,
 ) -> Reply<String> {
     if prompt.len() > MAX_INPUT {
         return Err("stream_limit");
@@ -528,15 +584,20 @@ pub(super) async fn answer(
                 "json",
             ]);
         }
-        "dsh" => return dsh::answer(path, cwd, model, options.effort.as_deref(), prompt).await,
+        "dsh" => {
+            return dsh::answer(path, cwd, model, options.effort.as_deref(), prompt, report).await;
+        }
         "doubao" => {
-            return doubao::answer(path, cwd, model, options.effort.as_deref(), prompt).await;
+            return doubao::answer(path, cwd, model, options.effort.as_deref(), prompt, report)
+                .await;
         }
         "copilot" => {
             return copilot::answer(path, cwd, model, options.effort.as_deref(), prompt).await;
         }
-        "agy" => return agy::answer(path, cwd, model, options.effort.as_deref(), prompt).await,
-        "qwen" => return qwen::answer(path, cwd, model, prompt).await,
+        "agy" => {
+            return agy::answer(path, cwd, model, options.effort.as_deref(), prompt, report).await;
+        }
+        "qwen" => return qwen::answer(path, cwd, model, prompt, report).await,
         "codex" => {
             request.args([
                 "exec",
@@ -611,15 +672,61 @@ pub(super) async fn answer(
     } else if agent == "grok" {
         request.arg("-p");
     }
-    parse(agent, &run(request, prompt).await?)
+    let mut usage = None;
+    let answer = parse_response(agent, &run(request, prompt).await?, &mut usage)?;
+    if let Some(count) = usage {
+        report(count);
+    }
+    Ok(answer)
 }
 
+#[cfg(test)]
 fn parse(agent: &str, bytes: &[u8]) -> Reply<String> {
+    parse_response(agent, bytes, &mut None)
+}
+
+fn reported_usage(bytes: &[u8]) -> Option<u64> {
+    fn extract(v: &Value) -> Option<u64> {
+        let row = v.as_array().and_then(|a| a.last()).unwrap_or(v);
+        read_usage(row).or_else(|| read_usage(&row["result"]))
+    }
+    if let Ok(v) = serde_json::from_slice::<Value>(bytes) {
+        return extract(&v);
+    }
+    bytes
+        .split(|b| *b == b'\n')
+        .rev()
+        .filter(|line| !line.trim_ascii().is_empty())
+        .next()
+        .and_then(|line| serde_json::from_slice::<Value>(line).ok())
+        .and_then(|v| extract(&v))
+}
+fn read_usage(row: &Value) -> Option<u64> {
+    let usage = &row["usage"];
+    token_count(usage, "input_tokens", "output_tokens", &[])
+        .or_else(|| token_count(usage, "prompt_tokens", "completion_tokens", &[]))
+        .or_else(|| tokens(&row["usageMetadata"]["totalTokenCount"]))
+}
+fn token_count(usage: &Value, input: &str, output: &str, extra: &[&str]) -> Option<u64> {
+    if let Some(total) = tokens(&usage["total_tokens"]).or_else(|| tokens(&usage["total"])) {
+        return Some(total);
+    }
+    let base = usage[input]
+        .as_u64()?
+        .checked_add(usage[output].as_u64()?)?;
+    let count = extra.iter().try_fold(base, |n, pointer| {
+        n.checked_add(usage.pointer(pointer).and_then(Value::as_u64).unwrap_or(0))
+    })?;
+    (count > 0 && count <= 9_007_199_254_740_991).then_some(count)
+}
+
+fn parse_response(agent: &str, bytes: &[u8], usage: &mut Option<u64>) -> Reply<String> {
     if agent == "grok" {
         let v: Value = serde_json::from_slice(bytes).map_err(|_| FAILED)?;
         if v["is_error"] == true || !v["error"].is_null() {
             return Err(FAILED);
         }
+        *usage = token_count(&v["usage"], "input_tokens", "output_tokens", &[]);
         return v["text"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -637,6 +744,12 @@ fn parse(agent: &str, bytes: &[u8]) -> Reply<String> {
         {
             return Err(FAILED);
         }
+        *usage = token_count(
+            &v["usage"],
+            "input_tokens",
+            "output_tokens",
+            &["/cache_creation_input_tokens", "/cache_read_input_tokens"],
+        );
         return v["result"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -670,9 +783,21 @@ fn parse(agent: &str, bytes: &[u8]) -> Reply<String> {
                     _ => return Err(UNSAFE),
                 }
             }
-            ("codex", "turn.completed") => finished = true,
+            ("codex", "turn.completed") => {
+                // Codex includes cached input and reasoning in its input/output totals.
+                *usage = token_count(&row["usage"], "input_tokens", "output_tokens", &[]);
+                finished = true;
+            }
             ("opencode", "text") => message.push_str(row["part"]["text"].as_str().ok_or(FAILED)?),
-            ("opencode", "step_finish") if row["part"]["reason"] == "stop" => finished = true,
+            ("opencode", "step_finish") if row["part"]["reason"] == "stop" => {
+                *usage = token_count(
+                    &row["part"]["tokens"],
+                    "input",
+                    "output",
+                    &["/reasoning", "/cache/read", "/cache/write"],
+                );
+                finished = true;
+            }
             ("opencode", "tool_use") => return Err(UNSAFE),
             _ => return Err(FAILED),
         }
@@ -717,9 +842,12 @@ mod tests {
 
     #[test]
     fn catalog_and_variant_round_trip() {
-        let rows=opencode_models(br#"{"data":[{"id":"chat","providerID":"demo","variants":[{"id":"high"},{"id":"high"},{"id":"--invalid"}]},{"id":"legacy","providerID":"demo","enabled":false}]}"#).unwrap();
+        let rows=opencode_models(br#"{"data":[{"id":"chat","providerID":"demo","limit":{"context":1050000},"variants":[{"id":"high"},{"id":"high"},{"id":"--invalid"}]},{"id":"legacy","providerID":"demo","enabled":false}]}"#).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].efforts, ["high"]);
+        let serialized = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(serialized["contextWindow"], 1_050_000);
+        assert_eq!(serialized["maxContextWindow"], 1_050_000);
         let mut cmd = Command::new("opencode");
         let opts = AgentOptions {
             effort: Some("high".into()),
@@ -752,6 +880,25 @@ mod tests {
             ]
         );
         assert!(configure(&mut cmd, "claude", "opus", &opts).is_err());
+    }
+
+    #[test]
+    fn context_counts_do_not_double_count_cached_tokens() {
+        assert_eq!(
+            reported_usage(
+                b"{ }\n{\"event\":\"result\",\"result\":{\"usage\":{\"total_tokens\":938}}}\n"
+            ),
+            Some(938)
+        );
+        let mut usage = None;
+        let text = json!({"type":"item.completed","item":{"type":"agent_message","text":"ok"}});
+        let end = json!({"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":90,"output_tokens":20,"reasoning_output_tokens":5}});
+        parse_response("codex", format!("{text}\n{end}").as_bytes(), &mut usage).unwrap();
+        assert_eq!(usage, Some(120));
+        let text = json!({"type":"text","part":{"text":"ok"}});
+        let end = json!({"type":"step_finish","part":{"reason":"stop","tokens":{"input":10,"output":5,"reasoning":3,"cache":{"read":4,"write":1}}}});
+        parse_response("opencode", format!("{text}\n{end}").as_bytes(), &mut usage).unwrap();
+        assert_eq!(usage, Some(23));
     }
 
     #[test]

@@ -61,6 +61,7 @@ pub(super) async fn answer(
     model: &str,
     effort: Option<&str>,
     prompt: &str,
+    report: impl FnOnce(u64) + Send,
 ) -> Reply<String> {
     let config = overlay(model, effort)?;
     let mut check = command(path, cwd, "dsh");
@@ -86,7 +87,12 @@ pub(super) async fn answer(
             "--json",
             "-",
         ]);
-    parse(&run(cmd, prompt).await?)
+    let bytes = run(cmd, prompt).await?;
+    let text = parse(&bytes)?;
+    if let Some(count) = super::reported_usage(&bytes) {
+        report(count)
+    }
+    Ok(text)
 }
 
 fn parse(bytes: &[u8]) -> Reply<String> {

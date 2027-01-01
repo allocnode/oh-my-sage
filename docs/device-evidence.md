@@ -25,6 +25,8 @@ oh-my-sage-mcp --native rules scan exampleCamera --local --details
 oh-my-sage-mcp --native rules scan exampleCamera --verify --local
 ```
 
+扫描结果里，`nonstandardNativeItems` 统计通过原生卡片检查的非标准项目，`localControlCandidates` 统计可走本地控制的候选项。扫描不会操作设备。能读取状态不能证明能控制设备。
+
 ### 先选原生卡片
 
 `--verify` 包含明细。它按型号构造样例，在内存里校验查询、触发、赋值、设置和动作的参数。它不保存测试图，不会为了验证事件而按门铃。关闭电脑后仍要运行的规则，先看以下几项。

@@ -98,7 +98,7 @@ const endpoints = [
   ['千问 · Qwen', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
   ['豆包 · Ark', 'https://ark.cn-beijing.volces.com/api/v3'],
 ]
-const names: Record<string, string> = {
+export const names: Record<string, string> = {
   none: '关闭',
   off: '关闭',
   minimal: '最低',
@@ -153,7 +153,7 @@ function revealSettings({ currentTarget: details }: { currentTarget: HTMLDetails
 
 function ApiFields(props: Props) {
   const { config, change, t } = props
-  const setUrl = (baseURL: string) => change({ ...config, baseURL, apiKey: '' })
+  const setUrl = (baseURL: string) => change({ ...config, baseURL, apiKey: '', selected: undefined })
   return (
     <div className="agent-api">
       <div className="endpoint-presets">
@@ -198,7 +198,7 @@ function ApiFields(props: Props) {
           autoComplete="off"
           placeholder={t('手填或从列表选择', 'Type or choose a model')}
           maxLength={512}
-          onChange={(e) => change({ ...config, model: e.target.value })}
+          onChange={(e) => change({ ...config, model: e.target.value, selected: undefined })}
         />
       </label>
       {isTauri() && <ModelList {...props} />}
@@ -301,17 +301,17 @@ function ModelOptions({ config, change, t, model }: Props & { model: ModelInfo }
   )
 }
 
-function ModelList(props: Props) {
+export function ModelList(props: Props & { compact?: boolean }) {
   const { config, change, t } = props
   const { agent, baseURL, apiKey } = config
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(!!props.compact)
   const [models, setModels] = useState<ModelInfo[]>()
   const [attempt, reload] = useState(0)
   const [query, search] = useState('')
   const picker = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     setModels(undefined)
-    setOpen(false)
+    setOpen(!!props.compact)
     reload(0)
   }, [baseURL, apiKey])
   useEffect(() => {
@@ -343,10 +343,10 @@ function ModelList(props: Props) {
       change({
         ...config,
         model: id,
-        selected: item?.efforts ? item : undefined,
+        selected: item?.efforts || item?.contextWindow ? item : undefined,
         options: id === config.model ? config.options : undefined,
       })
-    } else if (id) change({ ...config, model: id })
+    } else if (id) change({ ...config, model: id, selected: item })
     setOpen(false)
     search('')
     picker.current?.focus()
@@ -359,21 +359,27 @@ function ModelList(props: Props) {
   const refreshLabel = t('刷新模型列表', 'Refresh models')
   return (
     <div className="agent-model">
-      {agent && <span className="agent-label">{t('对话模型', 'Model')}</span>}
-      <button
-        type="button"
-        ref={picker}
-        className="agent-picker"
-        aria-expanded={open}
-        aria-label={agent ? t('选择模型', 'Choose model') : label}
-        onClick={() => {
-          setOpen(!open)
-          search('')
-        }}
-      >
-        <span title={config.model || label}>{agent ? current?.name || config.model || label : label}</span>
-        <ChevronDown size={15} />
-      </button>
+      {!props.compact && (
+        <>
+          {agent && <span className="agent-label">{t('对话模型', 'Model')}</span>}
+          <button
+            type="button"
+            ref={picker}
+            className="agent-picker"
+            aria-expanded={open}
+            aria-label={agent ? t('选择模型', 'Choose model') : label}
+            onClick={() => {
+              setOpen(!open)
+              search('')
+            }}
+          >
+            <span title={config.model || label}>
+              {agent ? current?.name || config.model || label : label}
+            </span>
+            <ChevronDown size={15} />
+          </button>
+        </>
+      )}
       {open && (
         <div className="agent-pop">
           <div className="agent-search">
@@ -423,6 +429,12 @@ function ModelList(props: Props) {
                 onClick={() => pick(item)}
               >
                 <span>{item.name}</span>
+                {item.contextWindow && (
+                  <small title={t('上下文窗口', 'Context window')}>
+                    {item.catalogEstimate ? t('约 ', '~') : ''}
+                    {item.contextWindow.toLocaleString()}
+                  </small>
+                )}
                 {item.id === config.model && <Check size={14} />}
               </button>
             ))}
@@ -446,7 +458,7 @@ function ModelList(props: Props) {
           </div>
         </div>
       )}
-      {manual && (
+      {!props.compact && manual && (
         <p className="subtle">
           {agent === 'qwen'
             ? t(
@@ -459,7 +471,7 @@ function ModelList(props: Props) {
               )}
         </p>
       )}
-      {agent && current && !open && <ModelOptions {...props} model={current} />}
+      {!props.compact && agent && current && !open && <ModelOptions {...props} model={current} />}
     </div>
   )
 }

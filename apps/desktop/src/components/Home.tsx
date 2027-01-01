@@ -29,6 +29,9 @@ import {
   type Supports,
 } from '@/lib/home'
 import { Camera, Climate, Controls, Preferences, Review } from './HomeControls'
+import { HistoryReport, Trace, Period } from './Diagnostics'
+import { nameFor } from '@/lib/rehearsalText'
+import { issueName } from '@/lib/diagnosis'
 import './home.css'
 
 type Props = { t: Text; has: Supports }
@@ -119,32 +122,24 @@ function Read({
   )
 }
 
-function Values({ t, data, history = false }: { t: Text; data: Data; history?: boolean }) {
+function Values({ t, data }: { t: Text; data: Data }) {
   const devices = rows(data.devices)
-  const points = history ? rows(data.readings).reverse() : devices.flatMap((d) => rows(d.properties))
+  const points = devices.flatMap((d) => rows(d.properties))
   return (
     <>
       {devices.map((d, i) =>
         d.error ? (
           <p className="warning" key={i}>
-            {text(d.error)}
+            {issueName(d.error, t)}
           </p>
         ) : null,
-      )}
-      {history && (
-        <p className="subtle">
-          {t(
-            '仅含本地已采集的数据。空白时段不代表设备关机。',
-            'Local samples only. Gaps do not imply the device was off.',
-          )}
-        </p>
       )}
       <Table
         t={t}
         headers={[t('属性', 'Property'), t('读数', 'Value'), t('来源', 'Source'), t('时间', 'Time')]}
         items={points.map((p) => [
-          [text(p.name), property(p)].filter(Boolean).join(' · '),
-          reading(p, t),
+          [nameFor(p, t), property(p)].filter(Boolean).join(' · '),
+          p.error ? issueName(p.error, t) : reading(p, t),
           route(p.source, t),
           timestamp(p.observedAt ?? p.readAt, t),
         ])}
@@ -156,28 +151,9 @@ function History({ did, t }: { did: string; t: Text }) {
   const [minutes, period] = useState(1440)
   return (
     <>
-      <div className="home-tabs">
-        {[
-          [60, t('1 小时', 'Hour')],
-          [1440, t('24 小时', 'Day')],
-          [10080, t('7 天', 'Week')],
-        ].map(([m, label]) => (
-          <button key={m} aria-pressed={m === minutes} onClick={() => period(Number(m))}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Period t={t} minutes={minutes} change={period} />
       <Read name="get_history" args={{ did, minutes, limit: 500 }} t={t}>
-        {(v) => (
-          <>
-            {v.truncated === true && (
-              <p className="warning">
-                {t('仅显示最近的 500 条样本。', 'Only the latest 500 samples are shown.')}
-              </p>
-            )}
-            <Values data={v} t={t} history />
-          </>
-        )}
+        {(v) => <HistoryReport data={v} t={t} />}
       </Read>
     </>
   )
@@ -301,7 +277,13 @@ function Health({ t, data }: { t: Text; data: Data }) {
         headers={[t('设备', 'Device'), t('状态', 'Status'), t('相关规则', 'Related rules')]}
         items={rows(data.devices).map((d) => [
           text(d.name) || text(d.did),
-          [text(d.status), ...(Array.isArray(d.issues) ? d.issues.map(text) : [])].join(' '),
+          Array.from(
+            new Set(
+              [d.status, ...(Array.isArray(d.issues) ? d.issues : [])]
+                .filter(Boolean)
+                .map((code) => issueName(code, t)),
+            ),
+          ).join(' · '),
           rows(d.graphs)
             .map((r) => text(r.name) || text(r.id))
             .join(', '),
@@ -314,7 +296,7 @@ function Health({ t, data }: { t: Text; data: Data }) {
           items={rows(data.graphs).map((g) => [
             text(g.name) || text(g.id),
             rows(g.issues)
-              .map((r) => text(r.type))
+              .map((r) => issueName(r.type, t))
               .join(', '),
           ])}
         />
@@ -337,6 +319,75 @@ function Health({ t, data }: { t: Text; data: Data }) {
     </>
   )
 }
+export function LocalStatus({ data, t }: { data: Data; t: Text }) {
+  const hub = object(data.nativeHub)
+  const when = (stamp: unknown) =>
+    typeof stamp === 'number' && stamp > 0 ? timestamp(stamp < 1e12 ? stamp * 1000 : stamp, t) : '—'
+  const phases: Record<string, string> = {
+    standby: t('已开启', 'Enabled'),
+    due: t('进入续签期', 'Due'),
+    renewed: t('已续签', 'Renewed'),
+    renewal_failed: t('续签失败，稍后自动重试', 'Failed, retry scheduled'),
+    off: t('未开启', 'Off'),
+    checking: t('检查中', 'Checking'),
+  }
+  const provider =
+    hub.renewalProvider === 'ha_adapter'
+      ? t('经 Home Assistant 续签', 'Via Home Assistant')
+      : hub.renewalProvider === 'direct'
+        ? t('独立续签', 'Direct issuer')
+        : ''
+  const phase = text(hub.renewal)
+  return (
+    <>
+      <div className="home-row">
+        <strong>{t('本地中枢', 'Local hub')}</strong>
+        <span>
+          {data.hubConnected === true
+            ? t('已连接', 'Connected')
+            : data.hubConnected === false
+              ? t('未连接', 'Disconnected')
+              : t('未上报', 'Unknown')}
+        </span>
+      </div>
+      {data.vrfTransport === 'native_miio' && (
+        <div className="home-row">
+          <strong>{t('中央空调', 'Central AC')}</strong>
+          <span>{t('已配置 VRF 二级网关直连', 'Direct VRF route configured')}</span>
+        </div>
+      )}
+      {!!Object.keys(hub).length && (
+        <>
+          <div className="home-row">
+            <strong>{t('中枢证书有效期至', 'Certificate expires')}</strong>
+            <span>{when(hub.certificateExpiresAt)}</span>
+          </div>
+          <div className="home-row">
+            <strong>{t('自动续签', 'Auto renewal')}</strong>
+            <span>
+              {[provider, Object.hasOwn(phases, phase) ? phases[phase] : t('暂无状态', 'Unknown')]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </div>
+          {hub.nextRenewalCheckAt != null && (
+            <small>
+              {t('下次检查 ', 'Next check ')}
+              {when(hub.nextRenewalCheckAt)}
+            </small>
+          )}
+          {typeof hub.expectedSubscriptions === 'number' && (
+            <div className="home-row">
+              <strong>{t('已订阅设备信号', 'Signal subscriptions')}</strong>
+              {text(hub.signalSubscriptions)} / {text(hub.expectedSubscriptions)}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
 function Overview({ name, data, t, filter }: { name: Panel; data: Data; t: Text; filter: Filter }) {
   if (name === 'device_preferences') {
     const prefs = Object.entries(object(data.devices))
@@ -407,6 +458,7 @@ function Overview({ name, data, t, filter }: { name: Panel; data: Data; t: Text;
   if (name === 'health_check') return <Health data={data} t={t} />
   return (
     <>
+      <LocalStatus data={data} t={t} />
       <p>
         {t('可直读', 'Direct reads')} {text(data.localReadDevices)} · {t('支持推送', 'Event sources')}{' '}
         {text(data.localPushDevices)}
@@ -427,43 +479,6 @@ function Overview({ name, data, t, filter }: { name: Panel; data: Data; t: Text;
           d.hubRead === true ? '✓' : '—',
           d.hubPush === true ? '✓' : '—',
           route(d.route, t),
-        ])}
-      />
-    </>
-  )
-}
-function Trace({ t, data }: { t: Text; data: Data }) {
-  const history = object(data.history),
-    current = object(data.current)
-  return (
-    <>
-      <p>
-        {t('最近 1 小时的日志', 'Last hour of logs')} · {text(history.total) || '—'}
-      </p>
-      <Table
-        t={t}
-        headers={[t('时间', 'Time'), t('卡片', 'Card'), t('事件', 'Event')]}
-        items={rows(history.events).map((row) => [
-          timestamp(row.at, t),
-          text(row.nodeId) || [text(row.fromNode), text(row.toNode)].filter(Boolean).join(' → '),
-          text(row.kind),
-        ])}
-      />
-      <p>{t('当前条件', 'Current conditions')}</p>
-      <p className="subtle">
-        {t('当前状态不能解释过去的触发原因。', 'Current values do not establish why an automation ran.')}
-      </p>
-      <Table
-        t={t}
-        headers={[t('卡片', 'Card'), t('状态', 'State'), t('依据', 'Evidence')]}
-        items={rows(current.conditions).map((r) => [
-          text(r.nodeId),
-          typeof r.met === 'boolean'
-            ? r.met
-              ? t('满足', 'Met')
-              : t('不满足', 'Unmet')
-            : text(r.status ?? r.result) || t('未知', 'Unknown'),
-          text(r.reason ?? r.basis),
         ])}
       />
     </>
@@ -594,11 +609,7 @@ export function HomeSheet({ t, has, close, device: d, rule, panel, children, fil
                 )}
               </Read>
             )}
-            {tab === 'trace' && (
-              <Read t={t} name={tab} args={{ id: rule?.id, minutes: 60, allowHa: false }}>
-                {(v) => <Trace t={t} data={v} />}
-              </Read>
-            )}
+            {tab === 'trace' && rule && <Trace t={t} rule={rule} />}
             {tab === 'control_capabilities' && d && (
               <Read t={t} name={tab} args={{ device: did }}>
                 {(v) => <Controls t={t} device={d} data={v} preview={has('control') ? preview : undefined} />}

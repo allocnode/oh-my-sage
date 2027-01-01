@@ -1,0 +1,50 @@
+.rule-review,
+.rule-review-item {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rule-review-item {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  gap: 8px;
+}
+.rule-review-item[data-severity='high'] {
+  border-left: 3px solid #d49236;
+}
+.rule-review-item > [data-slot='button'] {
+  justify-self: start;
+}
+.rule-links {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rule-links strong {
+  margin-right: auto;
+}
+.rule-links button {
+  background: var(--mint);
+  color: var(--green);
+  padding: 4px 10px;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.rule-links button:disabled {
+  cursor: default;
+}
+@media (max-width: 700px) {
+  .rule-line:has(> .rule-history) {
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+  }
+  .rule-line:has(> .rule-history) > .row-link {
+    flex: 1 0 100%;
+  }
+}

@@ -76,6 +76,8 @@ fn detail(item: &Value) -> Value {
             "reasons",
             "cards",
             "unconfirmedCards",
+            "localControl",
+            "controlLimits",
         ],
     );
     fields.extend(pick(&item["spec"], &["access", "format", "unit"]));

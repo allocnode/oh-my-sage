@@ -130,6 +130,9 @@ impl Reader for Local {
                     } else {
                         json!({"connected":false,"devices":[],"subscriptions":0})
                     };
+                    if let Some(mips) = &self.mips {
+                        reply["nativeHub"] = mips.route_info(&reply);
+                    }
                     reply["hubTransport"] = json!(if self.mips.is_some() {
                         "native_mips"
                     } else {
@@ -198,9 +201,10 @@ pub(crate) fn configure(
             "The Geek bridge requires MIJIA_MIPS_IDENTITY_DIR",
         ));
     }
+    let renew = env("MIJIA_MIPS_AUTO_RENEW").as_deref() == Some("1");
     let mips = dir
         .map(|dir| {
-            Central::load(Path::new(&dir), trusted).map_err(|_| {
+            Central::load(Path::new(&dir), trusted).map(|hub| hub.with_auto_renew(renew)).map_err(|_| {
                 msg(
                     "无法读取安全的 MIPS 目录或 hub.json 与可信中枢不匹配",
                     "invalid private MIPS directory or hub.json does not match the trusted gateway",

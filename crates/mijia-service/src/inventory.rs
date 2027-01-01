@@ -537,6 +537,17 @@ pub(crate) fn device_information(service: &Value) -> bool {
 }
 
 fn add_names(entry: &mut Value, service: &Value, item: &Value, kind: &str) {
+    // A vendor extension may reuse a standard short name. Keep provenance
+    // when projecting these controls into the normalized model.
+    if let (
+        Some(("miot-spec-v2", "light" | "speaker" | "play-control")),
+        Some(("miot-spec-v2", _)),
+    ) = (
+        urn_parts(&service["type"], "service"),
+        urn_parts(&item["type"], kind),
+    ) {
+        entry["standardControl"] = json!(true);
+    }
     if let Some((_, short)) = urn_parts(&service["type"], "service") {
         entry["serviceName"] = json!(short);
     }

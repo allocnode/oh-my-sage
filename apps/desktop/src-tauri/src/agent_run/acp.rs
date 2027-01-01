@@ -59,6 +59,8 @@ fn models(items: &[Value], selected: &Value) -> Vec<ModelInfo> {
         {
             item.name = name.into();
         }
+        item.limits(model);
+        item.limits(&model["_meta"]);
         efforts(&mut item, &model["_meta"]);
         rows.push(item);
     }
@@ -217,6 +219,7 @@ mod tests {
         let state = json!({"currentModelId":"demo","availableModels":[
             {"modelId":"auto","name":"Default"},
             {"modelId":"demo","name":"Example","_meta":{
+                "totalContextTokens":300000,"contextWindows":[300000,1000000,-1,0,null],
                 "supportsReasoningEffort":true,"reasoningEffort":"high",
                 "reasoningEfforts":["low",{"id":"deep","value":"high"},"low","--bad"]}},
             {"modelId":"demo"},{"modelId":"--flag"}
@@ -232,6 +235,9 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, "demo");
+        assert_eq!(rows[0].context_window, Some(300_000));
+        assert_eq!(rows[0].max_context_window, Some(1_000_000));
+        assert!(rows[1].context_window.is_none());
         assert_eq!(rows[0].efforts, ["low", "deep"]);
         assert_eq!(rows[0].default_effort.as_deref(), Some("deep"));
         assert!(rows[1].efforts.is_empty());

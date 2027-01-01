@@ -40,6 +40,11 @@ async fn simulate_rule(graph: Value, scenario: Value) -> Reply<Value> {
 }
 
 #[tauri::command]
+async fn joint_rehearsal(graphs: Vec<Value>, scenario: Value) -> Reply<Value> {
+    rehearse(move || mijia_rules::simulation::joint(graphs, scenario)).await
+}
+
+#[tauri::command]
 async fn compare_rules(before: Value, after: Value, scenario: Value) -> Reply<Value> {
     rehearse(move || mijia_service::simulation::compare(&before, &after, &scenario)).await
 }
@@ -76,6 +81,9 @@ fn main() {
             onboard::connect_configured,
             service::disconnect_service,
             service::editor::editor_call,
+            service::editor::versions::rule_versions,
+            service::editor::versions::restore_rule,
+            service::editor::versions::rule_conflicts,
             studio::products::product_profiles,
             service::list_graphs,
             service::get_graph,
@@ -88,6 +96,7 @@ fn main() {
             agents::detect_agents,
             agents::agent_stream,
             agents::agent_models,
+            agents::run::quota::assistant_quota,
             nas::nas_fingerprint,
             nas::nas_probe,
             nas::nas_install,
@@ -118,6 +127,7 @@ fn main() {
             model::cancel_stream,
             service::agent_read,
             simulate_rule,
+            joint_rehearsal,
             compare_rules,
         ])
         .build(tauri::generate_context!())
