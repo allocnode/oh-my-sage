@@ -156,10 +156,14 @@ pub(crate) struct Configured {
     pub hub: Arc<Local>,
     pub reader: Arc<dyn Reader>,
     bindings: Option<Vec<Binding>>,
+    pub automation: Option<(String, String)>,
 }
 
 impl Configured {
     pub fn start(self, operations: Arc<Operations>) {
+        if self.automation.is_some() {
+            tokio::spawn(operations.clone().watch_automation());
+        }
         tokio::spawn(operations.clone().watch_properties());
         if let Some(bindings) = self.bindings {
             tokio::spawn(operations.run_bridge(bindings));
@@ -252,6 +256,9 @@ pub(crate) fn configure(
         reader: hub.clone(),
         hub,
         bindings,
+        automation: env("MIJIA_AUTOMATION_FILE")
+            .filter(|p| !p.is_empty())
+            .map(|p| (p, trusted.to_owned())),
     }))
 }
 

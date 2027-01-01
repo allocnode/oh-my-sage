@@ -2120,10 +2120,50 @@
     {
       "name": "mijia_climate",
       "title": "本地多联机控制",
-      "description": "通过已配对的 VRF 二级网关直读空调内机。只传 device 查询。控制需要 device、property 和 value，或仅传 steps 组合已绑定内机，默认预览。仅在用户明确要求时 execute=true。禁止推断自动模式，不回退小米云。",
+      "description": "通过已配对的 VRF 二级网关直读空调内机。只传 device 查询。控制需要 device、property 和 value，或仅传 steps 组合已绑定内机，默认预览。仅在用户明确要求时 execute=true。禁止推断自动模式，不回退小米云。通过 automation.op 查看联动状态、预演或排查冲突。暂停、恢复和确认故障需单独指定规则或内机并传 execute=true。",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "automation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "simulate",
+                  "conflicts",
+                  "lint",
+                  "explain",
+                  "pause",
+                  "resume",
+                  "acknowledge"
+                ]
+              },
+              "rule": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "snapshot": {
+                "type": "object"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 128
+              }
+            }
+          },
           "device": {
             "type": "string",
             "minLength": 1,

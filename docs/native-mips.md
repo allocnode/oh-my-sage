@@ -76,3 +76,32 @@ The [example above](#可选的变量桥接) uses two rule-local numbers initiali
 The fixed `value` must be numeric or boolean. Optional feedback `1` requires an accepted receipt and an independent matching readback. A value of `-1` means unconfirmed. Errors, packet loss or a superseding request can leave earlier feedback unchanged. Existing requests at startup or reconnect and requests older than 30 seconds are skipped.
 
 For incoming reports omit `value` and `feedback`. Use `piid` for numbers and booleans (0 or 1), or `eiid` for event timestamps. Reserve a distinct rule-local slot per binding. Never bind a property in both directions. Several notifications between polls can collapse into one.
+
+## 从个人版迁移本地联动（0.9.3）
+
+已有配置沿用原来的设备编号、授权和私有路径。更新桌面程序不会更新 NAS 服务。
+
+- **中央空调**。沿用 `MIJIA_VRF_FILE`、`MIJIA_AUTOMATION_FILE` 和 `MIJIA_LOCAL_CONTROL`。后者为 1 且策略模式为 execute 时才实际控制。局域网直连不经过 HA。极客版触发还需要有效的极客版会话。
+- **极客版卡片**。打开预设绑定的那条规则，在「设备卡片」里选空调预设并连线。写回的是米家原有的数字变量赋值卡片。桌面端显示设备和动作，NAS 负责执行。未绑定的规则、带动态参数的预设不会列在快捷选择里。动态参数仍由原规则赋值。
+- **摄像机**。保留中枢上的原生动作。3 Pro 的 `MIJIA_CAMERA_DID` 与 `MIJIA_CAMERA_CREDENTIALS` 可继续使用，后者也可写作 `MIJIA_CAMERA_FILE`。设 `MIJIA_CAMERA_CALIBRATION=规则ID@04:01,16:00`，东八区每天两个时间窗口，以已启用规则的局部数字变量 `cameraCalAt = now()` 为准。开启本地控制后才可校准，错过不补发。其他摄像机的原生定时规则无需搬到服务里。
+- **温湿度计**。中枢上报优先。带蓝牙的电脑可用[本地被动接收器](../deploy/ble/README.md)独立采集和比较数据。
+- **续签**。沿用 `MIJIA_MIPS_IDENTITY_DIR` 和 `MIJIA_MIPS_AUTO_RENEW=1`。保留现有 issuer.json 时，可将待检查的独立签发配置放在同目录 issuer.direct.json，配合 oauth.json 在设备页查看检查结果。检查不会替换当前签发方式，也无法证明小米已经批准签发。
+
+### 空调预设示例
+
+先在已保存的极客版规则中创建局部数字变量 `acRequestedAt`，初值 0。将下面内容作为私有策略文件，替换中枢 ID、规则 ID 和内机名。通过 `mijia_climate` 查询内机的 deviceKey，在每一步补上相同的 deviceKey 后再切到 execute。
+
+```json
+{
+  "hub_did": "12345",
+  "mode": "preview",
+  "presets": [{"id":"cool","steps":[
+    {"device":"客厅空调","property":"mode","value":0},
+    {"device":"客厅空调","property":"temperature","value":26},
+    {"device":"客厅空调","property":"power","value":true}
+  ]}],
+  "rules": [{"id":"living","preset":"cool","trigger":{"graph":"1234567890123","variable":"acRequestedAt"}}]
+}
+```
+
+用 `mijia_climate` 传入 `{"automation":{"op":"status"}}` 查看运行状态。也可以用 lint、simulate、conflicts 或 explain 检查策略。pause、resume、acknowledge 需要提供 rule 或 device，并在外层传 execute=true。

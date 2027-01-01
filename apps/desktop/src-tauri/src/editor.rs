@@ -66,7 +66,15 @@ fn devices(mut raw: Value) -> Reply<Value> {
         }
     }
     studio::products::observe(rows.values());
-    Ok(json!({"devList":raw["devList"].take()}))
+    let mut result = json!({"devList":raw["devList"].take()});
+    if raw["automation"].is_object() {
+        let mut cards = serde_json::Map::new();
+        for key in ["mode", "rules", "presets"] {
+            cards.insert(key.to_string(), raw["automation"][key].take());
+        }
+        result["automation"] = Value::Object(cards);
+    }
+    Ok(result)
 }
 
 async fn editor(session: &Session, method: &str, params: &Value) -> Reply<Value> {
@@ -731,6 +739,14 @@ mod tests {
         assert!(rows["c"]["urn"].is_null());
     }
 
+    #[test]
+    fn bound_presets_survive_directory_filtering() {
+        let input = json!({"devList":{},"automation":{"rules":[{"graph":"abc","variable":"run"}],"mode":"preview","presets":[{"id":"night"}],"ignored":true}});
+        let value = super::super::library_rows(devices(input).unwrap()).unwrap();
+        assert_eq!(value["automation"]["rules"][0]["variable"], "run");
+        assert_eq!(value["automation"]["presets"][0]["id"], "night");
+        assert!(value["automation"].get("ignored").is_none());
+    }
     #[test]
     fn editor_does_not_expose_other_hub_or_agent_methods() {
         for method in [

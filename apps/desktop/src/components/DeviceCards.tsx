@@ -3,7 +3,8 @@ import { Sheet } from './Fields'
 import { Button } from './ui/button'
 import { native } from '@/lib/native'
 import { evidenceFrom, type Device, type Evidence, type Text } from '@/lib/model'
-import { rows, text } from '@/lib/home'
+import { climateLabels } from './HomeControls'
+import { object, rows, text, type Data } from '@/lib/home'
 
 const roles = {
   deviceInput: ['触发', 'Trigger'],
@@ -19,15 +20,45 @@ export function cardRole(id: string, t: Text) {
 export function portId(e: Evidence) {
   return e.siid + '/' + (e.piid ?? e.eiid ?? e.aiid)
 }
+export function climateCards(data: Data, graph: string, t: Text) {
+  const policy = object(data.automation)
+  const { format } = climateLabels(t)
+  const presets = rows(policy.presets)
+  return rows(policy.rules).flatMap((rule) => {
+    if (!graph || rule.graph !== graph || !text(rule.variable) || rule.parameterized) return []
+    const preset = presets.find((p) => p.id === rule.preset)
+    const units = new Map<string, string[]>()
+    for (const step of rows(preset?.actions)) {
+      const device = text(step.device)
+      if (!units.has(device)) units.set(device, [])
+      units.get(device)!.push(format(text(step.property), step.value))
+    }
+    if (!units.size) return []
+    const label = Array.from(units, ([name, values]) => [name, ...values].join(' · ')).join(' / ')
+    return [
+      {
+        label,
+        variable: text(rule.variable),
+        ready: preset?.ready === true,
+        preview: policy.mode !== 'execute',
+      },
+    ]
+  })
+}
 export function DeviceCards({
+  graph,
+  insertPreset,
   t,
   close,
   add,
 }: {
   t: Text
   close: () => void
+  graph: string
+  insertPreset: (variable: string, label: string) => void
   add: (did: string, role: string, port: Evidence) => void
 }) {
+  const [climate, setClimate] = useState<Data>({})
   const [devices, list] = useState<Device[]>()
   const [did, pick] = useState('')
   const [query, search] = useState('')
@@ -42,7 +73,7 @@ export function DeviceCards({
       native
         .devices()
         .then((v) => {
-          if (live) list(v.devices)
+          if (live) {list(v.devices);setClimate(v)}
         })
         .catch(() => {
           if (live) fail(true)
@@ -77,6 +108,9 @@ export function DeviceCards({
   }, [did, attempt])
   const found = devices?.filter((d) =>
     [d.name, d.roomName, d.modelName, d.did].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const presets = climateCards(climate, graph, t).filter((c) =>
+    c.label.toLowerCase().includes(query.trim().toLowerCase()),
   )
   const device = devices?.find((d) => d.did === did)
   return (
@@ -114,6 +148,24 @@ export function DeviceCards({
             onChange={(e) => search(e.target.value)}
           />
         )}
+        {!did &&
+          presets.map((c) => (
+            <button
+              className="home-row"
+              key={c.variable}
+              disabled={!c.ready}
+              onClick={() => insertPreset(c.variable, c.label)}
+            >
+              <b>{c.label}</b>
+              <small>
+                {!c.ready
+                  ? t('空调暂不可用', 'AC unavailable')
+                  : c.preview
+                    ? t('仅预演', 'Preview only')
+                    : t('通过家庭服务执行', 'Via home service')}
+              </small>
+            </button>
+          ))}
         {error ? (
           <Button variant="outline" onClick={() => retry(attempt + 1)}>
             {t('读取失败，重新获取', 'Retry loading')}
@@ -121,7 +173,7 @@ export function DeviceCards({
         ) : !did ? (
           !found ? (
             t('正在读取设备…', 'Loading devices…')
-          ) : found.length ? (
+          ) : found.length || presets.length ? (
             found.map((d) => (
               <button
                 key={d.did}

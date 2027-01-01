@@ -6,7 +6,7 @@ export LC_ALL=C
 PATH="${PATH:-/usr/bin:/bin}:/usr/local/bin:/usr/sbin:/usr/local/sbin:/var/packages/ContainerManager/target/usr/bin"
 export PATH
 fail() { printf 'SAGE_ERROR %s\n' "$1"; exit 1; }
-image='ghcr.io/allocnode/oh-my-sage:0.9.2'
+image='ghcr.io/allocnode/oh-my-sage:0.9.3'
 command -v docker >/dev/null 2>&1 || fail nas_no_docker
 unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME
 # Do not act on a remote Docker context configured on the SSH host.

@@ -603,7 +603,11 @@ fn library_rows(value: Value) -> Reply<Value> {
         }
         items.push(Value::Object(row));
     }
-    Ok(json!({"count":items.len(),"devices":items}))
+    let mut directory = json!({"count":items.len(),"devices":items});
+    if value["automation"].is_object() {
+        directory["automation"] = value["automation"].clone();
+    }
+    Ok(directory)
 }
 
 #[tauri::command]

@@ -1,10 +1,15 @@
 //! Tool implementations shared by stdio and HTTP with injected adapters.
 use mijia_rules::language::msg;
 use mijia_rules::localized_format;
+mod automation;
+pub use automation::lint_automation;
 mod devices;
 mod display;
 mod editor;
+mod observe;
+mod schedule;
 mod standby;
+pub use mijia_rules::GraphId;
 use mijia_service::{
     commit::camera::Camera,
     telemetry::{Reader, Telemetry},
@@ -14,10 +19,7 @@ pub use local::{Binding, LocalHub};
 mod read;
 mod write;
 
-use mijia_rules::{
-    GraphId,
-    text::{self, Context},
-};
+use mijia_rules::text::{self, Context};
 use mijia_service::{
     Error, Result,
     commit::Coordinator,
@@ -50,6 +52,7 @@ pub struct Operations {
     models: Arc<dyn Models>,
     state: Arc<dyn State>,
     drafts: Drafts,
+    automation: automation::Automation,
     native: standby::Native,
     reader: Option<Arc<dyn Reader>>,
     camera: Option<Camera>,
@@ -119,6 +122,7 @@ impl Operations {
             drafts,
             local: None,
             native: Default::default(),
+            automation: automation::Automation::default(),
             reader: None,
             camera: None,
             cache: Mutex::new(None),
@@ -283,6 +287,7 @@ impl Operations {
             | "mijia_graph_draft_status"
             | "mijia_graph_draft_commit"
             | "mijia_graph_draft_discard" => self.draft(name, &args).await,
+            "mijia_climate" if args.get("automation").is_some() => self.climate_policy(&args).await,
             "mijia_control" | "mijia_control_capabilities" | "mijia_climate" => {
                 self.device_control(name, &args).await
             }

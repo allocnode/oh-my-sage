@@ -370,6 +370,13 @@ export function LocalStatus({ data, t }: { data: Data; t: Text }) {
                 .join(' · ')}
             </span>
           </div>
+          {hub.renewalProvider !== 'direct' && hub.directCandidate != null && (
+            <small>
+              {hub.directCandidate === 'configured'
+                ? t('独立续签配置已就绪，签发权限尚未验证。', 'Direct renewal configured. Issuing permission is unverified.')
+                : t('独立续签配置未通过检查，当前续签方式不变。', 'Invalid direct renewal settings. Current issuer unchanged.')}
+            </small>
+          )}
           {hub.nextRenewalCheckAt != null && (
             <small>
               {t('下次检查 ', 'Next check ')}

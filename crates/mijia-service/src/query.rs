@@ -39,6 +39,15 @@ pub async fn request_timestamp(
             READ_TIMEOUT,
         )
         .await?;
+    bridge_timestamp(&data, graph, variable)
+}
+
+pub fn bridge_timestamp(
+    data: &Value,
+    graph: &GraphId,
+    variable: &mijia_rules::VariableId,
+) -> Result<u64> {
+    let scope = graph.scope();
     if data.get("scope").is_some_and(|s| s != scope.as_str())
         || data.get("id").is_some_and(|i| i != variable.as_str())
     {

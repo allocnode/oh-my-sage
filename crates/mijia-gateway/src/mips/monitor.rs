@@ -70,6 +70,7 @@ struct Status {
 #[derive(Clone, Copy, Default)]
 struct Renewal {
     provider: Option<&'static str>,
+    candidate: Option<&'static str>,
     error: Option<&'static str>,
     checked_at: Option<u64>,
     renewed_at: Option<u64>,
@@ -117,7 +118,7 @@ impl Status {
         json!({
             "discovery":self.state,"connection":connection,"certificateExpiresAt":expires,
             "certificateWarning":warning, "renewalDue":due,"renewal":phase,
-            "renewalProvider":renewal.provider,"renewalError":renewal.error,
+            "renewalProvider":renewal.provider,"directCandidate":renewal.candidate,"renewalError":renewal.error,
             "lastRenewalCheckAt":renewal.checked_at,
             "nextRenewalCheckAt":renewal.next_at.or_else(|| renewal.checked_at.map(|n|n.saturating_add(3600))),
             "postRenewalVerified":renewal.renewed_at.map(|_|verified&&renewal.expires==self.expires),
@@ -214,6 +215,7 @@ impl Central {
                         .await;
                         let checked = now();
                         let mut snapshot = *renewal.borrow();
+                        snapshot.candidate = result.as_ref().ok().and_then(|c| c.candidate);
                         snapshot.checked_at = Some(checked);
                         snapshot.renewed = false;
                         snapshot.error = Some("identity_unavailable");

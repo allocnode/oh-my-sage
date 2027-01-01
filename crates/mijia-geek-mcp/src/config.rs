@@ -282,7 +282,10 @@ mod tests {
                 | "MIJIA_VRF_FILE"
                 | "MIJIA_LOCAL_CONTROL"
                 | "MIJIA_CAMERA_DID"
+                | "MIJIA_AUTOMATION_FILE"
                 | "MIJIA_CAMERA_FILE"
+                | "MIJIA_CAMERA_CREDENTIALS"
+                | "MIJIA_CAMERA_CALIBRATION"
                 | "MIJIA_CAMERA_PEERS"
                 | "MIJIA_LOCAL_BRIDGE_FILE" => None,
                 other if other.starts_with("MCP_") => None,

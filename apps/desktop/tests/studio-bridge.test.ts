@@ -17,7 +17,14 @@ const cfg = {
 const graph = {
   id,
   cfg,
-  nodes: [{ id: 'a', type: 'delay', cfg: { pos: { x: 2, y: 33 } }, props: { seconds: 60 } }],
+  nodes: [
+    {
+      id: 'a',
+      type: 'delay',
+      cfg: { pos: { x: 2, y: 33 } },
+      props: { seconds: 60 },
+    },
+  ],
 }
 const revision = { baseHash: 'a'.repeat(16), baseLayoutHash: 'b'.repeat(16) }
 const source = readFileSync(new URL('../src-tauri/src/studio/surface.js', import.meta.url), 'utf8')
@@ -32,7 +39,10 @@ async function setup(overrides: Data = {}, measure?: (nodes: typeof graph.nodes)
   }
   const scope = {
     parent,
-    location: { hash: '#setting-mode=2', href: 'http://sage-geek.localhost/index.html' },
+    location: {
+      hash: '#setting-mode=2',
+      href: 'http://sage-geek.localhost/index.html',
+    },
     HTMLImageElement: ImageNode,
     requestAnimationFrame: (apply: () => void) => apply(),
     cancelAnimationFrame: () => {},
@@ -49,7 +59,9 @@ async function setup(overrides: Data = {}, measure?: (nodes: typeof graph.nodes)
     },
     document: {
       documentElement: {
-        classList: { toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)) },
+        classList: {
+          toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
+        },
       },
       querySelector: (select: string) =>
         select.startsWith('.graph-toolbar') && percent ? { textContent: percent + '%' } : null,
@@ -146,7 +158,10 @@ async function setup(overrides: Data = {}, measure?: (nodes: typeof graph.nodes)
     failImage(src: string) {
       const target = new ImageNode(src)
       let stopped = false
-      events.error({ target, stopImmediatePropagation: () => (stopped = true) })
+      events.error({
+        target,
+        stopImmediatePropagation: () => (stopped = true),
+      })
       expect(stopped).toBe(target.src !== src)
       return target.src
     },
@@ -159,23 +174,37 @@ test('keeps the saved drawing for rehearsal and forwards exact card geometry plu
   current.nodes[0].cfg.pos.x = -16
   expect(preview()).toEqual({ kind: 'graph', original: graph, value: current })
   await call('setGraph', current)
-  expect(calls.at(-1)).toEqual({ method: 'setGraph', params: { ...current, base: revision } })
-  expect(preview()).toEqual({ kind: 'graph', original: current, value: current })
+  expect(calls.at(-1)).toEqual({
+    method: 'setGraph',
+    params: { ...current, base: revision },
+  })
+  expect(preview()).toEqual({
+    kind: 'graph',
+    original: current,
+    value: current,
+  })
 })
 test('local backup reads the original geometry without replacing the revision of an open draft', async () => {
   const { call, calls, exportRead, results } = await setup({}, (nodes) =>
     Object.assign(nodes[0].cfg.pos, { width: 280, height: 124 }),
   )
   const shown = await call('getGraph', { id })
-  expect(shown).toMatchObject({ nodes: [{ cfg: { pos: { width: 280, height: 124 } } }] })
+  expect(shown).toMatchObject({
+    nodes: [{ cfg: { pos: { width: 280, height: 124 } } }],
+  })
   const changed = { ...revision, baseHash: 'c'.repeat(16) }
   results.getGraph = { ...graph, revision: changed }
-  expect(await exportRead('getGraph', { id })).toEqual({ ...graph, revision: changed })
+  expect(await exportRead('getGraph', { id })).toEqual({
+    ...graph,
+    revision: changed,
+  })
   await call('setGraph', graph)
   expect(calls.at(-1)?.params.base).toEqual(revision)
 })
 test('list edits refuse stale metadata and a failed request never becomes a new rule', async () => {
-  const { call, calls, notices } = await setup({ getGraphList: [{ id, userData: { lastUpdateTime: 10 } }] })
+  const { call, calls, notices } = await setup({
+    getGraphList: [{ id, userData: { lastUpdateTime: 10 } }],
+  })
   await call('getGraphList')
   await expect(call('changeGraphConfig', cfg)).rejects.toThrow()
   await expect(call('setGraph', graph)).rejects.toThrow()
@@ -183,9 +212,18 @@ test('list edits refuse stale metadata and a failed request never becomes a new 
   expect(calls.map((x) => x.method)).toEqual(['getGraphList', 'getGraph', 'getGraph'])
 })
 test('keeps local variables with a new drawing, retries retain them, removal requests only one scope cleanup', async () => {
-  const { call, calls, results } = await setup({ getGraphList: [], setGraph: new Error('write_unknown') })
+  const { call, calls, results } = await setup({
+    getGraphList: [],
+    setGraph: new Error('write_unknown'),
+  })
   const scope = 'R' + id
-  const v = { scope, id: 'timer', type: 'number', value: 12, userData: { name: 'Time' } }
+  const v = {
+    scope,
+    id: 'timer',
+    type: 'number',
+    value: 12,
+    userData: { name: 'Time' },
+  }
   await call('createVar', v)
   await call('setVarValue', { scope, id: v.id, value: 13 })
   expect(await call('getVarValue', { scope, id: v.id })).toEqual({ value: 13 })
@@ -209,7 +247,9 @@ test('catalog readers can label existing cards and variables without enabling ne
   })
   const result = await call('getDevList')
   expect(result).toMatchObject({
-    devList: { switch: { name: 'Light', specV2Access: false, sageCatalog: true } },
+    devList: {
+      switch: { name: 'Light', specV2Access: false, sageCatalog: true },
+    },
   })
   await call('getGraphList')
   expect(await call('getVarScopeList')).toEqual({
@@ -339,13 +379,19 @@ test('a missing revision cannot turn an existing rule into a create request', as
   expect(calls.map((v) => v.method)).toEqual(['getGraphList', 'getGraph'])
 })
 test('a failed restore leaves old rules in place and older servers never start deleting', async () => {
-  const { call, calls, restore, results } = await setup({ setGraph: new Error('invalid') })
+  const { call, calls, restore, results } = await setup({
+    setGraph: new Error('invalid'),
+  })
   const replace = () =>
     restore(async () => {
       await call('getGraphList')
       await call('deleteGraph', { id })
       await call('deleteVar', { scope: 'global', all: true })
-      await call('setGraph', { ...graph, id: '9999999999999', cfg: { ...cfg, id: '9999999999999' } })
+      await call('setGraph', {
+        ...graph,
+        id: '9999999999999',
+        cfg: { ...cfg, id: '9999999999999' },
+      })
     })
   await expect(replace()).rejects.toThrow('invalid')
   expect(calls.some((v) => v.method.startsWith('delete'))).toBe(false)
@@ -357,17 +403,28 @@ test('a failed restore leaves old rules in place and older servers never start d
 })
 test('restoring a retained rule updates it in place and removes only stale variables at the end', async () => {
   const { call, calls, restore } = await setup({
-    getVarList: { old: { type: 'number' }, keep: { type: 'string', value: 'before' } },
+    getVarList: {
+      old: { type: 'number' },
+      keep: { type: 'string', value: 'before' },
+    },
   })
   await restore(async () => {
     await call('getGraphList')
     await call('deleteGraph', { id })
     await call('deleteVar', { scope: 'global', all: true })
-    await call('createVar', { scope: 'global', id: 'keep', type: 'string', value: 'after' })
+    await call('createVar', {
+      scope: 'global',
+      id: 'keep',
+      type: 'string',
+      value: 'after',
+    })
     await call('setGraph', graph)
   })
   expect(calls.slice(-3)).toEqual([
-    { method: 'setVarValue', params: { scope: 'global', id: 'keep', value: 'after' } },
+    {
+      method: 'setVarValue',
+      params: { scope: 'global', id: 'keep', value: 'after' },
+    },
     { method: 'setGraph', params: { ...graph, base: revision } },
     { method: 'deleteVar', params: { scope: 'global', id: 'old' } },
   ])
@@ -383,7 +440,7 @@ test('only canvas transitions notify the shell and reduced views enlarge card te
   expect(classes.has('sage-overview')).toBe(false)
   resize(0)
   expect(notices.filter((v) => v.kind === 'canvas')).toEqual([
-    { kind: 'canvas', open: true },
+    { kind: 'canvas', open: true, graph: '1234567890123' },
     { kind: 'canvas', open: false },
   ])
 })
@@ -392,8 +449,14 @@ test('auto-fit only changes the displayed view until the user pans', async () =>
   const { viewport } = await setup()
   const raw = { x: 0, y: 0, scale: 1 }
   const nodes = [
-    { type: 'deviceInput', cfg: { pos: { x: 300, y: 500, width: 360, height: 185 } } },
-    { type: 'deviceOutput', cfg: { pos: { x: 1440, y: 620, width: 360, height: 170 } } },
+    {
+      type: 'deviceInput',
+      cfg: { pos: { x: 300, y: 500, width: 360, height: 185 } },
+    },
+    {
+      type: 'deviceOutput',
+      cfg: { pos: { x: 1440, y: 620, width: 360, height: 170 } },
+    },
   ]
   const start = JSON.stringify(nodes)
   const big = viewport(raw, { width: 1410, height: 900 }, nodes)
@@ -445,11 +508,16 @@ test('the editor can list a device before the V2 card schema is available', asyn
       },
     },
   })
-  const { devList } = (await call('getDevList')) as { devList: Record<string, Data> }
+  const { devList } = (await call('getDevList')) as {
+    devList: Record<string, Data>
+  }
   const dictionary = {
     getDeviceType: (urn: string) => {
       const key = urn.split(':')[3]
-      return { deviceType: key, deviceTypeDescription: key === 'lamp' ? '台灯' : key }
+      return {
+        deviceType: key,
+        deviceTypeDescription: key === 'lamp' ? '台灯' : key,
+      }
     },
   }
   expect(devList.one.sageDetailNotice).toContain('新版协议')
@@ -508,6 +576,7 @@ test('device insertion waits for the spec and rejects a late response on a diffe
   }
   runInNewContext(readFileSync(new URL('../src-tauri/src/studio/mount.js', import.meta.url), 'utf8'), {
     window: {
+      sageGraphId: (id: string) => id,
       mountSageEditor: (api: { insert: typeof insert }) => {
         insert = api.insert
       },
@@ -524,6 +593,24 @@ test('device insertion waits for the spec and rejects a late response on a diffe
   expect(await late).toBe(false)
   expect(await insert(args)).toBe(true)
   expect(added).toHaveLength(1)
+  const ac = {
+    role: 'vrfPreset',
+    variable: 'pulse',
+    label: 'AC',
+    graph: 'one',
+  }
+  expect(await insert(ac)).toBe(false)
+  expect(await insert({ ...ac, graph: 'two' })).toBe(true)
+  expect(added[1]).toMatchObject({
+    type: 'varSetNumber',
+    isTiHuan: {
+      props: {
+        scope: 'Rtwo',
+        id: 'pulse',
+        elements: [{ type: 'const', value: 'now()' }],
+      },
+    },
+  })
   expect(added[0]).toMatchObject({
     type: 'deviceOutput',
     did: 'lamp',

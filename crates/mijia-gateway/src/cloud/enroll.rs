@@ -197,13 +197,6 @@ fn label(s: &Value) -> Option<String> {
 // account IDs and unrelated inventory must never appear in the result.
 fn candidates(devices: &Devices) -> Vec<Hub> {
     let mut hubs = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let duplicates: std::collections::HashSet<_> = devices
-        .list
-        .iter()
-        .filter_map(|row| row.did.as_deref())
-        .filter(|did| !seen.insert(*did))
-        .collect();
     for row in &devices.list {
         let Some(model) = crate::transport::hub_model(row.model.as_deref()) else {
             continue;
@@ -211,7 +204,7 @@ fn candidates(devices: &Devices) -> Vec<Hub> {
         let Some(did) = row.did.as_deref() else {
             continue;
         };
-        if !decimal_id(did) || !(5..=18).contains(&did.len()) || duplicates.contains(did) {
+        if !decimal_id(did) || !(5..=18).contains(&did.len()) {
             continue;
         }
         let address = row
@@ -231,6 +224,25 @@ fn candidates(devices: &Devices) -> Vec<Hub> {
             ip: address.map(|v| v.to_string()).unwrap_or_default(),
             online,
         });
+    }
+    // For a household roster a few borrowed comparisons beat indexing every
+    // lamp. Bound the number of passes on larger multi-home inventories.
+    if hubs.len() <= 4 {
+        hubs.retain(|h| {
+            devices
+                .list
+                .iter()
+                .filter(|d| d.did.as_deref() == Some(h.did.as_str()))
+                .take(2)
+                .count()
+                == 1
+        });
+    } else {
+        let mut counts = std::collections::HashMap::with_capacity(devices.list.len());
+        for id in devices.list.iter().filter_map(|r| r.did.as_deref()) {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
+        hubs.retain(|h| counts[h.did.as_str()] == 1);
     }
     hubs
 }
@@ -329,6 +341,15 @@ mod tests {
                 super::super::verify_hub(&devices, "12346", "10.0.0.2".parse().unwrap()).is_err()
             );
         }
+    }
+
+    #[test]
+    fn large_roster_rejects_duplicate_ids_even_across_models() {
+        let mut list:Vec<_>=(12340..12348).map(|did|json!({"model":"xiaomi.router.rp02","did":did.to_string(),"localip":"10.0.0.1"})).collect();
+        list.push(json!({"model":"lamp","did":"12345"}));
+        let rows = candidates(&serde_json::from_value(json!({"list":list})).unwrap());
+        assert_eq!(rows.len(), 7);
+        assert!(rows.iter().all(|h| h.did != "12345"));
     }
 
     #[test]

@@ -203,6 +203,7 @@ pub enum Document {
     Pending,
     Preferences,
     LocalRoster,
+    Automation,
 }
 
 pub type Update = Box<dyn FnOnce(&mut Value) -> Result<Value> + Send>;

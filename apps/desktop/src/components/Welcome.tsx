@@ -924,8 +924,8 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
               <h1>{t('选择要连接的中枢', 'Choose your hub')}</h1>
               <p className="lead">
                 {t(
-                  '核对家庭和中枢。只有点击连接后，才会尝试登录极客版。',
-                  'Check the home and hub before starting a Geek mode session.',
+                  hubs.length > 1 ? '请选择能打开米家极客版的主中枢。备用中枢也可能显示在线。' : '核对家庭和中枢。只有点击连接后，才会尝试登录极客版。',
+                  hubs.length > 1 ? 'Select the primary hub that opens Geek Mode. Standby hubs can also appear online.' : 'Check the home and hub before starting a Geek mode session.',
                 )}
               </p>
               {hubs.map((h) => (
@@ -940,7 +940,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                   <span>
                     {[h.home, h.name || h.model].filter(Boolean).join(' · ')}
                     <small>
-                      {h.ip || t('暂时离线', 'Offline')} · {h.did}
+                      {h.model && h.name && h.name !== h.model ? h.model + ' · ' : ''}{h.ip || t('暂时离线', 'Offline')} · {h.did}
                     </small>
                   </span>
                   <span className="spacer" />

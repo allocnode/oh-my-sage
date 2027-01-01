@@ -319,9 +319,7 @@ export function Controls({
     </>
   )
 }
-export function Climate({ t, data, preview }: ActionProps & { data: Data }) {
-  const devices = rows(data.devices)
-  if (!devices.length) return <p>{t('没有已绑定的空调内机。', 'No paired indoor units.')}</p>
+export function climateLabels(t: Text) {
   const labels = {
     power: t('开关', 'Power'),
     temperature: t('目标温度', 'Target temperature'),
@@ -338,6 +336,12 @@ export function Climate({ t, data, preview }: ActionProps & { data: Data }) {
       : (key === 'mode' || key === 'fan') && typeof x === 'number'
         ? (names[key][x] ?? '—')
         : value(x, t)
+  return { labels, names, format }
+}
+export function Climate({ t, data, preview }: ActionProps & { data: Data }) {
+  const devices = rows(data.devices)
+  if (!devices.length) return <p>{t('没有已绑定的空调内机。', 'No paired indoor units.')}</p>
+  const { labels, names, format } = climateLabels(t)
   return (
     <>
       {devices.map((d) => {
@@ -516,7 +520,12 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
     fail('')
     display(undefined)
     try {
-      display(await native.read(op === 'position' ? 'camera_ptz' : 'camera_presets', { op, did }))
+      display(
+        await native.read(op === 'position' ? 'camera_ptz' : 'camera_presets', {
+          op,
+          did,
+        }),
+      )
     } catch (e) {
       fail(errorLabel(t, e))
     } finally {
@@ -627,7 +636,13 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
               onClick={() =>
                 preview(
                   'camera_presets',
-                  { did, op: 'add', angle: pos.angle, elevation: pos.elevation, name: name.trim() },
+                  {
+                    did,
+                    op: 'add',
+                    angle: pos.angle,
+                    elevation: pos.elevation,
+                    name: name.trim(),
+                  },
                   title + t('将当前位置保存为', 'Save position as') + ' ' + name.trim(),
                 )
               }
@@ -673,7 +688,13 @@ export function Camera({ device, t, preview, has }: ActionProps & { device: Devi
                       onClick={() =>
                         preview(
                           'camera_presets',
-                          { did, op: 'update', index, baseHash, name: name.trim() },
+                          {
+                            did,
+                            op: 'update',
+                            index,
+                            baseHash,
+                            name: name.trim(),
+                          },
                           title + item + ' → ' + name.trim(),
                         )
                       }

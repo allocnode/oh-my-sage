@@ -24,6 +24,7 @@ const CONFIG: Error = Error::Invalid("MIPS issuer pairing");
 /// copied into a tool response or log.
 pub struct Check {
     pub provider: &'static str,
+    pub candidate: Option<&'static str>,
     pub expires_at: u64,
     pub renewed: Result<bool>,
 }
@@ -35,6 +36,28 @@ pub(super) enum Issuer {
         trusted: String,
         config: Zeroizing<Vec<u8>>,
     },
+}
+
+// Validate a personal deployment's pending direct issuer without contacting
+// Xiaomi or replacing the currently paired provider.
+fn direct_candidate(dir: &Path, trusted: &str) -> Option<&'static str> {
+    let file = dir.join("issuer.direct.json");
+    if file
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    {
+        return None;
+    }
+    Some(
+        if read_private(&file)
+            .and_then(|bytes| super::direct::validate(dir, trusted, &bytes))
+            .is_ok()
+        {
+            "configured"
+        } else {
+            "invalid"
+        },
+    )
 }
 
 impl Issuer {
@@ -135,6 +158,7 @@ impl Pending {
         let expires = item.expiry_checked(&authorities, cert, false)?;
         let mut check = Check {
             provider: "invalid",
+            candidate: direct_candidate(&dir, trusted),
             expires_at: expires,
             renewed: Ok(false),
         };
@@ -354,6 +378,11 @@ mod tests {
             &serde_json::to_vec(&grant).unwrap(),
         );
         assert!(!f.blocked(f.due - 1).await.unwrap());
+        let candidate = f.dir.path().join("issuer.direct.json");
+        assert_eq!(direct_candidate(f.dir.path(), "12345"), None);
+        private_file(&candidate, &serde_json::to_vec(&f.config).unwrap());
+        assert_eq!(direct_candidate(f.dir.path(), "12345"), Some("configured"));
+        assert_eq!(direct_candidate(f.dir.path(), "54321"), Some("invalid"));
         let old = f.read();
         let blocked = renew_with(
             f.dir.path(),
