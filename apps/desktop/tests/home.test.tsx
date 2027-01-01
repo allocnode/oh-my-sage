@@ -95,7 +95,7 @@ test('readings, stored samples and related automations remain usable when card e
 test('rule trace and two captures are separate explicit actions using the same rule and connection', async () => {
   api.read
     .mockResolvedValueOnce({
-      history: { events: [{ nodeId: 'sensor', kind: 'trigger' }] },
+      history: { events: [{ at: sample.readAt, nodeId: 'sensor', kind: 'input' }] },
       current: { conditions: [] },
     })
     .mockResolvedValueOnce({ snapshotId: 'one' })
@@ -103,9 +103,11 @@ test('rule trace and two captures are separate explicit actions using the same r
     .mockResolvedValueOnce({
       changes: [{ did: 'plug', before: { value: false }, after: { value: true }, status: 'changed' }],
     })
+  api.graph.mockRejectedValueOnce('unavailable')
   open(false)
   fireEvent.click(await find('Trace'))
-  await screen.findByText('sensor')
+  await screen.findByText('Input · Unnamed card')
+  expect(screen.getByText(/Matching rule revision unavailable/)).toBeTruthy()
   click('Compare')
   expect(api.read).toHaveBeenCalledOnce()
   click('Capture baseline')

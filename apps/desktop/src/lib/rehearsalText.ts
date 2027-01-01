@@ -60,7 +60,7 @@ function localized(p: Data, t: Text) {
   const label = [p.comment, p.desc, p.name].map(text).find((x) => /[\u3400-\u9fff]/.test(x))
   return t(label || '', plainName(p.desc) || text(p.name).replaceAll('-', ' '))
 }
-function nameFor(p: Data, t: Text) {
+export function nameFor(p: Data, t: Text) {
   const labels: Record<string, string> = {
     on: t('开关', 'Power'),
     'occupancy-status': t('有人或无人', 'Presence'),
@@ -413,6 +413,8 @@ export function warningLines(report: Comparison, before: Graph, after: Graph, c:
 }
 export function traceText(e: Entry, s: Scenario, t: Text) {
   switch (e.event) {
+    case 'assumed_feedback':
+      return t('假设设备已更新状态', 'Assumed device update')
     case 'armed':
       return t('开始计时，预计到 ', 'Timer set for ') + clock(s, Number(e.detail))
     case 'stopped':

@@ -7,6 +7,7 @@ import { draftFrom, type Draft, type Text } from '@/lib/model'
 import { hubDraft } from '@/lib/rehearsal'
 import { Button } from './ui/button'
 import { devicePhotos } from './DeviceArt'
+import { DeviceCards } from './DeviceCards'
 import './studio.css'
 
 const preferences = ['setting-mode', 'setting-color', 'setting-arrow', 'setting-line']
@@ -76,6 +77,7 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
   const [state, setState] = useState<'starting' | 'ready' | 'error'>('starting')
   const [wide, expand] = useState(false)
   const [loading, busy] = useState(false)
+  const [picking, pick] = useState(false)
   const [onCanvas, showPreview] = useState(false)
   const [limited, restrict] = useState<'read-only' | 'legacy' | undefined>()
   const communication = useRef<MessagePort | null>(null)
@@ -112,7 +114,16 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
           case 'unavailable':
             setState('error')
             return
+          case 'inserted':
+            if (data.ok) {
+              pick(false)
+              toast.success(
+                t('卡片已添加，请在画布上设置数值并连线。', 'Card added. Configure it and connect the pins.'),
+              )
+            } else toast.error(t('当前画布或设备不可用，请重新选择。', 'Check the canvas and device.'))
+            return
           case 'canvas':
+            if (!data.open) pick(false)
             showPreview(!!data.open)
             return
           case 'exit':
@@ -190,6 +201,13 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
                 toast.error(
                   t('家庭服务版本较早，暂不支持这项操作。', 'Update the home service for this action.'),
                 )
+              if (issue === 'rule_history_storage')
+                toast.error(
+                  t(
+                    '无法保存修改前的版本，未写入中枢。请检查本机磁盘空间和文件权限。',
+                    'Could not save the previous version. Check local storage and permissions. Nothing was sent.',
+                  ),
+                )
               if (issue === 'editor_conflict')
                 toast.error(
                   t(
@@ -216,7 +234,29 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
   )
   return (
     <section className="geek-studio" data-focus={wide} aria-label={t('米家自动化极客版', 'Geek editor')}>
+      {picking && onCanvas && visible && (
+        <DeviceCards
+          t={t}
+          close={() => pick(false)}
+          add={(did, role, p) =>
+            communication.current?.postMessage({
+              kind: 'insert',
+              did,
+              role,
+              siid: p.siid,
+              piid: p.piid,
+              aiid: p.aiid,
+              eiid: p.eiid,
+            })
+          }
+        />
+      )}
       <div className="studio-controls">
+        {state === 'ready' && onCanvas && limited !== 'read-only' && (
+          <Button size="sm" variant="ghost" onClick={() => pick(true)}>
+            {t('设备卡片', 'Device cards')}
+          </Button>
+        )}
         {limited && (
           <button
             className="studio-readonly"

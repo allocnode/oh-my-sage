@@ -4,7 +4,7 @@ use std::path::Path;
 
 const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
-fn variant(id: &str) -> Option<(&str, &str)> {
+pub(super) fn variant(id: &str) -> Option<(&str, &str)> {
     let (family, level) = id.rsplit_once('-')?;
     (!family.is_empty() && EFFORTS.contains(&level)).then_some((family, level))
 }
@@ -152,8 +152,14 @@ pub(super) async fn answer(
     model: &str,
     effort: Option<&str>,
     prompt: &str,
+    report: impl FnOnce(u64) + Send,
 ) -> Reply<String> {
-    parse(&run(request(path, cwd, model, effort)?, &message(prompt)).await?)
+    let bytes = run(request(path, cwd, model, effort)?, &message(prompt)).await?;
+    let text = parse(&bytes)?;
+    if let Some(count) = super::reported_usage(&bytes) {
+        report(count)
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

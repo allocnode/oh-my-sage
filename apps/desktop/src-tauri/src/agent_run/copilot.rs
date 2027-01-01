@@ -92,6 +92,7 @@ fn models(result: &Value) -> Reply<Vec<ModelInfo>> {
             continue;
         }
         let mut item = ModelInfo::named(id, &[]);
+        item.limits(row);
         if let Some(name) = row["name"]
             .as_str()
             .map(str::trim)
@@ -117,7 +118,7 @@ fn models(result: &Value) -> Reply<Vec<ModelInfo>> {
     Ok(catalog)
 }
 
-pub(super) async fn catalog(path: &Path, cwd: &Path) -> Reply<Vec<ModelInfo>> {
+async fn inspect(path: &Path, cwd: &Path, method: &str) -> Reply<Value> {
     let mut child = cli(path, cwd)
         .args(["--headless", "--stdio"])
         .spawn()
@@ -125,10 +126,16 @@ pub(super) async fn catalog(path: &Path, cwd: &Path) -> Reply<Vec<ModelInfo>> {
     let mut input = child.stdin.take().ok_or(FAILED)?;
     let mut output = BufReader::new(child.stdout.take().ok_or(FAILED)?.take(MAX_OUTPUT));
     rpc(&mut input, &mut output, 1, "connect").await?;
-    let result = rpc(&mut input, &mut output, 2, "models.list").await?;
+    let result = rpc(&mut input, &mut output, 2, method).await?;
     drop(input);
     let _ = child.kill().await;
-    models(&result)
+    Ok(result)
+}
+pub(super) async fn catalog(path: &Path, cwd: &Path) -> Reply<Vec<ModelInfo>> {
+    models(&inspect(path, cwd, "models.list").await?)
+}
+pub(super) async fn quota(path: &Path, cwd: &Path) -> Reply<Value> {
+    inspect(path, cwd, "account.getQuota").await
 }
 
 fn request(path: &Path, cwd: &Path, model: &str, effort: Option<&str>) -> Reply<Command> {

@@ -25,30 +25,42 @@ pub(super) fn group(model: &str) -> bool {
     model == "mijia.light.group3"
 }
 
-fn property(model: &str, service: &str, name: &str) -> Option<Rule> {
+fn family(model: &str, expected: &str) -> bool {
+    let mut parts = model.split('.');
+    matches!((parts.next(),parts.next(),parts.next(),parts.next()), (Some(vendor),Some(kind),Some(product),None) if !vendor.is_empty() && !product.is_empty() && kind == expected)
+}
+
+fn property(model: &str, service: &str, name: &str, standard: bool) -> Option<Rule> {
     use Rule::*;
+    let light =
+        standard && family(model, "light") && !model.rsplit('.').next()?.starts_with("group");
+    let speaker = standard && family(model, "wifispeaker");
     Some(match (model, service, name) {
-        (
-            "pmfbj.light.xsx340"
-            | "pmfbj.light.xsx341"
-            | "mijia.light.group3"
-            | "hoto.light.lamp"
-            | "yeelink.light.bslamp2"
-            | "yeelink.light.lamp22",
-            "light",
-            n,
-        ) => match n {
-            "on" => Bool,
-            "brightness" => Number(1, 100),
-            "color-temperature" => Number(1000, 10000),
-            "color" => Number(0, 0xffffff),
-            "mode" => Modes,
-            _ => return None,
-        },
+        (m, "light", n)
+            if light
+                || matches!(
+                    m,
+                    "pmfbj.light.xsx340"
+                        | "pmfbj.light.xsx341"
+                        | "mijia.light.group3"
+                        | "hoto.light.lamp"
+                        | "yeelink.light.bslamp2"
+                        | "yeelink.light.lamp22"
+                ) =>
+        {
+            match n {
+                "on" => Bool,
+                "brightness" => Number(1, 100),
+                "color-temperature" => Number(1000, 10000),
+                "color" => Number(0, 0xffffff),
+                "mode" => Modes,
+                _ => return None,
+            }
+        }
         ("xiaomi.switch.w1" | "zimi.switch.dhkg01" | "linp.switch.s5db", "switch", "on") => Bool,
         ("hipc.plug.m1" | "cuco.plug.v3", "switch", "on") => Single,
-        ("xiaomi.wifispeaker.oh2p", "speaker", "volume") => Number(0, 60),
-        ("xiaomi.wifispeaker.oh2p", "speaker", "mute") => Bool,
+        (m, "speaker", "volume") if speaker || m == "xiaomi.wifispeaker.oh2p" => Number(0, 60),
+        (m, "speaker", "mute") if speaker || m == "xiaomi.wifispeaker.oh2p" => Bool,
         ("topwit.bhf_light.rz01", "light", "on") => Bool,
         ("topwit.bhf_light.rz01", "ptc-bath-heater", "blow" | "ventilation") => Bool,
         // No verified hardware timer for heating on this model.
@@ -130,10 +142,13 @@ fn paired_settings(model: &str, port: &Value) -> Option<Rule> {
 }
 
 pub(super) fn rule(model: &str, port: &Value) -> Option<Rule> {
+    let standard = port["standardControl"] == true;
     let service = port["serviceName"].as_str()?;
     let name = port["name"].as_str()?;
     if port.get("aiid").is_some() {
-        if model != "xiaomi.wifispeaker.oh2p" {
+        if model != "xiaomi.wifispeaker.oh2p"
+            && !(standard && service == "play-control" && family(model, "wifispeaker"))
+        {
             return None;
         }
         return match (service, name, port["in"].as_array()?.as_slice()) {
@@ -149,7 +164,7 @@ pub(super) fn rule(model: &str, port: &Value) -> Option<Rule> {
     if !contains(port, "write") || !contains(port, "read") || port.get("typeError").is_some() {
         return None;
     }
-    let rule = property(model, service, name).or_else(|| paired_settings(model, port))?;
+    let rule = property(model, service, name, standard).or_else(|| paired_settings(model, port))?;
     match rule {
         Rule::OffOnly | Rule::Bool | Rule::Single if port["dtype"] != "bool" => None,
         Rule::Modes if !port["list"].as_array().is_some_and(|l| !l.is_empty()) => None,
@@ -201,5 +216,33 @@ impl Rule {
             _ => {}
         }
         accepts_literal(port, input)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn standard_controls_require_both_namespaces_and_model_family() {
+        let mut spec = json!({"services":[{"iid":2,"type":"urn:miot-spec-v2:service:light:1",
+            "properties":[{"iid":1,"type":"urn:miot-spec-v2:property:on:1","format":"bool","access":["read","write"]}]}]});
+        let port = |s: &Value| crate::inventory::normalize(s).unwrap()["properties"][0].clone();
+        let p = port(&spec);
+        assert!(
+            rule("new.light.lamp", &p)
+                .unwrap()
+                .accepts(&p, &json!(true), false)
+        );
+        assert!(rule("new.light.group7", &p).is_none());
+        assert!(rule("new.camera.lamp", &p).is_none());
+        spec["services"][0]["type"] = json!("urn:vendor:service:light:1");
+        assert!(rule("new.light.lamp", &port(&spec)).is_none());
+        let action = json!({"siid":1,"aiid":2,"in":[],"name":"pause","serviceName":"play-control","standardControl":true});
+        assert!(
+            rule("new.wifispeaker.v2", &action)
+                .unwrap()
+                .accepts(&action, &json!([]), false)
+        );
+        assert!(rule("new.speaker.v2", &action).is_none());
     }
 }

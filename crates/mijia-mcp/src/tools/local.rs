@@ -62,6 +62,12 @@ impl Operations {
             local.fetch(json!({"op":"events"})),
             local.fetch(json!({"op":"signals"}))
         )?;
+        mijia_service::control::annotate_evidence(
+            &session.inventory,
+            self.reader.as_deref(),
+            &routes,
+            &mut result,
+        );
         let events = index(&events, "piid");
         let signals = index(&signals, "eiid");
         let mut requests = vec![];

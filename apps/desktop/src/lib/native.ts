@@ -21,6 +21,16 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri()) return Promise.reject(Error('desktop_only'))
   return invoke<T>(command, args)
 }
+const catalogs = new Map<LocalAgent, Promise<ModelInfo[]>>()
+function models(agent: LocalAgent, refresh = false) {
+  const loading = catalogs.get(agent)
+  if (loading && !refresh) return loading
+  const task = call<ModelInfo[]>('agent_models', { agent, refresh }).finally(() => {
+    if (catalogs.get(agent) === task) catalogs.delete(agent)
+  })
+  catalogs.set(agent, task)
+  return task
+}
 export interface ConfiguredService {
   endpoint: string
   source: string
@@ -61,8 +71,9 @@ export const native = {
   discover: () => call<Discovery>('discover_services'),
   connectConfigured: (endpoint: string, source: string) =>
     call<Service>('connect_configured', { endpoint, source }),
-  models: (agent: LocalAgent, refresh = false) => call<ModelInfo[]>('agent_models', { agent, refresh }),
-  apiModels: (baseUrl: string, apiKey: string) => call<string[]>('api_models', { baseUrl, apiKey }),
+  models,
+  apiModels: (baseUrl: string, apiKey: string) =>
+    call<Array<string | ModelInfo>>('api_models', { baseUrl, apiKey }),
   setupLocal: () => call<Service>('start_managed'),
   reopen: () => call<Service>('reopen_service'),
   startup: (enabled?: boolean) => call<boolean>('manage_startup', { enabled }),

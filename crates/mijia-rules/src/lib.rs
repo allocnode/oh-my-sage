@@ -1,5 +1,6 @@
 //! Pure transforms on Mijia records. Callers supply all external facts.
 
+pub mod conflict;
 pub mod diff;
 mod ids;
 pub mod language;

@@ -1,22 +1,30 @@
-//! Validate an externally enrolled identity. Issuance is intentionally
-//! separate from the read and control transports.
+mod direct;
+mod paired;
+mod renewal;
+pub(super) use renewal::renew_if_due;
 use std::{
     fs::{File, Metadata},
-    io::Read,
+    io::{Read, Write},
     path::Path,
 };
 
 use mijia_service::{Error, Result};
-use rcgen::{KeyPair, PKCS_ED25519, PublicKeyData};
-use serde::Deserialize;
+#[cfg(test)]
+use rand_core::{OsRng, RngCore};
+use rcgen::{
+    CertificateParams, DistinguishedName, DnType, DnValue, KeyPair, PKCS_ED25519, PublicKeyData,
+};
+use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
+use tempfile::NamedTempFile;
 use x509_parser::{pem::Pem, prelude::*};
 use zeroize::{Zeroize, Zeroizing};
 
 /// SHA-256 of the published two-certificate Xiaomi Home CN trust bundle.
 /// https://github.com/XiaoMi/ha_xiaomi_home/blob/v0.5.0/custom_components/xiaomi_home/miot/const.py
 const CA_HASH: &str = "8b7bf306be3632e08b0ead308249e5f2b2520dc921ad143872d5fcc7c68d6759";
+pub const RENEW_MARGIN: u64 = 3 * 86_400;
 const MAX_BYTES: u64 = 32768;
 const BAD_ID: Error = Error::Invalid("MIPS identity");
 const BAD_CERT: Error = Error::Invalid("MIPS client certificate or issuer");
@@ -149,12 +157,13 @@ fn chain(data: &[u8], pin: &str) -> Result<[Pem; 2]> {
     Ok(blocks)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Enrollment {
     uid: String,
     virtual_did: String,
     key_pem: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cert_pem: Option<String>,
 }
 
@@ -165,16 +174,61 @@ impl Drop for Enrollment {
 }
 
 impl Enrollment {
-    fn parse(raw: &[u8]) -> Result<Self> {
-        // expiry() validates both the subject and the key against the leaf.
-        serde_json::from_slice(raw).map_err(|_| BAD_ID)
+    #[cfg(test)]
+    pub fn generate(uid: String) -> Result<Self> {
+        let mut bytes = [0; 8];
+        OsRng
+            .try_fill_bytes(&mut bytes)
+            .map_err(|_| Error::Unavailable("MIPS randomness"))?;
+        let virtual_did = u64::from_be_bytes(bytes).to_string();
+        subject(&uid, &virtual_did)?;
+        let key_pem = KeyPair::generate_for(&PKCS_ED25519)
+            .map_err(|_| BAD_ID)?
+            .serialize_pem();
+        Ok(Self {
+            uid,
+            virtual_did,
+            key_pem,
+            cert_pem: None,
+        })
+    }
+
+    pub fn parse(raw: &[u8]) -> Result<Self> {
+        let item: Self = serde_json::from_slice(raw).map_err(|_| BAD_ID)?;
+        subject(&item.uid, &item.virtual_did)?;
+        item.key()?;
+        Ok(item)
     }
 
     fn key(&self) -> Result<KeyPair> {
         KeyPair::from_pkcs8_pem_and_sign_algo(&self.key_pem, &PKCS_ED25519).map_err(|_| BAD_ID)
     }
 
-    fn expiry(&self, issuers: &[Pem; 2], pem: &str) -> Result<u64> {
+    fn params(&self) -> Result<CertificateParams> {
+        let mut p = CertificateParams::default();
+        let mut dn = DistinguishedName::new();
+        dn.push(
+            DnType::CountryName,
+            DnValue::PrintableString("CN".try_into().map_err(|_| BAD_ID)?),
+        );
+        dn.push(DnType::OrganizationName, "Mijia Device");
+        dn.push(DnType::CommonName, subject(&self.uid, &self.virtual_did)?);
+        p.distinguished_name = dn;
+        Ok(p)
+    }
+
+    /// The caller must pipe the resulting request to an authorized issuer.
+    /// This is the only enrollment operation that includes account identifiers.
+    pub fn request(&self) -> Result<serde_json::Value> {
+        let csr = self
+            .params()?
+            .serialize_request(&self.key()?)
+            .and_then(|r| r.pem())
+            .map_err(|_| BAD_ID)?;
+        Ok(serde_json::json!({"uid":self.uid,"virtual_did":self.virtual_did,"csr":csr}))
+    }
+
+    fn expiry_checked(&self, issuers: &[Pem; 2], pem: &str, require_current: bool) -> Result<u64> {
         if pem.len() > 8192 || !pem.trim_start().starts_with("-----BEGIN CERTIFICATE-----") {
             return Err(BAD_CERT);
         }
@@ -191,7 +245,7 @@ impl Enrollment {
             || dn.iter_common_name().next().and_then(|v| v.as_str().ok()) != Some(cn.as_str())
             || cert.public_key().raw != self.key()?.subject_public_key_info()
             || cert.is_ca()
-            || !cert.validity().is_valid()
+            || require_current && !cert.validity().is_valid()
             || cert
                 .key_usage()
                 .map_err(|_| BAD_CERT)?
@@ -212,8 +266,59 @@ impl Enrollment {
             .try_into()
             .map_err(|_| BAD_CERT)
     }
+
+    fn expiry(&self, issuers: &[Pem; 2], pem: &str) -> Result<u64> {
+        self.expiry_checked(issuers, pem, true)
+    }
+    fn apply(&mut self, issuers: &[Pem; 2], cert: String) -> Result<u64> {
+        let expires = self.expiry_checked(issuers, &cert, true)?;
+        if let Some(old) = &self.cert_pem
+            && self.expiry_checked(issuers, old, false)? >= expires
+        {
+            return Err(Error::Conflict("MIPS certificate is not newer"));
+        }
+        self.cert_pem = Some(cert);
+        Ok(expires)
+    }
 }
 
+/// Serialize changes by the CLI and the runtime using the same stable, pinned
+/// anchor. No persistent lock file is needed. Read and verify the anchor first.
+pub fn lock_anchor(anchor: &Path) -> Result<File> {
+    let lock = File::open(anchor).map_err(|_| BAD_PATH)?;
+    lock.try_lock()
+        .map_err(|_| Error::Busy("MIPS enrollment"))?;
+    Ok(lock)
+}
+
+/// Persist a validated identity atomically in its private directory.
+fn publish(path: &Path, item: &Enrollment, create: bool) -> Result<()> {
+    publish_private(path, item, create)
+}
+fn publish_private(path: &Path, item: &impl Serialize, create: bool) -> Result<()> {
+    let dir = path.parent().ok_or(BAD_PATH)?;
+    let mut temp = NamedTempFile::new_in(dir).map_err(|_| BAD_PATH)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| BAD_PATH)?;
+    }
+    let encoded = Zeroizing::new(serde_json::to_vec(item).map_err(|_| BAD_PATH)?);
+    temp.write_all(&encoded).map_err(|_| BAD_PATH)?;
+    temp.as_file().sync_all().map_err(|_| BAD_PATH)?;
+    if create {
+        temp.persist_noclobber(path).map_err(|_| BAD_PATH)?;
+    } else {
+        temp.persist(path).map_err(|_| BAD_PATH)?;
+    }
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| BAD_PATH)?;
+    Ok(())
+}
 pub fn load_identity(dir: &Path) -> Result<Identity> {
     load_pinned(dir, CA_HASH)
 }

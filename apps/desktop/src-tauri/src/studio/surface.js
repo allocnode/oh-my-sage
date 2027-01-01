@@ -38,7 +38,21 @@
       if (event.source !== parent || event.data !== 'sage:editor' || event.ports.length !== 1) return
       window.removeEventListener('message', receive)
       active = event.ports[0]
-      active.onmessage = ({ data }) => {
+      let inserting = false
+      active.onmessage = async ({ data }) => {
+        if (data?.kind === 'insert') {
+          if (inserting) return
+          inserting = true
+          let ok = false
+          try {
+            ok = !directoryOnly && (await insertCard?.(data)) === true
+          } catch {
+            ok = false
+          }
+          inserting = false
+          active.postMessage({ kind: 'inserted', ok })
+          return
+        }
         if (data?.kind === 'preview') {
           let graph
           try {
@@ -64,7 +78,7 @@
     }
     window.addEventListener('message', receive)
   })
-  let current, measure
+  let current, measure, insertCard
   async function request(method, params) {
     const port = await channel
     const id = ++next
@@ -270,9 +284,8 @@
   const originals = new Map()
   // The gateway overwrites cfg.name with the card type when normalizing
   // some older drawings. Keep their human labels searchable as well.
-  window.sageSavedLabels = (id) => new Map(
-    (originals.get(id)?.nodes ?? []).map((n) => [n.id, { type: n.type, label: n.cfg?.name }]),
-  )
+  window.sageSavedLabels = (id) =>
+    new Map((originals.get(id)?.nodes ?? []).map((n) => [n.id, { type: n.type, label: n.cfg?.name }]))
   // Use the editor's own file parser. It emits delete-all calls before it has
   // even visited the incoming cards. Collect its intent, apply replacements
   // first, and only then remove objects missing from the incoming backup.
@@ -625,6 +638,7 @@
   window.mountSageEditor = async function (editor) {
     const port = await channel
     try {
+      insertCard = editor.insert
       current = editor.current
       measure = editor.measure
       await editor.start({ callAPI }, restore, archiveRead)

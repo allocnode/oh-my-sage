@@ -20,7 +20,7 @@
   height: 49px;
   align-items: end;
   gap: 18px;
-  padding: 0 202px 0 18px;
+  padding: 0 305px 0 18px;
 }
 .studio-library .library-tabs > [data-slot='tabs-content'] {
   min-height: 0;

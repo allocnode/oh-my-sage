@@ -664,3 +664,252 @@ fn final_variable_change_is_not_action_equivalence() {
     assert_eq!(r["before"]["assertions"]["passed"], false);
     assert_eq!(r["after"]["assertions"]["passed"], true);
 }
+fn selected(id: &str, nodes: Vec<Value>) -> Value {
+    let mut g = graph(nodes);
+    g["id"] = json!(id);
+    g["cfg"]["id"] = json!(id);
+    g["cfg"]["userData"]["name"] = json!(format!("Rule {id}"));
+    g
+}
+
+fn watch_lamp(id: &str, value: bool, links: &[&str]) -> Value {
+    card(
+        id,
+        "deviceInput",
+        json!({"did":"lamp","siid":2,"piid":1,"operator":"=","v1":value}),
+        links,
+    )
+}
+
+#[test]
+fn joint_reports_only_property_changes_and_keeps_dotted_ids_local() {
+    let a = selected(
+        "a",
+        vec![click("in.1", &["out.x.trigger"]), set("out.x", true)],
+    );
+    let b = selected(
+        "b",
+        vec![
+            watch_lamp("in.1", true, &["wait.input"]),
+            card("wait", "delay", json!({"timeout":100}), &["out.x.trigger"]),
+            set("out.x", false),
+        ],
+    );
+    let s = json!({"untilMs":200,"events":[{"at":1,"node":"in.1"},{"at":20,"node":"in.1"}]});
+    let result = mijia_rules::simulation::joint(vec![a.clone(), b.clone()], s.clone()).unwrap();
+    assert_eq!(result["complete"], true, "{result}");
+    assert_eq!(result["execute"], false);
+    assert_eq!(result["feedbackCount"], 2);
+    assert_eq!(
+        actions(&result),
+        vec![(1, json!(true)), (20, json!(true)), (101, json!(false))]
+    );
+    assert_eq!(result["actions"][0]["ruleId"], "a");
+    assert_eq!(result["actions"][2]["ruleName"], "Rule b");
+    assert_eq!(result["actions"][2]["node"], "out.x");
+    assert_eq!(result["rules"][1]["actionCount"], 1);
+    assert_eq!(
+        result,
+        mijia_rules::simulation::joint(vec![a.clone(), b.clone()], s.clone()).unwrap()
+    );
+    let short = mijia_rules::simulation::joint(
+        vec![a, b],
+        json!({"untilMs":10,"events":[{"at":2,"node":"in.1"}]}),
+    )
+    .unwrap();
+    assert_eq!(short["windowSufficient"], false);
+    assert_eq!(short["timers"][0]["ruleId"], "b");
+    assert_eq!(short["timers"][0]["dueMs"], 102);
+}
+
+#[test]
+fn joint_shares_global_variables_and_isolates_scoped_values() {
+    let first = selected(
+        "Ra",
+        vec![
+            click("in", &["write.input"]),
+            card(
+                "write",
+                "varSetNumber",
+                json!({"scope":"global","id":"level","elements":[{"type":"const","value":"1"}]}),
+                &[],
+            ),
+        ],
+    );
+    let reacts = |rule: &str, scope: &str| {
+        selected(
+            rule,
+            vec![
+                card(
+                    "in",
+                    "varChange",
+                    json!({"scope":scope,"id":"level","operator":"=","v1":1}),
+                    &["out.trigger"],
+                ),
+                set("out", true),
+            ],
+        )
+    };
+    let second = reacts("Rb", "global");
+    let third = reacts("Rc", "Rc");
+    let result = mijia_rules::simulation::joint(
+        vec![first, second, third],
+        json!({"events":[{"at":10,"node":"in"},{"at":20,"node":"in","ruleId":"Rc"}]}),
+    )
+    .unwrap();
+    assert_eq!(result["complete"], true, "{result}");
+    assert_eq!(actions(&result), vec![(10, json!(true)), (20, json!(true))]);
+    assert_eq!(result["actions"][0]["ruleId"], "Rb");
+    assert_eq!(result["actions"][1]["ruleId"], "Rc");
+    assert_eq!(result["variables"]["global/level"], 1);
+}
+
+#[test]
+fn joint_does_not_predict_action_effects_or_send_offline_commands() {
+    let speaker = card(
+        "s",
+        "deviceOutput",
+        json!({"did":"lamp","siid":2,"aiid":1,"ins":[]}),
+        &[],
+    );
+    let a = selected(
+        "a",
+        vec![
+            click("start", &["s.trigger", "on.trigger"]),
+            speaker,
+            set("on", true),
+        ],
+    );
+    let b = selected(
+        "b",
+        vec![
+            watch_lamp("changed", true, &["off.trigger"]),
+            set("off", false),
+        ],
+    );
+    let result = mijia_rules::simulation::joint(
+        vec![a.clone(), b.clone()],
+        json!({"events":[{"at":1,"did":"lamp","online":false},{"at":2,"node":"start"}]}),
+    )
+    .unwrap();
+    assert_eq!(result["actionCount"], 0);
+    assert_eq!(result["warnings"][0]["ruleId"], "a");
+    assert_eq!(result["complete"], false);
+    let mut a = a;
+    a["nodes"][0]["outputs"]["output"] = json!(["s.trigger"]);
+    let result =
+        mijia_rules::simulation::joint(vec![a, b], json!({"events":[{"at":2,"node":"start"}]}))
+            .unwrap();
+    assert_eq!(result["actionCount"], 1);
+    assert_eq!(result["feedbackCount"], 0);
+}
+
+#[test]
+fn joint_stops_repeating_chains_and_skips_disabled_graphs() {
+    let mut a = selected(
+        "a",
+        vec![
+            watch_lamp("off", false, &["toggle.trigger"]),
+            set("toggle", true),
+        ],
+    );
+    let mut b = selected(
+        "b",
+        vec![
+            watch_lamp("on", true, &["toggle.trigger"]),
+            set("toggle", false),
+        ],
+    );
+    let s = json!({"events":[{"at":1,"did":"lamp","siid":2,"piid":1,"value":false}]});
+    let report = mijia_rules::simulation::joint(vec![a.clone(), b.clone()], s.clone()).unwrap();
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["warnings"][0]["code"], "feedback_cycle");
+    assert!(report["actionCount"].as_u64().unwrap() < 200);
+    b["cfg"]["enable"] = json!(false);
+    let report = mijia_rules::simulation::joint(vec![a.clone(), b.clone()], s.clone()).unwrap();
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["actionCount"], 1);
+    assert_eq!(report["rules"][1]["disabled"], true);
+    a["cfg"]["enable"] = json!(false);
+    let report = mijia_rules::simulation::joint(vec![a, b], s).unwrap();
+    assert_eq!(report["disabled"], true);
+    assert_eq!(report["actionCount"], 0);
+}
+
+#[test]
+fn joint_rejects_cross_graph_wires_and_ambiguous_rule_references() {
+    let bad = selected("a", vec![click("a", &["outside.trigger"])]);
+    let other = selected("b", vec![set("outside", true)]);
+    assert!(mijia_rules::simulation::joint(vec![bad, other.clone()], json!({})).is_err());
+    assert!(mijia_rules::simulation::joint(vec![other.clone(), other.clone()], json!({})).is_err());
+    let good = selected("a", vec![click("a", &[])]);
+    assert!(
+        mijia_rules::simulation::joint(
+            vec![good, other],
+            json!({"events":[{"at":0,"ruleId":"c","node":"a"}]})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn joint_limits_a_variable_only_cycle_without_claiming_success() {
+    let flip = |id: &str, from: u64, to: u64| {
+        selected(
+            id,
+            vec![
+                card(
+                    "watch",
+                    "varChange",
+                    json!({"scope":"global","id":"occupied","operator":"=","v1":from}),
+                    &["set.input"],
+                ),
+                card(
+                    "set",
+                    "varSetNumber",
+                    json!({"scope":"global","id":"occupied","elements":[{"type":"const","value":to.to_string()}]}),
+                    &[],
+                ),
+            ],
+        )
+    };
+    let result = mijia_rules::simulation::joint(
+        vec![flip("ra", 1, 0), flip("rb", 0, 1)],
+        json!({"events":[{"at":5,"id":"occupied","scope":"global","value":1}]}),
+    )
+    .unwrap();
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["warnings"][0]["code"], "feedback_cycle");
+    assert_eq!(result["warnings"][0]["node"], "set");
+    assert_eq!(result["warnings"][0]["ruleId"], "ra");
+}
+
+#[test]
+fn joint_same_named_registers_do_not_share_state() {
+    let rule = |id: &str| {
+        let mut gate = card("gate", "condition", json!({}), &[]);
+        gate["outputs"] = json!({"met":["yes.trigger"],"unmet":["no.trigger"]});
+        selected(
+            id,
+            vec![
+                click("button", &["gate.trigger"]),
+                card("reg", "register", json!({}), &["gate.condition"]),
+                gate,
+                set("yes", true),
+                set("no", false),
+            ],
+        )
+    };
+    let result = mijia_rules::simulation::joint(
+        vec![rule("ra"), rule("rb")],
+        json!({
+            "initial":{"registers":{"reg":true}},
+            "ruleRegisters":{"rb":{"reg":false}},
+            "events":[{"at":0,"did":"button","siid":2,"eiid":1}]
+        }),
+    )
+    .unwrap();
+    assert_eq!(actions(&result), vec![(0, json!(true)), (0, json!(false))]);
+    assert_eq!(result["actions"][0]["ruleId"], "ra");
+    assert_eq!(result["actions"][1]["ruleId"], "rb");
+}

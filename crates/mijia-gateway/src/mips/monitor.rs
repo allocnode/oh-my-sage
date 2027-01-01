@@ -3,7 +3,7 @@
 use super::{
     Address, Config, Mips,
     discovery::{Advertisement, DiscoveryError, GatewayPin, SERVICE},
-    enrollment::{Identity, load_identity, read_hub},
+    enrollment::{Identity, RENEW_MARGIN, load_identity, read_hub},
 };
 use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent};
 use mijia_service::{Error, Result, ports::HubIdentity};
@@ -67,7 +67,66 @@ struct Status {
     epoch: Option<[u8; 32]>,
     client: Option<Arc<Mips>>,
 }
+#[derive(Clone, Copy, Default)]
+struct Renewal {
+    provider: Option<&'static str>,
+    error: Option<&'static str>,
+    checked_at: Option<u64>,
+    renewed_at: Option<u64>,
+    next_at: Option<u64>,
+    expires: u64,
+    renewed: bool,
+}
+
 impl Status {
+    fn info(&self, auto: bool, renewal: Renewal, routes: &Value, time: u64) -> Value {
+        // Discovery and authentication are separate. Losing mDNS does not
+        // imply a missing or expired certificate.
+        let expires = if self.expires != 0 {
+            self.expires
+        } else {
+            renewal.expires
+        };
+        let remaining = expires.saturating_sub(time);
+        let warning = match (expires, remaining) {
+            (0, _) => Some("unknown"),
+            (_, 0) => Some("expired"),
+            (_, 1..=86400) => Some("critical"),
+            (_, 1..=RENEW_MARGIN) => Some("due"),
+            (_, 1..=604800) => Some("upcoming"),
+            _ => None,
+        };
+        let due = expires > 0 && remaining <= RENEW_MARGIN;
+        let connection = self.client.as_ref().map(|c| c.status());
+        let verified = routes["subscriptionsVerified"] == true
+            && connection == Some("ready")
+            && (!renewal.renewed || self.expires >= renewal.expires);
+        let phase = if !auto {
+            "off"
+        } else if renewal.error.is_some() {
+            "renewal_failed"
+        } else if renewal.checked_at.is_none() {
+            "checking"
+        } else if renewal.renewed {
+            "renewed"
+        } else if due {
+            "due"
+        } else {
+            "standby"
+        };
+        json!({
+            "discovery":self.state,"connection":connection,"certificateExpiresAt":expires,
+            "certificateWarning":warning, "renewalDue":due,"renewal":phase,
+            "renewalProvider":renewal.provider,"renewalError":renewal.error,
+            "lastRenewalCheckAt":renewal.checked_at,
+            "nextRenewalCheckAt":renewal.next_at.or_else(|| renewal.checked_at.map(|n|n.saturating_add(3600))),
+            "postRenewalVerified":renewal.renewed_at.map(|_|verified&&renewal.expires==self.expires),
+            "lastRenewalAt":renewal.renewed_at,
+            "signalSubscriptions":routes["signalSubscriptions"].as_u64().unwrap_or_default(),
+            "expectedSubscriptions":routes["expectedSubscriptions"].as_u64(),
+            "subscriptionsVerified":verified
+        })
+    }
     fn empty(state: &'static str) -> Self {
         Self {
             state,
@@ -87,6 +146,8 @@ fn now() -> u64 {
 pub struct Central {
     identity: HubIdentity,
     provision: Arc<Provision>,
+    renewal: Arc<watch::Sender<Renewal>>,
+    auto_renew: bool,
     started: OnceLock<()>,
     state: watch::Sender<Status>,
     stop: CancellationToken,
@@ -124,15 +185,57 @@ impl Central {
                 pin,
                 fingerprint,
             }),
+            renewal: Arc::new(watch::channel(Renewal::default()).0),
+            auto_renew: false,
             started: OnceLock::new(),
             state: watch::channel(Status::empty("starting")).0,
             stop: CancellationToken::new(),
         })
     }
 
+    pub fn with_auto_renew(mut self, enabled: bool) -> Self {
+        self.auto_renew = enabled;
+        self
+    }
+
     pub fn start(&self) {
         self.started.get_or_init(|| {
             let p = self.provision.clone();
+            if self.auto_renew {
+                let renewal = self.renewal.clone();
+                let provision = p.clone();
+                let cancel = self.stop.clone();
+                tokio::spawn(async move {
+                    while !cancel.is_cancelled() {
+                        let result = super::enrollment::renew_if_due(
+                            &provision.dir,
+                            &provision.settings.hub_did,
+                        )
+                        .await;
+                        let checked = now();
+                        let mut snapshot = *renewal.borrow();
+                        snapshot.checked_at = Some(checked);
+                        snapshot.renewed = false;
+                        snapshot.error = Some("identity_unavailable");
+                        if let Ok(check) = result {
+                            snapshot.provider = Some(check.provider);
+                            snapshot.expires = check.expires_at;
+                            snapshot.error = check.renewed.is_err().then_some("issuer_unavailable");
+                            if matches!(check.renewed, Ok(true)) {
+                                snapshot.renewed_at = Some(checked);
+                                snapshot.renewed = true;
+                            }
+                        }
+                        let delay = if snapshot.error.is_some() { 900 } else { 3600 };
+                        snapshot.next_at = Some(checked.saturating_add(delay));
+                        renewal.send_replace(snapshot);
+                        tokio::select! {
+                            _ = cancel.cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
+                        }
+                    }
+                });
+            }
             let tx = self.state.clone();
             let stop = self.stop.clone();
             tokio::spawn(async move {
@@ -159,6 +262,11 @@ impl Central {
             .map_or(state.state, |mips| mips.status())
     }
 
+    pub fn route_info(&self, routes: &Value) -> Value {
+        self.state
+            .borrow()
+            .info(self.auto_renew, *self.renewal.borrow(), routes, now())
+    }
     pub fn certificate_expires_at(&self) -> Option<u64> {
         let expires = self.state.borrow().expires;
         (expires > 0).then_some(expires)
@@ -527,4 +635,33 @@ mod tests {
         std::fs::write(&file, config.to_string()).unwrap();
         assert!(Central::load(dir.path(), "12345").is_err());
     }
+}
+
+#[test]
+fn status_keeps_certificate_and_readiness_separate() {
+    let state = Status::empty("offline");
+    let mut renewal = Renewal {
+        expires: 500000,
+        provider: Some("direct"),
+        checked_at: Some(1),
+        ..Default::default()
+    };
+    let report = state.info(
+        true,
+        renewal,
+        &json!({"subscriptionsVerified":true}),
+        499999,
+    );
+    assert_eq!(report["subscriptionsVerified"], false);
+    assert_eq!(report["renewal"], "due");
+    assert_eq!(report["certificateWarning"], "critical");
+    renewal.error = Some("issuer_unavailable");
+    assert_eq!(
+        state.info(true, renewal, &Value::Null, 500100)["renewal"],
+        "renewal_failed"
+    );
+    assert_eq!(
+        state.info(false, renewal, &Value::Null, 500100)["renewal"],
+        "off"
+    );
 }

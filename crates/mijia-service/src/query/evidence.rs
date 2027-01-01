@@ -18,12 +18,13 @@ struct Declaration<'a> {
     desc: String,
     visibility: &'static str,
     source: &'a Value,
+    port: Option<&'a Value>,
     editor: std::result::Result<EditorModel, &'static str>,
 }
 
 fn declarations<'a>(
     source: &'a Value,
-    normalized: &Value,
+    normalized: &'a Value,
     services: &[u64],
 ) -> Vec<Declaration<'a>> {
     let index = CapabilityIndex::build(normalized);
@@ -49,9 +50,10 @@ fn declarations<'a>(
                 };
                 // Keep filtered declarations visible here only. Never restore
                 // a missing input or an excluded service to the write model.
+                let port = index.get(key, &service["iid"], &item["iid"]);
                 let editor = if metadata {
                     Err("device_information")
-                } else if let Some(entry) = index.get(key, &service["iid"], &item["iid"]) {
+                } else if let Some(entry) = port {
                     EditorModel::from_entry(key, entry)
                 } else {
                     Err("missing_argument")
@@ -65,6 +67,7 @@ fn declarations<'a>(
                 };
                 result.push(Declaration {
                     address: (siid, key, id),
+                    port,
                     desc: format!("{name}-{}", item_label(item, kind, label)),
                     visibility,
                     source: item,
@@ -146,6 +149,14 @@ fn report(device: &Value, entries: &[Declaration<'_>], stored: &Stored<'_>) -> V
             "siid":siid, (key):id, "desc":entry.desc, "editor":editor, "visibility":entry.visibility,
             "reasons":reasons, "cards":cards.available, "stored":hits, "spec":entry.source
         });
+        if key != "eiid"
+            && entry.editor.is_ok()
+            && let Some(port) = entry.port
+            && let Some(model) = device["model"].as_str()
+            && let Some(limits) = crate::control::policy_limits(model, port)
+        {
+            item["controlLimits"] = limits;
+        }
         if !cards.unconfirmed.is_empty() {
             item["unconfirmedCards"] = json!(cards.unconfirmed);
         }

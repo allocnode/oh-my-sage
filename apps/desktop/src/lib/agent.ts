@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import type { LanguageModel } from 'ai'
 
 import assistantCatalog from './assistants.json'
@@ -10,6 +10,9 @@ export type AgentOptions = { effort?: string; summary?: string; verbosity?: stri
 export type ModelInfo = {
   id: string
   name: string
+  catalogEstimate?: boolean
+  contextWindow?: number
+  maxContextWindow?: number
   efforts?: string[]
   defaultEffort?: string | null
   verbosity?: boolean
@@ -63,6 +66,7 @@ export function agentModel(
   model: string,
   signal: AbortSignal,
   settings?: AgentOptions,
+  report?: (tokens: number) => void,
 ): LanguageModel {
   return {
     specificationVersion: 'v1',
@@ -86,9 +90,14 @@ export function agentModel(
         }
         signal.addEventListener('abort', abort, { once: true })
       })
+      const usage = new Channel<number>()
+      usage.onmessage = (tokens) => {
+        if (!signal.aborted && Number.isFinite(tokens)) report?.(tokens)
+      }
       try {
+        signal.throwIfAborted()
         const text = await Promise.race([
-          invoke<string>('agent_stream', { id, agent, model, prompt, options: settings }),
+          invoke<string>('agent_stream', { id, agent, model, prompt, options: settings, usage }),
           cancelled,
         ])
         signal.throwIfAborted()

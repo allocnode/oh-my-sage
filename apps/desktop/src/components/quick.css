@@ -1,0 +1,238 @@
+.quick-tools,
+.quick-pill,
+.quick-meter,
+.quick-level > div,
+.quick-agents button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.quick-tools,
+.quick-pop {
+  font:
+    500 13px/1.45 'Segoe UI Variable Text',
+    'Segoe UI',
+    'Microsoft YaHei UI',
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+.quick-tools {
+  min-width: 0;
+  justify-content: flex-end;
+  flex: 0 1 auto;
+}
+.quick-pill,
+.quick-meter {
+  border-radius: 999px;
+  cursor: pointer;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+}
+.quick-meter {
+  padding: 2px;
+  flex-shrink: 0;
+}
+.quick-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: clamp(65px, 16vw, 220px);
+}
+.quick-pill b {
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.quick-pill svg {
+  flex: none;
+}
+.quick-active,
+.quick-pill:hover,
+.quick-meter:hover,
+.quick-agents button:hover,
+.quick-track {
+  background: color-mix(in srgb, var(--ink) 7%, var(--paper));
+}
+.quick-pop {
+  z-index: 180;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 7px;
+  border-radius: 17px;
+  box-shadow: 0 8px 36px #0002;
+  max-height: var(--radix-popover-content-available-height);
+  max-width: calc(100vw - 24px);
+  overflow: auto;
+}
+.quick-agents {
+  width: 225px;
+}
+.quick-agents button {
+  padding: 8px 11px;
+  width: 100%;
+  border-radius: 11px;
+  cursor: pointer;
+}
+.quick-agents button svg:last-child {
+  margin-left: auto;
+  color: var(--green);
+}
+.quick-models {
+  width: 350px;
+}
+.quick-models .agent-pop {
+  border: none;
+}
+.quick-level {
+  padding: 7px 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.quick-level > div {
+  justify-content: space-between;
+}
+.quick-level strong {
+  color: var(--green);
+  margin-right: auto;
+}
+.quick-track {
+  border-radius: 20px;
+  margin-top: 4px;
+  background: transparent;
+  padding: 0;
+  gap: 2px !important;
+  flex-wrap: wrap;
+}
+.quick-track button {
+  border-radius: 16px;
+  flex: auto;
+  padding: 5px 4px;
+  cursor: pointer;
+}
+.quick-track button[aria-pressed='true'] {
+  color: #4795ec;
+  font-weight: 650;
+}
+.meter-others summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.meter-others > div {
+  margin-top: 10px;
+}
+.meter-others .usage-window {
+  margin-top: 4px;
+}
+.composer {
+  container-type: inline-size;
+}
+@container (max-width:430px) {
+  .quick-tools {
+    gap: 2px;
+  }
+  .quick-pill {
+    padding: 0 5px;
+  }
+  .quick-pill span {
+    max-width: 68px;
+  }
+  .quick-pill svg {
+    display: none;
+  }
+  .quick-meter svg {
+    width: 16px;
+  }
+}
+@container (max-width:325px) {
+  .composer .actions {
+    flex-wrap: wrap;
+  }
+  .quick-tools {
+    order: -1;
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+.quick-range {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  border-radius: 16px;
+  cursor: pointer;
+  margin-top: 14px;
+}
+.quick-range::-webkit-slider-thumb {
+  appearance: none;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  background: white;
+  box-shadow: 0 1px 6px #0004;
+}
+.quick-track button:hover {
+  background: var(--rail);
+}
+.agent-results small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.quick-pop.meter-tip {
+  display: grid;
+  gap: 10px;
+  width: min(290px, calc(100vw - 24px));
+  max-height: min(520px, var(--radix-popover-content-available-height, 80vh));
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.meter-tip > strong {
+  font-size: 15px;
+}
+.meter-tip small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.usage-window > div,
+.meter-form,
+.meter-reload {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.usage-window progress {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 5px;
+  margin: 6px 0;
+  display: block;
+}
+.usage-window progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.usage-window progress::-webkit-progress-value {
+  background: var(--green);
+  border-radius: 4px;
+}
+.meter-form input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.meter-reload,
+.meter-form button {
+  color: var(--green);
+  cursor: pointer;
+  justify-content: flex-start;
+}

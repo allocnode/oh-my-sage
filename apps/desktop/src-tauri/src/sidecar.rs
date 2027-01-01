@@ -150,6 +150,7 @@ impl Local {
                 "MIJIA_LOCAL_CONTROL",
                 "MIJIA_VRF_FILE",
                 "MIJIA_MIPS_IDENTITY_DIR",
+                "MIJIA_MIPS_AUTO_RENEW",
                 "MIJIA_CAMERA_DID",
                 "MIJIA_CAMERA_FILE",
                 "MIJIA_CAMERA_PEERS",

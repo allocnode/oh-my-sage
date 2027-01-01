@@ -1,3 +1,4 @@
+import { createParser } from 'eventsource-parser'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { tool, type LanguageModel } from 'ai'
 import { z } from 'zod'
@@ -26,6 +27,7 @@ export type ChatConfig = ModelConfig & {
 export type ChatMessage = SessionMessage
 export type ChatEvent = AgentOutput
 
+export type RateLimit = { remaining: number; name: 'tokens' | 'requests'; at: number }
 export interface ChatOptions {
   messages: ChatMessage[]
   message: string
@@ -36,6 +38,8 @@ export interface ChatOptions {
   allowDraft?: boolean
   draft?: Draft
   onDraft?: (draft: Draft) => void
+  onRateLimit?: (rate: RateLimit) => void
+  onUsage?: (tokens: number) => void
   onMessages?: (messages: ChatMessage[]) => void
 }
 
@@ -68,11 +72,35 @@ function session({ messages, onMessages, allowReads, signal }: ChatOptions): Age
   }
 }
 
+// Observe only provider-reported counters. The SDK consumes the original stream.
+function observeUsage(report: ChatOptions['onUsage']) {
+  if (!report) return
+  const decoder = new TextDecoder()
+  const parser = createParser((event) => {
+    if (event.type !== 'event' || event.data === '[DONE]') return
+    let frame
+    try {
+      frame = JSON.parse(event.data)
+    } catch {
+      return
+    }
+    const usage = frame?.usage ?? frame?.response?.usage
+    if (!usage) return
+    const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+    const input = usage.prompt_tokens ?? usage.input_tokens
+    const output = usage.completion_tokens ?? usage.output_tokens
+    const total = usage.total_tokens ?? (count(input) && count(output) ? input + output : null)
+    if (count(total)) report(total)
+  })
+  return (chunk: Uint8Array) => parser.feed(decoder.decode(chunk, { stream: true }))
+}
+
 // The model never selects a URL or HTTP headers. Keep credentials out of the
 // SDK, traces and persisted messages. Rust owns HTTP and sends ordered blocks.
 function transport(
   { baseURL, apiKey, temperature, topP, maxTokens, reasoningEffort }: ChatConfig,
   signal: AbortSignal,
+  { onRateLimit, onUsage }: ChatOptions,
 ): typeof fetch {
   return async (_url, init) => {
     signal.throwIfAborted()
@@ -80,13 +108,17 @@ function transport(
     // Omit unset sampling options even when the shared SDK supplies defaults.
     const body = JSON.stringify({
       ...JSON.parse(init.body),
+      // Some compatible servers reject stream_options. Ask the upstream OpenAI
+      // endpoint explicitly and observe other servers when they include usage.
+      ...(baseURL === 'https://api.openai.com/v1' ? { stream_options: { include_usage: true } } : {}),
       temperature,
       top_p: topP,
       max_tokens: maxTokens,
       reasoning_effort: reasoningEffort,
     })
     const id = crypto.randomUUID()
-    const channel = new Channel<number[]>()
+    const channel = new Channel<number[] | RateLimit>()
+    const observe = observeUsage(onUsage)
     let closed = false
     const cancel = () => {
       if (closed) return
@@ -105,8 +137,14 @@ function transport(
         signal.addEventListener('abort', abort, { once: true })
         channel.onmessage = (block) => {
           if (closed) return
+          if (!Array.isArray(block)) {
+            onRateLimit?.(block)
+            return
+          }
           if (block.length) {
-            c.enqueue(Uint8Array.from(block))
+            const bytes = Uint8Array.from(block)
+            observe?.(bytes)
+            c.enqueue(bytes)
           } else {
             // Command completion may arrive before large channel messages.
             closed = true
@@ -306,14 +344,14 @@ export async function* streamChat(options: ChatOptions): AsyncGenerator<ChatEven
       locale,
       model: () =>
         config.agent
-          ? agentModel(config.agent, config.model, turn.signal, config.options)
+          ? agentModel(config.agent, config.model, turn.signal, config.options, options.onUsage)
           : createModel(
               {
                 baseURL: 'https://desktop.invalid/v1',
                 apiKey: 'desktop',
                 model: config.model,
               },
-              transport(config, turn.signal),
+              transport(config, turn.signal, options),
             ),
       temperature: config.temperature,
       contextTokens: config.contextTokens,

@@ -2,7 +2,7 @@
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use reqwest::{Client, RequestBuilder, Response, Url};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::{State, ipc::Channel};
 use tokio::sync::watch;
 use zeroize::Zeroizing;
@@ -154,35 +154,93 @@ fn request(base_url: &str, api_key: String, body: Option<String>) -> Reply<Reque
     Ok(request)
 }
 
-async fn send(request: RequestBuilder) -> Reply<Response> {
+async fn send(request: RequestBuilder, channel: Option<&Channel<Frame>>) -> Reply<Response> {
     // Do not forward errors, redirects, provider headers or error bodies to
     // the webview. Any of these could include credentials or request content.
     let response = request.send().await.map_err(|_| UNREACHABLE)?;
+    if let Some(channel) = channel
+        && let Some(summary) = rate(response.headers())
+    {
+        channel.send(Frame::Rate(summary)).map_err(|_| CANCELLED)?;
+    }
     if !response.status().is_success() {
         return Err("model_rejected");
     }
     Ok(response)
 }
 
-fn model_names(bytes: &[u8]) -> Reply<Vec<String>> {
+fn model_names(bytes: &[u8]) -> Reply<Vec<Value>> {
     let list: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let mut names = list["data"]
-        .as_array()
-        .ok_or(INVALID)?
-        .iter()
-        .filter_map(|item| item["id"].as_str())
-        .map(str::trim)
-        .filter(|id| valid_name(id))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    names.sort_unstable();
-    names.dedup();
-    Ok(names)
+    let mut names = std::collections::BTreeMap::new();
+    for item in list["data"].as_array().ok_or(INVALID)? {
+        let Some(id) = item["id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| valid_name(id))
+        else {
+            continue;
+        };
+        let mut info = json!({"id":id,"name":id});
+        for (name, paths) in [
+            (
+                "contextWindow",
+                &[
+                    "/context_window",
+                    "/contextWindow",
+                    "/context_length",
+                    "/limit/context",
+                    "/max_model_len",
+                    "/max_context_length",
+                    "/max_context_tokens",
+                    "/top_provider/context_length",
+                ][..],
+            ),
+            (
+                "maxContextWindow",
+                &["/max_context_window", "/maxContextWindow"][..],
+            ),
+        ] {
+            if let Some(n) = paths.iter().find_map(|path| {
+                item.pointer(path)?
+                    .as_u64()
+                    .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+            }) {
+                info[name] = json!(n);
+            }
+        }
+        let levels = ["supported_reasoning_levels", "reasoning_efforts", "efforts"]
+            .into_iter()
+            .find_map(|name| item[name].as_array());
+        let mut efforts = vec![];
+        for level in levels.into_iter().flatten() {
+            if let Some(e) = level.as_str().or_else(|| level["effort"].as_str())
+                && valid_parameters(&json!({"reasoning_effort":e}))
+                && !efforts.contains(&e)
+            {
+                efforts.push(e);
+            }
+        }
+        if !efforts.is_empty() {
+            info["efforts"] = json!(efforts);
+            if let Some(e) = item["default_reasoning_level"]
+                .as_str()
+                .filter(|e| efforts.contains(e))
+            {
+                info["defaultEffort"] = json!(e);
+            }
+        }
+        if info.as_object().is_some_and(|m| m.len() > 2) {
+            names.insert(id, info);
+        } else {
+            names.entry(id).or_insert_with(|| json!(id));
+        }
+    }
+    Ok(names.into_values().collect())
 }
 
 #[tauri::command]
-pub async fn api_models(base_url: String, api_key: String) -> Reply<Vec<String>> {
-    let mut response = send(request(&base_url, api_key, None)?).await?;
+pub async fn api_models(base_url: String, api_key: String) -> Reply<Vec<Value>> {
+    let mut response = send(request(&base_url, api_key, None)?, None).await?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHABLE)? {
         if chunk.len() > MAX_RESPONSE - bytes.len() {
@@ -193,8 +251,36 @@ pub async fn api_models(base_url: String, api_key: String) -> Reply<Vec<String>>
     model_names(&bytes)
 }
 
-async fn forward(request: RequestBuilder, channel: Channel<Vec<u8>>) -> Reply<()> {
-    let mut response = send(request).await?;
+// The smallest remaining rate window is the active bottleneck. This says
+// nothing about the account balance and no untrusted header text crosses IPC.
+fn rate(headers: &reqwest::header::HeaderMap) -> Option<Value> {
+    let number = |key: String| headers.get(key)?.to_str().ok()?.parse::<u64>().ok();
+    let (remaining, name) = ["tokens", "requests"]
+        .into_iter()
+        .filter_map(|name| {
+            let cap = number(format!("x-ratelimit-limit-{name}"))?;
+            let left = number(format!("x-ratelimit-remaining-{name}"))?;
+            if cap == 0 || left > cap {
+                return None;
+            }
+            Some((100. * left as f64 / cap as f64, name))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    Some(json!({"remaining":remaining,"name":name,"at":at}))
+}
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum Frame {
+    Data(Vec<u8>),
+    Rate(Value),
+}
+
+async fn forward(request: RequestBuilder, channel: Channel<Frame>) -> Reply<()> {
+    let mut response = send(request, Some(&channel)).await?;
     let mut remaining = MAX_RESPONSE;
     // A provider can fragment a small response into many tiny packets.
     let mut chunks_left = 131_072usize;
@@ -202,12 +288,14 @@ async fn forward(request: RequestBuilder, channel: Channel<Vec<u8>>) -> Reply<()
         remaining = remaining.checked_sub(bytes.len()).ok_or(LIMIT)?;
         for block in bytes.chunks(16 * 1024) {
             chunks_left = chunks_left.checked_sub(1).ok_or(LIMIT)?;
-            channel.send(block.to_vec()).map_err(|_| CANCELLED)?;
+            channel
+                .send(Frame::Data(block.to_vec()))
+                .map_err(|_| CANCELLED)?;
         }
     }
     // The command promise may resolve before an asynchronous channel fetch.
     // End on the same ordered channel so a slow final block cannot be lost.
-    channel.send(Vec::new()).map_err(|_| CANCELLED)
+    channel.send(Frame::Data(Vec::new())).map_err(|_| CANCELLED)
 }
 
 #[tauri::command]
@@ -217,7 +305,7 @@ pub async fn model_stream(
     base_url: String,
     api_key: String,
     body: String,
-    channel: Channel<Vec<u8>>,
+    channel: Channel<Frame>,
 ) -> Reply<()> {
     let (_lease, mut cancelled) = streams.register(id)?;
     let request = request(&base_url, api_key, Some(body))?;
@@ -294,6 +382,37 @@ mod tests {
         ] {
             assert_eq!(model_names(invalid.as_bytes()), Err(INVALID));
         }
+    }
+
+    #[test]
+    fn api_metadata_projects_only_the_declared_model_limits() {
+        let rows=model_names(br#"{"data":[{"id":"model","owner":"hidden","context_length":128000,"supported_reasoning_levels":[{"effort":"high"},"high","hidden"]},{"id":"model"},{"id":"small","context_window":-1}]}"#).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                json!({"id":"model","name":"model","contextWindow":128000,"efforts":["high"]}),
+                json!("small")
+            ]
+        );
+    }
+
+    #[test]
+    fn rate_reports_only_the_most_constrained_valid_window() {
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("authorization", "hidden".parse().unwrap());
+        h.insert("x-ratelimit-limit-tokens", "0".parse().unwrap());
+        h.insert("x-ratelimit-remaining-tokens", "50".parse().unwrap());
+        assert_eq!(rate(&h), None);
+        h.insert("x-ratelimit-limit-tokens", "200".parse().unwrap());
+        h.insert("x-ratelimit-limit-requests", "100".parse().unwrap());
+        h.insert("x-ratelimit-remaining-requests", "10".parse().unwrap());
+        let r = rate(&h).unwrap();
+        assert_eq!(r["name"], "requests");
+        assert_eq!(r["remaining"].as_f64(), Some(10.));
+        assert!(r["at"].as_u64().is_some());
+        assert_eq!(r.as_object().unwrap().len(), 3);
+        h.insert("x-ratelimit-remaining-requests", "101".parse().unwrap());
+        assert_eq!(rate(&h).unwrap()["name"], "tokens");
     }
 
     #[test]

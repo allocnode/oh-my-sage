@@ -43,7 +43,7 @@ fn model(row: &Value) -> Option<ModelInfo> {
     } else {
         entries(&row["additional_speed_tiers"]).any(|tier| tier == "fast")
     };
-    Some(ModelInfo {
+    let mut item = ModelInfo {
         id: id.to_owned(),
         name: name.to_owned(),
         summary: !efforts.is_empty() && row["supports_reasoning_summary_parameter"] != false,
@@ -51,7 +51,10 @@ fn model(row: &Value) -> Option<ModelInfo> {
         fast,
         default_effort,
         efforts,
-    })
+        ..Default::default()
+    };
+    item.limits(row);
+    Some(item)
 }
 
 fn parse(bytes: &[u8]) -> Reply<Vec<ModelInfo>> {
@@ -128,6 +131,7 @@ mod tests {
              "supports_reasoning_summary_parameter":false,
              "default_reasoning_level":"high","additional_speed_tiers":["fast"]},
             {"slug":"demo","display_name":"Example","visibility":"list","priority":1,
+             "context_window":272000,"max_context_window":872000,
              "default_reasoning_level":"low","supported_in_api":false,
              "supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"},{"effort":"low"},{"effort":"--bad"}],
              "support_verbosity":true,"service_tiers":[{"id":"priority"}]},
@@ -137,6 +141,8 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "demo");
         assert_eq!(models[0].name, "Example");
+        assert_eq!(models[0].context_window, Some(272_000));
+        assert_eq!(models[0].max_context_window, Some(872_000));
         assert_eq!(models[0].efforts, ["low", "ultra"]);
         assert_eq!(models[0].default_effort.as_deref(), Some("low"));
         assert!(models[0].verbosity && models[0].fast && models[0].summary);

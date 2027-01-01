@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   ArrowUpRight,
-  ChevronDown,
   ChevronRight,
   CircleCheck,
   Copy,
@@ -20,13 +19,16 @@ import {
 import { toast } from 'sonner'
 import { LivingRoom } from './LivingRoom'
 import { Button } from './ui/button'
-import { AgentChooser, agentName, applyCheckedModel } from './AgentChooser'
+import { AgentChooser, applyCheckedModel } from './AgentChooser'
 import { Switch } from './ui/switch'
 import { Sheet } from './Fields'
 import type { ChatMessage, ChatConfig } from '@/lib/chat'
 import type { Draft, Text } from '@/lib/model'
 
+import { QuickModels } from './QuickModels'
 export type Thread = {
+  rate?: import('@/lib/chat').RateLimit
+  tokens?: number
   id: string
   name: string
   messages: ChatMessage[]
@@ -166,6 +168,7 @@ export function Chat({
   attached,
   detach,
   edit,
+  changeModel,
   send,
   stop,
   ask,
@@ -181,6 +184,7 @@ export function Chat({
   config: Model
   attached?: Draft
   detach: () => void
+  changeModel?: (v: Model) => void
   edit: () => void
   send: () => void
   stop: () => void
@@ -340,17 +344,12 @@ export function Chat({
             >
               <Plus />
             </Button>
-            <Button variant="ghost" size="sm" disabled={!!progress} onClick={edit}>
-              <span className="model-name" title={config.agent ? config.model : undefined}>
-                {config.agent
-                  ? [agentName(config.agent), config.selected?.name || config.model, config.options?.effort]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : config.model || t('设置模型', 'Set up model')}
-              </span>
-              <ChevronDown />
-            </Button>
             <span className="spacer" />
+            <QuickModels
+              {...{ config, t, edit, ask, thread }}
+              disabled={!!progress}
+              change={changeModel ?? edit}
+            />
             {progress ? (
               <Button className="round" size="icon" title={t('停止', 'Stop')} onClick={stop}>
                 <Square fill="currentColor" />

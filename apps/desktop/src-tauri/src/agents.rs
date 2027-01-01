@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 #[path = "agent_run.rs"]
-mod run;
+pub(crate) mod run;
 use crate::{Reply, model::Streams};
 use tauri::State;
 
@@ -322,6 +322,7 @@ pub async fn agent_models(agent: String, refresh: Option<bool>) -> Reply<Vec<run
 
 #[tauri::command]
 pub async fn agent_stream(
+    usage: tauri::ipc::Channel<u64>,
     streams: State<'_, Streams>,
     id: String,
     agent: String,
@@ -339,6 +340,9 @@ pub async fn agent_stream(
         &model,
         &prompt,
         options.unwrap_or_default(),
+        move |tokens| {
+            let _ = usage.send(tokens);
+        },
     );
     tokio::select! {
         biased;
@@ -469,7 +473,16 @@ mod tests {
                 .iter()
                 .filter(|r| r["efforts"].as_array().is_some_and(|v| !v.is_empty()))
                 .count();
-            println!("{name}: {} models, {adjustable} with levels", rows.len());
+            let windows = info
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["contextWindow"].as_u64().is_some())
+                .count();
+            println!(
+                "{name}: {} models, {adjustable} with levels, {windows} with limits",
+                rows.len()
+            );
             assert!(!rows.is_empty());
             found += 1;
         }

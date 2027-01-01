@@ -52,7 +52,14 @@ impl Rehearsal {
         let scenario = document(&self.scenario)?;
         match &self.before {
             Some(before) => simulation::compare(&document(before)?, &graph, &scenario),
-            None => simulation::simulate(&graph, &scenario),
+            None => match graph {
+                Value::Array(graphs)
+                    if graphs.first().is_some_and(|g| g.get("nodes").is_some()) =>
+                {
+                    simulation::joint(graphs, scenario)
+                }
+                graph => simulation::simulate(&graph, &scenario),
+            },
         }
     }
 }

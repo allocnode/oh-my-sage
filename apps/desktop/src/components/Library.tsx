@@ -1,4 +1,6 @@
+import { cardRole } from './DeviceCards'
 import { hubDraft } from '@/lib/rehearsal'
+import { RuleReview } from './RuleReview'
 import { GeekStudio } from './GeekStudio'
 import { Startup } from './Startup'
 import { Table } from './Fields'
@@ -306,6 +308,7 @@ export function Library(props: LibraryProps) {
   const [source, change] = useState('geek')
   // Keep unsaved canvas work during a missed heartbeat. A disconnected
   // profile clears its session and unmounts the editor.
+  const [generation, reload] = useState(0)
   const studio = !!session && !devices
   const [file, store] = useState<SceneFile | undefined>(props.scenes?.current)
   function setFile(next?: SceneFile) {
@@ -334,6 +337,7 @@ export function Library(props: LibraryProps) {
             <>
               <TabsContent value="geek" forceMount className="studio-stage">
                 <GeekStudio
+                  key={generation}
                   session={session}
                   online={props.connected}
                   checkService={props.checkService}
@@ -345,7 +349,7 @@ export function Library(props: LibraryProps) {
               </TabsContent>
               <TabsContent value="index">
                 <div className="page">
-                  <HubList {...props} />
+                  <HubList key={session} {...props} resetStudio={() => reload((n) => n + 1)} />
                 </div>
               </TabsContent>
             </>
@@ -365,7 +369,15 @@ export function Library(props: LibraryProps) {
   )
 }
 
-function HubList({ devices, t, connected, connect, open }: LibraryProps) {
+function HubList({
+  devices,
+  t,
+  connected,
+  connect,
+  open,
+  resetStudio,
+}: LibraryProps & { resetStudio?: () => void }) {
+  const [review, inspectRule] = useState<Rule | 'conflicts'>()
   const [rows, setRows] = useState<(Rule | Device)[]>([])
   const [error, fail] = useState('')
   const [query, search] = useState('')
@@ -502,8 +514,35 @@ function HubList({ devices, t, connected, connect, open }: LibraryProps) {
             <>
               <LibrarySearch t={t} query={query} search={search} matches={matches.length} total={rows.length}>
                 <span className="spacer" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || pending}
+                  onClick={() => inspectRule('conflicts')}
+                >
+                  {t('检查冲突', 'Check conflicts')}
+                </Button>
                 {refresh}
               </LibrarySearch>
+              {review && (
+                <RuleReview
+                  t={t}
+                  target={review}
+                  studio={!!resetStudio}
+                  close={() => inspectRule(undefined)}
+                  restored={() => {
+                    inspectRule(undefined)
+                    resetStudio?.()
+                    set((v) => v + 1)
+                    toast.success(t('已恢复这条自动化', 'Automation restored'))
+                  }}
+                  find={(id) => {
+                    setState('all')
+                    search(id)
+                    inspectRule(undefined)
+                  }}
+                />
+              )}
               <div className="home-tabs mb-3" role="group" aria-label={t('启用状态', 'Rule status')}>
                 {filters.map(([key, label]) => (
                   <button key={key} aria-pressed={state === key} onClick={() => setState(key)}>
@@ -539,6 +578,15 @@ function HubList({ devices, t, connected, connect, open }: LibraryProps) {
                         </>
                       }
                     >
+                      <Button
+                        className="rule-history"
+                        variant="outline"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => inspectRule(row)}
+                      >
+                        {t('历史版本', 'History')}
+                      </Button>
                       {(has('trace') || (has('snapshot') && has('compare_snapshot'))) && (
                         <Button variant="outline" size="sm" disabled={pending} onClick={() => trace(row)}>
                           {has('trace') ? t('执行追踪', 'Trace') : t('状态对比', 'Compare')}
@@ -628,8 +676,8 @@ function HubList({ devices, t, connected, connect, open }: LibraryProps) {
                         </div>
                       )}
                     </>,
-                    e.cards?.join(', '),
-                    e.unconfirmedCards?.join(', '),
+                    e.cards?.map((id) => cardRole(id, t)).join('、'),
+                    e.unconfirmedCards?.map((id) => cardRole(id, t)).join('、'),
                   ])}
                 />
               </>

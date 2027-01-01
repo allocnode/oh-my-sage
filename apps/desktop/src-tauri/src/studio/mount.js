@@ -202,6 +202,44 @@ window.mountSageEditor({
       }
     }
   },
+  async insert({ did, role, siid, piid, aiid, eiid }) {
+    if (
+      !['deviceInput', 'deviceInputSetVar', 'deviceGet', 'deviceGetSetVar', 'deviceOutput'].includes(role) ||
+      !document.querySelector('.graph-toolbar') ||
+      Jd.settings.replaceDeviceCardId ||
+      !Jd.graphTool.id
+    )
+      return false
+    const device = Jd.gateway.data.devList.find((d) => d.did === did)
+    if (!device?.urn?.startsWith('urn:miot-spec-v2:device:')) return false
+    const ids = Object.entries({ piid, aiid, eiid }).filter(([, v]) => v != null)
+    if (ids.length !== 1 || ![siid, ids[0][1]].every((v) => Number.isSafeInteger(v) && v > 0)) return false
+    const props = { siid, [ids[0][0]]: ids[0][1] }
+    // Match the native picker's sequence. Rendering a port before its
+    // specification loads can unmount the entire canvas.
+    const graph = Jd.graphTool.id
+    const cached = Jd.gateway.data.urnMap[device.urn]
+    if (!Array.isArray(cached?.action)) await Jd.gateway.getDeviceDetail(device.urn)
+    if (
+      Jd.graphTool.id !== graph ||
+      Jd.settings.replaceDeviceCardId ||
+      !document.querySelector('.graph-toolbar') ||
+      !Array.isArray(Jd.gateway.data.urnMap[device.urn]?.action)
+    )
+      return false
+    const last = Jd.data.at(-1)?.cfg?.pos
+    const card = Jd.appendInstance({
+      did,
+      urn: device.urn,
+      type: role,
+      x: (last?.x ?? 0) + (last ? (last.width || 220) + 60 : 0),
+      y: last?.y ?? 0,
+      isTiHuan: { props, deviceType: role },
+    })
+    if (!card) return false
+    requestAnimationFrame(() => Jd.transformTool.moveElementToCenter(card.id))
+    return true
+  },
   current() {
     const cfg = Jd.graphTool?.graphConfig
     if (
