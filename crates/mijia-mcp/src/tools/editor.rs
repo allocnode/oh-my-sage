@@ -30,9 +30,22 @@ impl Operations {
             if read == ReadMethod::GetApiList {
                 return Err(Error::Invalid("editor method"));
             }
-            return hub
+            let mut data = hub
                 .read(read, payload, std::time::Duration::from_secs(30))
-                .await;
+                .await?;
+            if read == ReadMethod::GetDevList && data.is_object() {
+                data.as_object_mut().unwrap().remove("automation");
+                if self
+                    .automation
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.0.is_some())
+                {
+                    let info = self.automation_status().await?;
+                    data["automation"] = json!({"mode":info["mode"],"rules":info["rules"],"presets":info["presets"]});
+                }
+            }
+            return Ok(data);
         }
         if matches!(method, "createVar" | "deleteVar" | "setVarValue") {
             let tool = match method {

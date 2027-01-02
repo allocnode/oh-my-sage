@@ -9,7 +9,10 @@ use std::{
 
 use mijia_service::{
     Error, Result,
-    ports::{Connections, Connector, HubIdentity, Lease, LoginCode, Operation},
+    ports::{
+        Connections, Connector, HubIdentity, Lease, LoginCode, LoginDiagnostic, LoginStage,
+        Operation,
+    },
 };
 use tokio::{
     sync::Mutex,
@@ -44,6 +47,10 @@ pub trait LoginProvider: Send + Sync {
     fn revision(&self) -> Option<std::time::SystemTime> {
         Some(std::time::UNIX_EPOCH)
     }
+    /// The first interactive connection still has a bounded wait in the desktop.
+    fn staged(&self) -> bool {
+        false
+    }
     fn replaceable(&self) -> bool {
         false
     }
@@ -52,22 +59,6 @@ pub trait LoginProvider: Send + Sync {
 const POLL: Duration = Duration::from_secs(15);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 const RETRIES: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
-
-fn login_cause(err: &Error) -> &'static str {
-    match err {
-        Error::Disconnected => "offline",
-        Error::Timeout(_) => "timeout",
-        Error::LoginRejected => "code-rejected",
-        Error::Rejected(_) => "gateway-rejected",
-        Error::Protocol(_) => "invalid-response",
-        Error::Unavailable(_) => "authorization-unavailable",
-        Error::Storage(_) => "account-file-unavailable",
-        Error::Conflict(_) => "identity-mismatch",
-        Error::Invalid(_) => "invalid-configuration",
-        Error::Busy(_) => "busy",
-        _ => "failed",
-    }
-}
 
 /// A replacement is authenticated off to the side. Cloned leases keep their
 /// original peer and can never silently start talking to its replacement.
@@ -79,6 +70,7 @@ pub struct Sessions {
     maintenance_started: AtomicBool,
     maintenance_stopped: AtomicBool,
     retry_at: RwLock<Option<tokio::time::Instant>>,
+    diagnostic: RwLock<Option<LoginDiagnostic>>,
     stop_maintenance: CancellationToken,
 }
 
@@ -92,6 +84,7 @@ impl Sessions {
             maintenance_started: AtomicBool::new(false),
             maintenance_stopped: AtomicBool::new(false),
             retry_at: RwLock::new(None),
+            diagnostic: RwLock::new(None),
             stop_maintenance: CancellationToken::new(),
         }
     }
@@ -113,6 +106,7 @@ impl Sessions {
         let mut generation = self.next.load(Ordering::Relaxed);
         let mut version = None;
         let mut failures = 0usize;
+        let mut used_short_retry = false;
         let mut next_try = tokio::time::Instant::now();
         let mut watched = 0;
         let mut missed = 0;
@@ -154,6 +148,7 @@ impl Sessions {
             let current = self.next.load(Ordering::Relaxed);
             let Some(revision) = source.revision() else {
                 self.set_retry(None);
+                self.record(None);
                 version = None;
                 self.maintenance_stopped.store(false, Ordering::Release);
                 sleep(Duration::from_secs(2)).await;
@@ -164,6 +159,7 @@ impl Sessions {
                 version = Some(revision);
                 self.set_retry(None);
                 failures = 0;
+                used_short_retry = false;
                 next_try = tokio::time::Instant::now();
                 self.maintenance_stopped.store(false, Ordering::Release);
             }
@@ -190,13 +186,34 @@ impl Sessions {
                     continue;
                 }
                 self.set_retry(None);
+                self.record(None);
+                let started = tokio::time::Instant::now();
                 match self.try_login_locked(address, source).await {
                     Ok(()) => {
                         eprintln!("hub login: connected after {failures} failed attempts");
                         failures = 0;
                     }
                     Err((stage, err)) => {
-                        let cause = login_cause(&err);
+                        let failure = LoginDiagnostic::failure(stage, &err, started.elapsed());
+                        self.record(Some(failure));
+                        if let Ok(line) = serde_json::to_string(&failure) {
+                            eprintln!("hub login diagnostic: {line}");
+                        }
+                        // Only a new, unpromoted grant gets one short network retry.
+                        // A connected hub, a rejection or an identity/storage failure never does.
+                        if failures == 0
+                            && generation == 1
+                            && source.staged()
+                            && stage != LoginStage::Persist
+                            && matches!(err, Error::Disconnected | Error::Timeout(_))
+                        {
+                            let delay = Duration::from_secs(3);
+                            next_try = tokio::time::Instant::now() + delay;
+                            self.set_retry(Some(next_try));
+                            used_short_retry = true;
+                            failures = 1;
+                            continue;
+                        }
                         match (stage, err) {
                             (
                                 _,
@@ -205,20 +222,21 @@ impl Sessions {
                                 | Error::Busy(_)
                                 | Error::Protocol(_),
                             )
-                            | ("connect-hub", Error::LoginRejected | Error::Rejected(_)) => {
-                                let delay = RETRIES[failures.min(RETRIES.len() - 1)];
+                            | (LoginStage::Connect, Error::LoginRejected | Error::Rejected(_)) => {
+                                let index = failures.saturating_sub(usize::from(used_short_retry));
+                                let delay = RETRIES[index.min(RETRIES.len() - 1)];
                                 failures = failures.saturating_add(1);
                                 next_try = tokio::time::Instant::now() + delay;
                                 self.set_retry(Some(next_try));
                                 eprintln!(
-                                    "hub login: {stage} {cause}, attempt {failures}, retry in {}s",
+                                    "hub login: attempt {failures}, retry in {}s",
                                     delay.as_secs()
                                 );
                             }
                             _ => {
                                 self.maintenance_stopped.store(true, Ordering::Release);
                                 eprintln!(
-                                    "hub login: {stage} {cause}, waiting for updated authorization or manual login"
+                                    "hub login: waiting for updated authorization or manual login"
                                 );
                                 continue;
                             }
@@ -227,6 +245,12 @@ impl Sessions {
                 }
             }
             sleep(POLL).await;
+        }
+    }
+
+    fn record(&self, diagnostic: Option<LoginDiagnostic>) {
+        if let Ok(mut current) = self.diagnostic.write() {
+            *current = diagnostic;
         }
     }
 
@@ -240,22 +264,24 @@ impl Sessions {
         &self,
         address: &str,
         source: &dyn LoginProvider,
-    ) -> std::result::Result<(), (&'static str, Error)> {
+    ) -> std::result::Result<(), (LoginStage, Error)> {
         let deadline = tokio::time::Instant::now() + LOGIN_TIMEOUT;
         let (code, on_connect) = tokio::time::timeout_at(deadline, source.prepare())
             .await
             .unwrap_or(Err(Error::Timeout("automatic login")))
-            .map_err(|err| ("obtain-code", err))?;
+            .map_err(|err| (LoginStage::Grant, err))?;
         if self.stop_maintenance.is_cancelled() {
-            return Err(("connect-hub", Error::Disconnected));
+            return Err((LoginStage::Connect, Error::Disconnected));
         }
         tokio::time::timeout_at(
             deadline,
             self.connect_locked(address.to_owned(), code, on_connect),
         )
         .await
-        .unwrap_or(Err(Error::Timeout("automatic login")))
-        .map_err(|err| ("connect-hub", err))
+        .unwrap_or(Err((
+            LoginStage::Connect,
+            Error::Timeout("automatic login"),
+        )))
     }
 
     async fn connect_locked(
@@ -263,19 +289,26 @@ impl Sessions {
         address: String,
         code: LoginCode,
         on_connect: Option<OnConnect<'_>>,
-    ) -> Result<()> {
-        let hub = self.connector.connect(address, code).await?;
+    ) -> std::result::Result<(), (LoginStage, Error)> {
+        let hub = self
+            .connector
+            .connect(address, code)
+            .await
+            .map_err(|err| (LoginStage::Connect, err))?;
         if !hub.is_connected() {
             let _ = hub.close().await;
-            return Err(Error::Disconnected);
+            return Err((LoginStage::Connect, Error::Disconnected));
         }
         if let Some(ready) = on_connect {
             let result = if self.stop_maintenance.is_cancelled() {
-                Err(Error::Disconnected)
+                Err((LoginStage::Connect, Error::Disconnected))
             } else if hub.identity() != Some(ready.expected) {
-                Err(Error::Conflict("cannot verify automatic hub identity"))
+                Err((
+                    LoginStage::Connect,
+                    Error::Conflict("cannot verify automatic hub identity"),
+                ))
             } else {
-                (ready.accept)()
+                (ready.accept)().map_err(|err| (LoginStage::Persist, err))
             };
             if let Err(error) = result {
                 let _ = hub.close().await;
@@ -283,11 +316,12 @@ impl Sessions {
             }
         }
         self.set_retry(None);
+        self.record(None);
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
         let previous = self
             .active
             .write()
-            .map_err(|_| Error::Disconnected)?
+            .map_err(|_| (LoginStage::Connect, Error::Disconnected))?
             .replace(Lease { generation, hub });
         self.maintenance_stopped.store(false, Ordering::Release);
         if let Some(old) = previous {
@@ -312,6 +346,10 @@ impl Connections for Sessions {
         } else {
             Some("pending")
         }
+    }
+
+    fn login_diagnostic(&self) -> Option<LoginDiagnostic> {
+        *self.diagnostic.read().ok()?
     }
 
     fn retry_after_seconds(&self) -> Option<u64> {
@@ -345,7 +383,9 @@ impl Connections for Sessions {
                     "The hub is already connected and ready",
                 )));
             }
-            self.connect_locked(address, code, None).await
+            self.connect_locked(address, code, None)
+                .await
+                .map_err(|(_, err)| err)
         })
     }
 
@@ -441,17 +481,18 @@ mod tests {
             assert_eq!(committed.load(Ordering::Relaxed), 0);
         }
         let failed = OnConnect::pinned("12345", || Err(Error::Storage("staged")));
-        assert!(
+        assert!(matches!(
             sessions
                 .connect_locked("one".into(), dummy(), Some(failed))
-                .await
-                .is_err()
-        );
+                .await,
+            Err((LoginStage::Persist, Error::Storage(_)))
+        ));
         assert!(sessions.active().is_none());
         let accepted = OnConnect::pinned("12345", accept);
         sessions
             .connect_locked("one".into(), dummy(), Some(accepted))
-            .await?;
+            .await
+            .map_err(|(_, err)| err)?;
         assert!(sessions.active().is_some());
         assert_eq!(committed.load(Ordering::Relaxed), 1);
         Ok(())
@@ -505,6 +546,9 @@ mod tests {
     }
 
     impl LoginProvider for Probe {
+        fn staged(&self) -> bool {
+            self.scenario.starts_with("enroll ")
+        }
         fn fresh(&self) -> Operation<'_, LoginCode> {
             Box::pin(async move {
                 let sequence = self.issued.fetch_add(1, Ordering::Relaxed) + 1;
@@ -531,7 +575,12 @@ mod tests {
                     let sequence = self.connections.fetch_add(1, Ordering::Relaxed) + 1;
                     assert!(*code.into_bytes() == *Self::input(sequence)?.into_bytes());
                     match self.scenario {
-                        "offline" => return Err(Error::Disconnected),
+                        "offline" | "enroll offline" => return Err(Error::Disconnected),
+                        "enroll dropped" if sequence == 1 => {
+                            sleep(Duration::from_secs(9)).await;
+                            return Err(Error::Disconnected);
+                        }
+                        "enroll denied" => return Err(Error::LoginRejected),
                         "recover" if sequence <= 4 => return Err(Error::Disconnected),
                         "identity" if sequence == 1 => {
                             return Err(Error::Conflict("identity mismatch"));
@@ -563,6 +612,43 @@ mod tests {
     async fn advance(seconds: u64) {
         tokio::time::advance(Duration::from_secs(seconds)).await;
         tokio::task::yield_now().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_bind_gets_one_fast_network_retry_with_fresh_code() -> Result<()> {
+        let (sessions, probe, task) = start("enroll dropped").await;
+        advance(9).await;
+        assert_eq!(sessions.retry_after_seconds(), Some(3));
+        assert_eq!(
+            serde_json::to_value(sessions.login_diagnostic()).unwrap(),
+            serde_json::json!({"stage":"connect","code":"offline","elapsedMs":9000})
+        );
+        advance(2).await;
+        assert_eq!(probe.calls(), (1, 1));
+        advance(1).await;
+        assert_eq!(probe.calls(), (2, 2));
+        assert_eq!(sessions.automatic_login(), Some("active"));
+        assert_eq!(sessions.login_diagnostic(), None);
+        sessions.disconnect().await?;
+        task.await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn staged_retry_preserves_existing_backoff_and_skips_rejection() -> Result<()> {
+        for (scenario, delay) in [("enroll offline", 3), ("enroll denied", 60)] {
+            let (sessions, probe, task) = start(scenario).await;
+            assert_eq!(sessions.retry_after_seconds(), Some(delay));
+            advance(delay).await;
+            assert_eq!(probe.calls(), (2, 2));
+            let next = if delay == 3 { 60 } else { 300 };
+            assert_eq!(sessions.retry_after_seconds(), Some(next));
+            advance(next).await;
+            assert_eq!(sessions.retry_after_seconds(), Some(300));
+            sessions.disconnect().await?;
+            task.await.unwrap();
+        }
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]

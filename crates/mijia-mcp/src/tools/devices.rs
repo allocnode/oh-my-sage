@@ -51,11 +51,17 @@ impl Operations {
             if args["execute"] == true {
                 let _guard = self.native.climate.write().await;
                 self.native_allowed(r)?;
-                return control::climate::native(r, args).await;
+                self.manual_climate(args);
+                let v = control::climate::native(r, args).await?;
+                self.record_climate(r, &v).await;
+                return Ok(v);
             }
             let _guard = self.native.climate.read().await;
             self.native_allowed(r)?;
-            return control::climate::native(r, args).await;
+            let mut v = control::climate::native(r, args).await?;
+            self.record_climate(r, &v).await;
+            v["automation"] = self.automation_status().await?;
+            return Ok(v);
         }
         let session = self.device_session()?;
         if name == "mijia_control_capabilities" {

@@ -467,11 +467,10 @@ impl Telemetry {
                     if values.contains_key(&k) || requests.contains_key(&k) {
                         continue;
                     }
-                    if d["online"] == false {
-                        values.insert(k, failed("device_offline", now));
-                        continue;
-                    }
-                    if args["refresh"] != true
+                    // Geek inventory and the native reader have independent rosters.
+                    // On disagreement, ask the reader for current evidence, never a cached value.
+                    if d["online"] != false
+                        && args["refresh"] != true
                         && max_age > 0
                         && let Some(last) = self.samples.latest(&k.0, k.1, k.2)
                         && matches!(last["source"].as_str(), Some("hub" | "hub_event"))
@@ -608,7 +607,6 @@ impl Telemetry {
         let mut seen = HashSet::new();
         let mut stats = [0usize; 4];
         for device in devices.iter_mut() {
-            let offline = device["online"] == false;
             let model = device["model"].as_str().unwrap_or_default().to_owned();
             for row in device["properties"].as_array_mut().into_iter().flatten() {
                 stats[0] += 1;
@@ -620,8 +618,7 @@ impl Telemetry {
                         .extend(v.as_object().unwrap().clone());
                     let age = now.saturating_sub(stamp(row));
                     row["ageMs"] = json!(age);
-                    let stale = offline
-                        || row.get("error").is_some()
+                    let stale = row.get("error").is_some()
                         || age > args["staleSeconds"].as_u64().unwrap_or(300) * 1000;
                     row["stale"] = json!(stale);
                     normalize_fault(&model, row);
@@ -866,6 +863,38 @@ mod tests {
         let t = Telemetry::new(Arc::new(crate::ports::WallClock), None, None);
         assert!(t.collect(&[], &json!({"allowHa":true})).await.is_err());
         assert!(t.collect(&[], &json!({"allowHa":false})).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn inventory_cannot_preempt_the_independent_reader() {
+        struct Native;
+        impl Reader for Native {
+            fn identity(&self) -> HubIdentity {
+                HubIdentity([1; 32])
+            }
+            fn native_hub(&self) -> bool {
+                true
+            }
+            fn fetch(&self, _: Value) -> Operation<'_, Value> {
+                Box::pin(async {
+                    Ok(json!({"items":[
+                        {"did":"fixture","siid":2,"piid":1,"source":"hub","transport":"native_mips","value":5},
+                        {"did":"fixture","siid":2,"piid":2,"error":"no_local_route"}
+                    ]}))
+                })
+            }
+        }
+        let t = Telemetry::new(
+            Arc::new(crate::ports::WallClock),
+            Some(Arc::new(Native)),
+            Some(Native.identity()),
+        );
+        let planned = json!({"did":"fixture","online":false,"properties":[
+            {"did":"fixture","siid":2,"piid":1},{"did":"fixture","siid":2,"piid":2}
+        ]});
+        let rows = t.collect(&[planned], &json!({})).await.unwrap();
+        assert_eq!(rows[&("fixture".into(), 2, 1)]["value"], 5);
+        assert_eq!(rows[&("fixture".into(), 2, 2)]["error"], "no_local_route");
     }
 
     #[test]

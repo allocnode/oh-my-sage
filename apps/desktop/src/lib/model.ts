@@ -68,6 +68,11 @@ export type Service = {
   latencyMs?: number
   autoLogin?: string
   retryAfterSeconds?: number
+  loginDiagnostic?: {
+    stage: 'grant' | 'connect' | 'persist' | 'verify'
+    code: string
+    elapsedMs: number
+  }
 }
 export const offline: Service = { mode: 'offline', connected: false, responsive: false }
 export type Rule = { id: string; name: string; enable: boolean }

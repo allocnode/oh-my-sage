@@ -1,10 +1,15 @@
 //! Tool implementations shared by stdio and HTTP with injected adapters.
 use mijia_rules::language::msg;
 use mijia_rules::localized_format;
+mod automation;
+pub use automation::lint_automation;
 mod devices;
 mod display;
 mod editor;
+mod observe;
+mod schedule;
 mod standby;
+pub use mijia_rules::GraphId;
 use mijia_service::{
     commit::camera::Camera,
     telemetry::{Reader, Telemetry},
@@ -14,23 +19,20 @@ pub use local::{Binding, LocalHub};
 mod read;
 mod write;
 
-use mijia_rules::{
-    GraphId,
-    text::{self, Context},
-};
+use mijia_rules::text::{self, Context};
 use mijia_service::{
     Error, Result,
     commit::Coordinator,
     drafts::Drafts,
     inventory::Inventory,
-    ports::{Clock, Connections, IdSource, LoginCode, Models, State},
+    ports::{Clock, Connections, IdSource, LoginCode, LoginDiagnostic, LoginStage, Models, State},
 };
 use rmcp::model::CallToolResult;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicU64},
     time::{Duration, Instant},
 };
 
@@ -50,9 +52,11 @@ pub struct Operations {
     models: Arc<dyn Models>,
     state: Arc<dyn State>,
     drafts: Drafts,
+    automation: automation::Automation,
     native: standby::Native,
     reader: Option<Arc<dyn Reader>>,
     camera: Option<Camera>,
+    camera_window: AtomicU64,
     local: Option<Arc<dyn LocalHub>>,
     address: Option<String>,
     cache: Mutex<Option<Arc<Connected>>>,
@@ -91,6 +95,11 @@ async fn status(connections: &dyn Connections, verify: bool) -> Value {
     let mut value = json!({"connected":lease.hub.is_connected(),"responsive":result.is_ok(),"latencyMs":now.elapsed().as_millis()});
     if let Err(error) = result {
         value["error"] = json!(error.user_message());
+        value["loginDiagnostic"] = json!(LoginDiagnostic::failure(
+            LoginStage::Verify,
+            &error,
+            now.elapsed()
+        ));
     }
     value
 }
@@ -119,8 +128,10 @@ impl Operations {
             drafts,
             local: None,
             native: Default::default(),
+            automation: automation::Automation::default(),
             reader: None,
             camera: None,
+            camera_window: AtomicU64::new(0),
             cache: Mutex::new(None),
         }
     }
@@ -264,6 +275,11 @@ impl Operations {
                 let mut value = status(self.connections.as_ref(), args["verify"] == true).await;
                 if let Some(automatic) = self.connections.automatic_login() {
                     value["autoLogin"] = json!(automatic);
+                    if matches!(automatic, "pending" | "stopped")
+                        && let Some(failure) = self.connections.login_diagnostic()
+                    {
+                        value["loginDiagnostic"] = json!(failure);
+                    }
                     if automatic == "pending"
                         && let Some(seconds) = self.connections.retry_after_seconds()
                     {
@@ -283,6 +299,7 @@ impl Operations {
             | "mijia_graph_draft_status"
             | "mijia_graph_draft_commit"
             | "mijia_graph_draft_discard" => self.draft(name, &args).await,
+            "mijia_climate" if args.get("automation").is_some() => self.climate_policy(&args).await,
             "mijia_control" | "mijia_control_capabilities" | "mijia_climate" => {
                 self.device_control(name, &args).await
             }

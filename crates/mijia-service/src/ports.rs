@@ -148,8 +148,70 @@ impl Lease {
     }
 }
 
+/// Only typed, non-identifying fields cross the sidecar boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoginDiagnostic {
+    pub stage: LoginStage,
+    pub code: LoginFailure,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginStage {
+    Grant,
+    Connect,
+    Persist,
+    Verify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LoginFailure {
+    Offline,
+    Timeout,
+    CodeRejected,
+    GatewayRejected,
+    InvalidResponse,
+    AuthorizationUnavailable,
+    AccountFileUnavailable,
+    IdentityMismatch,
+    InvalidConfiguration,
+    Busy,
+    Failed,
+}
+
+impl LoginDiagnostic {
+    pub fn failure(stage: LoginStage, err: &Error, elapsed: Duration) -> Self {
+        use LoginFailure::*;
+        let code = match err {
+            Error::Disconnected => Offline,
+            Error::Timeout(_) => Timeout,
+            Error::LoginRejected => CodeRejected,
+            Error::Rejected(_) => GatewayRejected,
+            Error::Protocol(_) => InvalidResponse,
+            Error::Unavailable(_) if stage == LoginStage::Connect => IdentityMismatch,
+            Error::Unavailable(_) => AuthorizationUnavailable,
+            Error::Storage(_) => AccountFileUnavailable,
+            Error::Conflict(_) => IdentityMismatch,
+            Error::Invalid(_) => InvalidConfiguration,
+            Error::Busy(_) => Busy,
+            _ => Failed,
+        };
+        Self {
+            stage,
+            code,
+            elapsed_ms: elapsed.as_millis().min(u64::MAX as u128) as u64,
+        }
+    }
+}
+
 pub trait Connections: Send + Sync {
     fn automatic_login(&self) -> Option<&'static str> {
+        None
+    }
+    fn login_diagnostic(&self) -> Option<LoginDiagnostic> {
         None
     }
     /// Only set while a failed automatic connection is waiting to retry.
@@ -203,6 +265,7 @@ pub enum Document {
     Pending,
     Preferences,
     LocalRoster,
+    Automation,
 }
 
 pub type Update = Box<dyn FnOnce(&mut Value) -> Result<Value> + Send>;

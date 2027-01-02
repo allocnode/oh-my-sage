@@ -202,7 +202,41 @@ window.mountSageEditor({
       }
     }
   },
-  async insert({ did, role, siid, piid, aiid, eiid }) {
+  async insert({ did, role, siid, piid, aiid, eiid, graph: selected, variable, label }) {
+    function append(role, props, did, urn, label) {
+      const last = Jd.data.at(-1)?.cfg?.pos
+      const card = Jd.appendInstance({
+        did,
+        urn,
+        type: role,
+        x: (last?.x ?? 0) + (last ? (last.width || 220) + 60 : 0),
+        y: last?.y ?? 0,
+        isTiHuan: { props, deviceType: role },
+      })
+      if (!card) return false
+      if (label && card.cfg) card.cfg.name = label.slice(0, 60)
+      requestAnimationFrame(() => Jd.transformTool.moveElementToCenter(card.id))
+      return true
+    }
+    if (role === 'vrfPreset') {
+      const id = Jd.graphTool.id
+      if (
+        !id ||
+        window.sageGraphId(id) !== selected ||
+        !document.querySelector('.graph-toolbar') ||
+        Jd.settings.replaceDeviceCardId ||
+        !variable ||
+        typeof variable !== 'string' ||
+        typeof label !== 'string'
+      )
+        return false
+      const props = {
+        scope: 'R' + id,
+        id: variable,
+        elements: [{ type: 'const', value: 'now()' }],
+      }
+      return append('varSetNumber', props, undefined, undefined, label)
+    }
     if (
       !['deviceInput', 'deviceInputSetVar', 'deviceGet', 'deviceGetSetVar', 'deviceOutput'].includes(role) ||
       !document.querySelector('.graph-toolbar') ||
@@ -227,18 +261,7 @@ window.mountSageEditor({
       !Array.isArray(Jd.gateway.data.urnMap[device.urn]?.action)
     )
       return false
-    const last = Jd.data.at(-1)?.cfg?.pos
-    const card = Jd.appendInstance({
-      did,
-      urn: device.urn,
-      type: role,
-      x: (last?.x ?? 0) + (last ? (last.width || 220) + 60 : 0),
-      y: last?.y ?? 0,
-      isTiHuan: { props, deviceType: role },
-    })
-    if (!card) return false
-    requestAnimationFrame(() => Jd.transformTool.moveElementToCenter(card.id))
-    return true
+    return append(role, props, did, device.urn)
   },
   current() {
     const cfg = Jd.graphTool?.graphConfig

@@ -71,7 +71,7 @@ fn http_shutdown() -> std::io::Result<impl Future<Output = ()>> {
 }
 
 pub async fn run(command: Command) -> std::io::Result<()> {
-    let (gateway, options) = match command {
+    let (mut gateway, options) = match command {
         Command::Files(files) => {
             return files
                 .run()
@@ -91,6 +91,7 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     let models = Miot::new().map_err(std::io::Error::other)?.with_cache(root);
     let maintain = sessions.clone();
     let auto = gateway.automatic.zip(gateway.address.clone());
+    let schedule = gateway.camera.as_mut().and_then(|s| s.schedule.take());
     let camera = gateway
         .camera
         .map(|settings| {
@@ -109,6 +110,10 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     .with_camera(camera);
     let operations = Arc::new(match &gateway.local {
         Some(local) => operations
+            .with_automation(
+                local.automation.as_ref().map(|(p, _)| p.clone()),
+                local.automation.as_ref().map(|(_, d)| d.clone()),
+            )
             .with_local(local.hub.clone())
             .with_reader(Some(local.reader.clone())),
         None => operations,
@@ -118,6 +123,15 @@ pub async fn run(command: Command) -> std::io::Result<()> {
     let startup = move || {
         if let Some((source, address)) = auto {
             tokio::spawn(maintain.maintain(address, Arc::new(source)));
+        }
+        if let Some(s) = schedule {
+            for (h, m) in [Some((s.hour, s.minute)), s.extra].into_iter().flatten() {
+                tokio::spawn(
+                    operations
+                        .clone()
+                        .run_camera_schedule(s.graph.clone(), h, m),
+                );
+            }
         }
         if let Some(local) = gateway.local {
             local.start(operations);

@@ -58,7 +58,7 @@
     },
     "mijia_climate": {
       "title": "Inspect or control local VRF units",
-      "description": "Read indoor units via a paired VRF gateway. Use device alone to inspect a unit. Set a single device, property and value, or provide steps for a group of configured units. Preview is the default. Only execute on explicit request. Do not infer an automatic mode or fall back to the cloud."
+      "description": "Read indoor units via a paired VRF gateway. Use device alone to inspect a unit. Set a single device, property and value, or provide steps for a group of configured units. Preview is the default. Only execute on explicit request. Do not infer an automatic mode or fall back to the cloud. Use automation.op to inspect or simulate local rules. Pause, resume and acknowledge require one rule or unit and execute=true."
     }
   },
   "fields": {

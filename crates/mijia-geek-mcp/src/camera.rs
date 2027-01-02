@@ -11,7 +11,51 @@ use mijia_state::FileState;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
+pub struct Schedule {
+    pub graph: mijia_mcp::tools::GraphId,
+    pub hour: u8,
+    pub minute: u8,
+    pub extra: Option<(u8, u8)>,
+}
+
+fn schedule(
+    env: &impl Fn(&str) -> Option<String>,
+) -> std::result::Result<Option<Schedule>, &'static str> {
+    const INVALID: &str =
+        "MIJIA_CAMERA_CALIBRATION requires graph_id@HH:MM in UTC+8 and a configured camera";
+    let Some(value) = env("MIJIA_CAMERA_CALIBRATION").filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let (graph, hm) = value.split_once('@').ok_or(INVALID)?;
+    let graph = graph.parse().map_err(|_| INVALID)?;
+    let (hm, extra) = hm.split_once(',').map_or((hm, None), |(a, b)| (a, Some(b)));
+    let parse_time = |hm: &str| -> std::result::Result<(u8, u8), &'static str> {
+        let (h, m) = hm.split_once(':').ok_or(INVALID)?;
+        if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|c| c.is_ascii_digit()) {
+            return Err(INVALID);
+        }
+        let hour = h.parse::<u8>().map_err(|_| INVALID)?;
+        let minute = m.parse::<u8>().map_err(|_| INVALID)?;
+        if hour > 23 || minute > 59 {
+            return Err(INVALID);
+        }
+        Ok((hour, minute))
+    };
+    let (hour, minute) = parse_time(hm)?;
+    let extra = extra.map(parse_time).transpose()?;
+    if extra == Some((hour, minute)) {
+        return Err(INVALID);
+    }
+    Ok(Some(Schedule {
+        extra,
+        graph,
+        hour,
+        minute,
+    }))
+}
+
 pub struct Settings {
+    pub schedule: Option<Schedule>,
     primary: String,
     path: Option<PathBuf>,
     controls: bool,
@@ -29,7 +73,11 @@ pub fn configured(
 ) -> std::result::Result<Option<Settings>, &'static str> {
     let get = |k: &str| env(k).filter(|v| !v.is_empty());
     let did = get("MIJIA_CAMERA_DID");
-    let file = get("MIJIA_CAMERA_FILE");
+    let schedule = schedule(&env)?;
+    let file = get("MIJIA_CAMERA_FILE").or_else(|| get("MIJIA_CAMERA_CREDENTIALS"));
+    if schedule.is_some() && (file.is_none() || !control_enabled(&env)?) {
+        return Err("Scheduled calibration requires camera credentials and MIJIA_LOCAL_CONTROL=1");
+    }
     let peers = get("MIJIA_CAMERA_PEERS");
     if did.is_none() && file.is_none() && peers.is_none() {
         return Ok(None);
@@ -51,6 +99,7 @@ pub fn configured(
         .map_err(|_| "invalid MIJIA_CAMERA_PEERS")?
         .unwrap_or_default();
     Ok(Some(Settings {
+        schedule,
         primary,
         path: file.map(PathBuf::from),
         controls: control_enabled(&env)?,
@@ -199,6 +248,34 @@ impl CalibrationPort for DirectCamera {
 mod tests {
     use super::*;
     #[test]
+    fn strict_schedule() {
+        assert!(schedule(&|_| None).unwrap().is_none());
+        assert_eq!(
+            schedule(&|_| Some("demo@04:10,16:10".into()))
+                .unwrap()
+                .unwrap()
+                .extra,
+            Some((16, 10))
+        );
+        let entry = schedule(&|_| Some("graph_demo@04:10".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (entry.graph.as_str(), entry.hour, entry.minute),
+            ("graph_demo", 4, 10)
+        );
+        for input in [
+            "@04:10",
+            "demo@24:00",
+            "demo@04:60",
+            "demo@4:5",
+            "demo@04:10:00",
+            "demo@04:10@05:15",
+        ] {
+            assert!(schedule(&|_| Some(input.to_string())).is_err());
+        }
+    }
+    #[test]
     fn camera_requires_bound_identity_and_explicit_valid_settings() {
         assert!(configured(|_| None, None).unwrap().is_none());
         let env = |k: &str| (k == "MIJIA_CAMERA_DID").then(|| "123".to_owned());
@@ -224,6 +301,7 @@ mod tests {
     async fn disabled_writes_stop_before_opening_any_private_file() {
         let camera = DirectCamera {
             settings: Settings {
+                schedule: None,
                 primary: "42".into(),
                 controls: false,
                 peers: vec![],

@@ -181,6 +181,11 @@ impl Hub for PhysicalHub {
 
 pub(crate) const MODEL: &str = "xiaomi.gateway.hub1";
 
+pub(crate) fn hub_model(model: Option<&str>) -> Option<&str> {
+    model.filter(|m| matches!(*m, MODEL | "xiaomi.router.rp02"))
+}
+
+// MODEL here is the original v1 identity namespace. Keep existing bindings stable.
 pub(crate) fn hub_identity(did: &str) -> HubIdentity {
     let mut hash = Sha256::new();
     hash.update(b"mijia-geek-mcp/hub/v1\0");
@@ -193,6 +198,7 @@ pub(crate) fn hub_identity(did: &str) -> HubIdentity {
 pub struct WebSocketConnector {
     configured: Option<Url>,
     trusted: Option<Zeroizing<String>>,
+    enrolled: bool,
 }
 
 impl WebSocketConnector {
@@ -207,7 +213,18 @@ impl WebSocketConnector {
         Ok(Self {
             trusted: configured.as_ref().and(did),
             configured,
+            enrolled: false,
         })
+    }
+
+    // Setup pins a user selection to an account-verified DID and IPv4 pair.
+    pub fn enrolled(ip: std::net::Ipv4Addr, did: String) -> Result<Self> {
+        let mut connector = Self::new(Some(&format!("http://{ip}")), Some(did))?;
+        if !ip.is_private() || connector.trusted.is_none() {
+            return Err(Error::Invalid("invalid enrollment"));
+        }
+        connector.enrolled = true;
+        Ok(connector)
     }
 
     fn target(&self, address: &str) -> Result<Url> {
@@ -241,14 +258,18 @@ impl WebSocketConnector {
         {
             return Err(Error::Protocol("invalid device list"));
         }
-        let mut hubs = devices
-            .iter()
-            .filter(|(_, device)| device["model"] == MODEL);
-        let Some((did, hub)) = hubs.next() else {
+        let Some((did, hub)) = devices.get_key_value(expected.as_str()) else {
+            return Err(Error::Conflict("cannot verify configured hub identity"));
+        };
+        let Some(model) = hub_model(hub["model"].as_str()) else {
             return Err(Error::Unavailable("configured hub identity"));
         };
-        if hubs.next().is_some()
-            || did != expected.as_str()
+        // Manual pins historically required a unique hub of their model.
+        // Adding support for a router must not invalidate an existing hub1 pin.
+        if (!self.enrolled
+            && devices
+                .iter()
+                .any(|(id, d)| id != did && d["model"] == model))
             || hub
                 .get("did")
                 .is_some_and(|id| id != did && !id.as_u64().is_some_and(|n| n.to_string() == *did))
@@ -467,6 +488,63 @@ mod tests {
                 .identity(),
             Some(key)
         );
+    }
+
+    #[tokio::test]
+    async fn manual_pin_counts_only_other_hubs_of_the_pinned_model() {
+        let mut roster = json!({"devList":{
+            "12345":{"model":MODEL,"online":true},
+            "12346":{"model":"xiaomi.router.rp02","online":true}
+        }});
+        for id in ["12345", "12346"] {
+            let pin =
+                WebSocketConnector::new(Some("http://fixture.invalid"), Some(id.into())).unwrap();
+            assert_eq!(
+                pin.bind(Simulated::new(roster.clone()))
+                    .await
+                    .unwrap()
+                    .identity(),
+                Some(hub_identity(id))
+            );
+            let mut duplicate = roster.clone();
+            duplicate["devList"]["12347"] = roster["devList"][id].clone();
+            assert!(matches!(
+                pin.bind(Simulated::new(duplicate)).await,
+                Err(Error::Conflict(_))
+            ));
+        }
+        roster["devList"]["12345"]["online"] = json!(false);
+        let pin =
+            WebSocketConnector::new(Some("http://fixture.invalid"), Some("12345".into())).unwrap();
+        assert!(matches!(
+            pin.bind(Simulated::new(roster)).await,
+            Err(Error::Disconnected)
+        ));
+    }
+
+    #[tokio::test]
+    async fn selected_router_can_share_a_roster_but_never_falls_back_to_standby() {
+        let pin =
+            WebSocketConnector::enrolled("10.0.0.3".parse().unwrap(), "12346".into()).unwrap();
+        let mut roster = json!({"devList":{
+            "12345":{"model":MODEL,"online":true},
+            "12346":{"model":"xiaomi.router.rp02","online":true}
+        }});
+        assert_eq!(
+            pin.bind(Simulated::new(roster.clone()))
+                .await
+                .unwrap()
+                .identity(),
+            Some(hub_identity("12346"))
+        );
+        for bad in [
+            json!({"model":"xiaomi.router.rp02","online":false}),
+            json!({"model":"other","online":true}),
+            json!({"model":"xiaomi.router.rp02","online":true,"did":"12345"}),
+        ] {
+            roster["devList"]["12346"] = bad;
+            assert!(pin.bind(Simulated::new(roster.clone())).await.is_err());
+        }
     }
 
     type Socket = WebSocketStream<DuplexStream>;

@@ -226,6 +226,53 @@ test('only an explicit confirmation binds the selected online hub, then reconnec
   await assistant()
 })
 
+test('a bound hub that stops after restart stays visible with diagnostics and retries without another scan', async () => {
+  api.login.mockResolvedValueOnce(ready).mockResolvedValueOnce(challenge)
+    .mockResolvedValueOnce({ status: 'choose', hubs: [hub] })
+    .mockResolvedValueOnce({ status: 'bound' })
+  api.reopen.mockRejectedValueOnce('service_starting').mockResolvedValueOnce({ ...local, managed: true, autoLogin: 'pending' })
+  api.status.mockResolvedValue({
+    ...local, managed: true, responsive: false, autoLogin: 'stopped',
+    loginDiagnostic: { stage: 'connect', code: 'identity-mismatch', elapsedMs: 9000 },
+  })
+  api.loginDiagnostics.mockResolvedValue('connect identity-mismatch 9000ms')
+  api.restart.mockResolvedValue({ ...local, managed: true, connected: true })
+  open('local')
+  await signIn()
+  click('Scan with Xiaomi Home')
+  await heading('Choose your hub')
+  vi.useFakeTimers()
+  await act(async () => {
+    click('Connect hub')
+    await vi.advanceTimersByTimeAsync(9000)
+  })
+  vi.useRealTimers()
+  await heading('Hub connection incomplete')
+  expect(screen.queryByText('Scan with Xiaomi Home')).toBeNull()
+  expect(screen.getByText(/hub identity did not match/i)).toBeTruthy()
+  expect(api.reopen).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByText('View diagnostics'))
+  expect(await screen.findByText('connect identity-mismatch 9000ms')).toBeTruthy()
+  click('Retry connection')
+  await assistant()
+  expect(api.restart).toHaveBeenCalledOnce()
+  expect(api.login.mock.calls.map(([op]) => op)).toEqual(['options','begin','wait','bind'])
+})
+
+test('a saved authorization failure explains what happened before offering another sign-in', async () => {
+  api.setupLocal.mockResolvedValue({
+    ...local, managed: true, autoLogin: 'stopped',
+    loginDiagnostic: { stage: 'grant', code: 'authorization-unavailable', elapsedMs: 23 },
+  })
+  open('local')
+  await heading('Hub connection incomplete')
+  expect(screen.getByText(/Xiaomi authorization failed/)).toBeTruthy()
+  expect(api.login).not.toHaveBeenCalled()
+  click('Sign in again')
+  await signIn()
+  expect(api.login.mock.calls).toEqual([['options']])
+})
+
 test('a single available hub is never bound on sign-in alone', async () => {
   api.login
     .mockResolvedValueOnce(ready)

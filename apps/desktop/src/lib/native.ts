@@ -75,6 +75,7 @@ export const native = {
   apiModels: (baseUrl: string, apiKey: string) =>
     call<Array<string | ModelInfo>>('api_models', { baseUrl, apiKey }),
   setupLocal: () => call<Service>('start_managed'),
+  loginDiagnostics: () => call<string>('login_diagnostics'),
   reopen: () => call<Service>('reopen_service'),
   startup: (enabled?: boolean) => call<boolean>('manage_startup', { enabled }),
   silentStart: (enabled?: boolean) => call<boolean>('manage_silent_start', { enabled }),
@@ -110,7 +111,7 @@ export const native = {
     call<unknown>('editor_call', { session, method, params }),
   rules: () => call<{ graphs: Rule[] }>('list_graphs'),
   graph: (id: string) => call<{ graph: Graph }>('get_graph', { id }),
-  devices: () => call<{ devices: Device[] }>('list_devices'),
+  devices: () => call<{ devices: Device[]; automation?: Record<string, unknown> }>('list_devices'),
   device: (did: string) => call<unknown>('get_device', { did }),
   agents: () => call<Agents>('detect_agents'),
   compare: ({ before, after, scenario }: Draft) =>

@@ -142,6 +142,7 @@ impl FileState {
                 Document::Drafts => (root, "graph-drafts.json"),
                 Document::Pending => (crate::pending::directory(&root)?, "pending-writes.json"),
                 Document::Preferences => (root, PREFERENCES),
+                Document::Automation => (root, "automation-state.json"),
                 Document::LocalRoster => (root, "native-roster.json"),
             };
             let _guard = atomic::lock(&root.join(format!("{filename}.lock")), true)?;

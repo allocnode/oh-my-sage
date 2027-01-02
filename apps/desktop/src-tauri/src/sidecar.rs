@@ -35,6 +35,7 @@ impl Drop for Process {
 pub struct Local {
     current: Mutex<Option<Process>>,
     closed: AtomicBool,
+    pub(crate) login: crate::login_log::LoginLog,
 }
 
 impl Local {
@@ -177,6 +178,7 @@ impl Local {
             state,
         };
         let stderr = process.child.stderr.take().ok_or(UNAVAILABLE)?;
+        let login = self.login.clone();
         let (send, recv) = oneshot::channel();
         std::thread::Builder::new()
             .name("local-mcp-startup".into())
@@ -185,7 +187,7 @@ impl Local {
                 if let Some(endpoint) = startup_endpoint(&mut reader) {
                     let _ = send.send(endpoint);
                 }
-                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+                login.drain(reader);
             })
             .map_err(|_| UNAVAILABLE)?;
         *current = Some(process);

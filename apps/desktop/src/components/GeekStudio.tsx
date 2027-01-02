@@ -78,6 +78,7 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
   const [wide, expand] = useState(false)
   const [loading, busy] = useState(false)
   const [picking, pick] = useState(false)
+  const [graph, setGraph] = useState('')
   const [onCanvas, showPreview] = useState(false)
   const [limited, restrict] = useState<'read-only' | 'legacy' | undefined>()
   const communication = useRef<MessagePort | null>(null)
@@ -123,6 +124,7 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
             } else toast.error(t('当前画布或设备不可用，请重新选择。', 'Check the canvas and device.'))
             return
           case 'canvas':
+            setGraph(typeof data.graph === 'string' ? data.graph : '')
             if (!data.open) pick(false)
             showPreview(!!data.open)
             return
@@ -236,6 +238,17 @@ export function GeekStudio({ t, session, open, fallback, visible, online = true,
     <section className="geek-studio" data-focus={wide} aria-label={t('米家自动化极客版', 'Geek editor')}>
       {picking && onCanvas && visible && (
         <DeviceCards
+          key={graph}
+          graph={graph}
+          insertPreset={(variable, label) =>
+            communication.current?.postMessage({
+              kind: 'insert',
+              role: 'vrfPreset',
+              graph,
+              variable,
+              label,
+            })
+          }
           t={t}
           close={() => pick(false)}
           add={(did, role, p) =>

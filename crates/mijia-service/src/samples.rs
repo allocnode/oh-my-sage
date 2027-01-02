@@ -935,7 +935,7 @@ impl Samples {
                     );
                 }
                 if d["online"] == false {
-                    add("offline", json!({"did":did}));
+                    add("hub_unreachable", json!({"did":did}));
                 }
                 if d.get("error").is_some_and(|e| !e.is_null()) {
                     complete = false;

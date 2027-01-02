@@ -291,6 +291,24 @@ mod tests {
             let original = services.active.read().await.as_ref().unwrap().id;
             assert_eq!(local().await.unwrap()["endpoint"], first["endpoint"]);
             assert_eq!(services.active.read().await.as_ref().unwrap().id, original);
+            // A helper can still answer requests after accepting bind, before
+            // it exits. Neither checking nor reopening may use its old hub.
+            assert!(services.mark_bound(uuid::Uuid::nil()).await.is_err());
+            services.mark_bound(original).await.unwrap();
+            assert_eq!(local().await.unwrap_err(), "service_starting");
+            assert_eq!(
+                super::super::check_service(&services, None)
+                    .await
+                    .unwrap_err(),
+                "service_starting"
+            );
+            {
+                let mut active = services.active.write().await;
+                assert_eq!(
+                    super::super::reconnect(&mut active).await.unwrap_err(),
+                    "service_starting"
+                );
+            }
             services.worker.interrupt();
             let notice = rx.recv().await.unwrap();
             assert_eq!(notice, json!({"state":"recovering","attempt":1}));

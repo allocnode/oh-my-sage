@@ -265,7 +265,14 @@ function Compare({ t, target }: { t: Text; target: Data }) {
 }
 function Health({ t, data }: { t: Text; data: Data }) {
   const summary = object(data.summary)
-  const reasons = healthReasons(t)
+  const reasons: Record<string, string> = {
+    ...healthReasons(t),
+    removable: t('拔下或停用时不提醒', 'No alert when unplugged or switched off'),
+    metered_plug: t('拔下时不提醒，接通后仍记录用电', 'No unplug alerts. Metering resumes when connected.'),
+    local_unreachable: t('中枢读不到，请以米家 App 为准', 'Not visible to the hub. Check Xiaomi Home.'),
+  }
+  const exceptions = rows(data.exceptions)
+  const exempt = new Set(exceptions.map((r) => text(r.did)).filter(Boolean))
   return (
     <>
       <p>
@@ -275,19 +282,18 @@ function Health({ t, data }: { t: Text; data: Data }) {
       <Table
         t={t}
         headers={[t('设备', 'Device'), t('状态', 'Status'), t('相关规则', 'Related rules')]}
-        items={rows(data.devices).map((d) => [
-          text(d.name) || text(d.did),
-          Array.from(
-            new Set(
-              [d.status, ...(Array.isArray(d.issues) ? d.issues : [])]
-                .filter(Boolean)
-                .map((code) => issueName(code, t)),
-            ),
-          ).join(' · '),
-          rows(d.graphs)
-            .map((r) => text(r.name) || text(r.id))
-            .join(', '),
-        ])}
+        items={rows(data.devices).flatMap((d) => {
+          const ignored = exempt.has(text(d.did))
+          const codes = [d.status, ...(Array.isArray(d.issues) ? d.issues : [])]
+            .filter(Boolean)
+            .filter((c) => !ignored || !['offline', 'device_offline', 'hub_offline_exception'].includes(c))
+          if (ignored && !codes.length) return []
+          return [[
+            text(d.name) || text(d.did),
+            Array.from(new Set(codes.map((code) => issueName(code, t)))).join(' · '),
+            rows(d.graphs).map((r) => text(r.name) || text(r.id)).join(', '),
+          ]]
+        })}
       />
       {rows(data.graphs).length > 0 && (
         <Table
@@ -301,20 +307,17 @@ function Health({ t, data }: { t: Text; data: Data }) {
           ])}
         />
       )}
-      {rows(data.exceptions).length > 0 && (
-        <p className="subtle">
-          {t('单列的例外', 'Exceptions')} ·{' '}
-          {rows(data.exceptions)
-            .map((r) =>
-              [
-                text(r.name) || text(r.did),
-                Object.hasOwn(reasons, text(r.kind)) ? reasons[text(r.kind)] : text(r.kind),
-              ]
-                .filter(Boolean)
-                .join(' · '),
-            )
-            .join(', ')}
-        </p>
+      {exceptions.length > 0 && (
+        <Table
+          t={t}
+          headers={[t('不计入离线故障', 'Excluded from offline alerts'), t('说明', 'Details')]}
+          items={exceptions.map((r) => [
+            text(r.name) || text(r.did),
+            Object.hasOwn(reasons, text(r.kind))
+              ? reasons[text(r.kind)]
+              : t('已设为例外', 'Excluded'),
+          ])}
+        />
       )}
     </>
   )
@@ -370,6 +373,13 @@ export function LocalStatus({ data, t }: { data: Data; t: Text }) {
                 .join(' · ')}
             </span>
           </div>
+          {hub.renewalProvider !== 'direct' && hub.directCandidate != null && (
+            <small>
+              {hub.directCandidate === 'configured'
+                ? t('独立续签配置已就绪，签发权限尚未验证。', 'Direct renewal configured. Issuing permission is unverified.')
+                : t('独立续签配置未通过检查，当前续签方式不变。', 'Invalid direct renewal settings. Current issuer unchanged.')}
+            </small>
+          )}
           {hub.nextRenewalCheckAt != null && (
             <small>
               {t('下次检查 ', 'Next check ')}

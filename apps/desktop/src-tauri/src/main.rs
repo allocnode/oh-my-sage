@@ -2,6 +2,7 @@
 
 mod agents;
 mod draft;
+mod login_log;
 mod mobile;
 mod model;
 mod nas;
@@ -74,6 +75,7 @@ fn main() {
         .on_window_event(tray::window_event)
         .invoke_handler(tauri::generate_handler![
             service::service_status,
+            service::login_diagnostics,
             service::supervisor::watch_worker,
             service::restart_worker,
             service::start_local,

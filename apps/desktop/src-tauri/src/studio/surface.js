@@ -91,7 +91,12 @@
         } else reject(new Error('编辑器等待中枢响应超时'))
       }, 130000)
       waiting.set(id, { resolve, reject, timer })
-      port.postMessage({ kind: 'request', id, method, params: JSON.parse(JSON.stringify(params ?? {})) })
+      port.postMessage({
+        kind: 'request',
+        id,
+        method,
+        params: JSON.parse(JSON.stringify(params ?? {})),
+      })
     })
   }
   // The vendor model parser needs public translations and model definitions.
@@ -205,7 +210,11 @@
       if (scale === 1 && min >= 0 && max <= space) return 0
       return (space - (min + max) * scale) / 2
     }
-    const display = { x: offset(x0, x1, width), y: offset(y0, y1, height), scale }
+    const display = {
+      x: offset(x0, x1, width),
+      y: offset(y0, y1, height),
+      scale,
+    }
     // A distant note above the chain can leave a thin, unreadable strip.
     // Use the spare margin to bring its edge just outside the viewport.
     for (const p of notes) {
@@ -337,7 +346,12 @@
       active.postMessage({ kind: 'update' })
       throw new Error('家庭服务需要更新')
     }
-    const batch = { remove: new Set(), scopes: new Set(), rules: new Map(), variables: new Map() }
+    const batch = {
+      remove: new Set(),
+      scopes: new Set(),
+      rules: new Map(),
+      variables: new Map(),
+    }
     const bucket = (scope) => {
       if (!batch.variables.has(scope)) batch.variables.set(scope, new Map())
       return batch.variables.get(scope)
@@ -392,7 +406,11 @@
         if (!old) await callAPI('createVar', item)
         else {
           if (item.userData?.name && old.userData?.name !== item.userData.name)
-            await callAPI('setVarConfig', { scope, id, userData: item.userData })
+            await callAPI('setVarConfig', {
+              scope,
+              id,
+              userData: item.userData,
+            })
           if (item.value !== undefined && item.value !== old.value)
             await callAPI('setVarValue', { scope, id, value: item.value })
         }
@@ -471,7 +489,10 @@
       return result
     }
     if (method === 'getVarScopeList') {
-      if (directoryOnly) return { scopes: ['global', ...Array.from(listed.keys(), (id) => 'R' + id)] }
+      if (directoryOnly)
+        return {
+          scopes: ['global', ...Array.from(listed.keys(), (id) => 'R' + id)],
+        }
       const data = await request(method, params)
       const result = Array.isArray(data) ? { scopes: data } : data
       if (drafts.size && Array.isArray(result.scopes))
@@ -643,6 +664,7 @@
       measure = editor.measure
       await editor.start({ callAPI }, restore, archiveRead)
       let opened = false
+      let canvasId = ''
       let overview = false
       const observe = () => {
         const open = !!document.querySelector('.graph-toolbar')
@@ -653,9 +675,15 @@
           overview = percent < 80
           document.documentElement.classList.toggle('sage-overview', overview)
         }
-        if (open !== opened) {
+        const graph = open ? (window.sageGraphId(current?.()?.id) ?? '') : ''
+        if (open !== opened || graph !== canvasId) {
+          canvasId = graph
           opened = open
-          port.postMessage({ kind: 'canvas', open })
+          port.postMessage({
+            kind: 'canvas',
+            open,
+            ...(graph ? { graph } : {}),
+          })
         }
       }
       let pending = false

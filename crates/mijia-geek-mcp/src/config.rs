@@ -121,7 +121,11 @@ fn server(http: bool, env: impl Fn(&str) -> Option<String>) -> Result<Command, &
     let trusted = live.then(|| env("MIJIA_TRUSTED_HUB_DID")).flatten();
     let connector = if live {
         Some(
-            WebSocketConnector::new(address.as_deref(), trusted.clone()).map_err(|_| {
+            match &binding {
+                Some((did, ip)) => WebSocketConnector::enrolled(*ip, did.clone()),
+                None => WebSocketConnector::new(address.as_deref(), trusted.clone()),
+            }
+            .map_err(|_| {
                 msg(
                     "GATEWAY_URL 或 MIJIA_TRUSTED_HUB_DID 无效",
                     "invalid GATEWAY_URL or MIJIA_TRUSTED_HUB_DID",
@@ -278,7 +282,10 @@ mod tests {
                 | "MIJIA_VRF_FILE"
                 | "MIJIA_LOCAL_CONTROL"
                 | "MIJIA_CAMERA_DID"
+                | "MIJIA_AUTOMATION_FILE"
                 | "MIJIA_CAMERA_FILE"
+                | "MIJIA_CAMERA_CREDENTIALS"
+                | "MIJIA_CAMERA_CALIBRATION"
                 | "MIJIA_CAMERA_PEERS"
                 | "MIJIA_LOCAL_BRIDGE_FILE" => None,
                 other if other.starts_with("MCP_") => None,

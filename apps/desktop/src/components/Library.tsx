@@ -26,6 +26,7 @@ import { DeviceGrid } from './DeviceGrid'
 import { AutomationRow } from './RuleMark'
 import { LibrarySearch } from './LibrarySearch'
 import { HomeMenu, HomeSheet, type Panel } from './Home'
+import { hubProblem, LoginDetails } from './LoginDetails'
 import { autoLoginRunning, savedKey, setupKey } from './Welcome'
 import { PairComputer } from './ServiceAccess'
 import { native } from '@/lib/native'
@@ -153,6 +154,12 @@ export function Connections({
                       '本机服务意外退出，正在尝试第 ' + s.attempt + ' 次恢复。',
                       'Local service stopped unexpectedly. Recovery attempt ' + s.attempt + '.',
                     )}
+              </div>
+            )}
+            {!s.recovery && s.loginDiagnostic && !(s.connected && s.responsive) && (
+              <div>
+                <p>{hubProblem(s, t)}</p>
+                <LoginDetails t={t} />
               </div>
             )}
             {!s.recovery && s.autoLogin === 'pending' && s.retryAfterSeconds != null && (

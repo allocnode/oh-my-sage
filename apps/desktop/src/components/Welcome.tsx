@@ -25,6 +25,7 @@ import { Button } from './ui/button'
 import { Startup } from './Startup'
 import { NasSetup } from './NasSetup'
 import { ServiceAccess } from './ServiceAccess'
+import { hubProblem, LoginDetails } from './LoginDetails'
 import './welcome.css'
 
 type Step = 'detect' | 'location' | 'pair' | 'nas' | 'signin' | 'choose' | 'bound' | 'assistant'
@@ -282,6 +283,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
   const [connecting, retry] = useState(false)
   const alive = useRef(true)
   const epoch = useRef(0)
+  const mustReopen = useRef(false)
   const pending = useRef('')
   const initial = useRef(true)
   const shift = (v: Step) => {
@@ -290,6 +292,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
   }
   function stop() {
     epoch.current++
+    mustReopen.current = false
     if (pending.current) void native.login('cancel', pending.current).catch(() => {})
     pending.current = ''
     show(undefined)
@@ -332,7 +335,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
           done()
           return
         }
-        if (autoLoginRunning(s)) {
+        if (autoLoginRunning(s) || s.loginDiagnostic) {
           set('bound')
           return
         }
@@ -357,7 +360,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
         set('assistant')
         return
       }
-      set(autoLoginRunning(service) ? 'bound' : 'signin')
+      set(autoLoginRunning(service) || service.loginDiagnostic ? 'bound' : 'signin')
       return
     }
     if (!alive.current) return
@@ -407,11 +410,13 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
     }
   }, [step, check])
   const retryingNas = first && service.mode === 'offline' && localStorage.getItem(setupKey) === 'nas'
+  const stopped = service.autoLogin === 'stopped'
+  const boundProblem = stopped || !!service.loginDiagnostic || service.autoLogin === 'paused'
   useEffect(() => {
     if (step !== 'bound' || busy || connecting) return
     if (service.autoLogin === 'paused' || service.autoLogin === 'stopped') {
-      shift('signin')
-      if (service.autoLogin === 'stopped') fail(explain('xiaomi_login', t))
+      // Previously saved legacy services may stop with no diagnostic.
+      if (!hub && !service.loginDiagnostic) shift('signin')
       return
     }
     return watchService(
@@ -422,12 +427,12 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
         if (status.connected && status.responsive) {
           if (retryingNas || (first && localStorage.getItem(assistantKey))) done()
           else shift('assistant')
-        } else if (retryingNas && !autoLoginRunning(status)) shift('signin')
+        } else if (retryingNas && !autoLoginRunning(status) && !status.loginDiagnostic) shift('signin')
       },
       () => fail(explain('unavailable', t)),
       retryingNas ? savedService : native.status,
     )
-  }, [step, busy, connecting, service, retryingNas])
+  }, [step, busy, connecting, service, retryingNas, hub])
   async function connected(s: Service, save: boolean, restored = false) {
     update(s)
     if (s.mode === 'local') {
@@ -448,7 +453,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
       }
     } else localStorage.setItem(setupKey, 'later')
     if (s.connected && s.responsive) shift('assistant')
-    else if (autoLoginRunning(s)) shift('bound')
+    else if (autoLoginRunning(s) || s.loginDiagnostic) shift('bound')
     else shift('signin')
   }
   function pair(u: string) {
@@ -533,31 +538,36 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
     } else if (step === 'signin') checkAgain((i) => i + 1)
     else fail(explain('legacy_signin_failed', t))
   }
-  async function reconnect(restart: boolean) {
+  async function reconnect() {
     retry(true)
     try {
+      if (!mustReopen.current && stopped && service.mode === 'local' && service.managed) {
+        const next = await native.restart()
+        if (!alive.current) return
+        update(next)
+        if (next.connected && next.responsive) return shift('assistant')
+        if (next.autoLogin === 'stopped' || next.autoLogin === 'paused') return
+      }
       for (let i = 0; i < 12; i++) {
         if (!alive.current) return
-        if (i > 0 || restart) await new Promise((r) => setTimeout(r, 1250))
+        if (i > 0 || mustReopen.current) await new Promise((r) => setTimeout(r, 1250))
         if (!alive.current) return
         try {
-          const s = restart ? await native.reopen() : await native.status()
-          restart = false
+          const s = mustReopen.current ? await native.reopen() : await native.status()
+          if (!alive.current) return
+          mustReopen.current = false
           update(s)
           if (s.connected && s.responsive) {
             shift('assistant')
             return
           }
-          if (s.autoLogin === 'paused' || s.autoLogin === 'stopped') {
-            shift('signin')
-            return
-          }
+          if (s.autoLogin === 'paused' || s.autoLogin === 'stopped') return
           if (s.retryAfterSeconds != null) return
         } catch {
           // The service may still be restarting after the first sign-in.
         }
       }
-      throw Error('hub_unavailable')
+      throw Error('legacy_signin_failed')
     } finally {
       retry(false)
     }
@@ -578,7 +588,8 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
     }
     pending.current = ''
     shift('bound')
-    await reconnect(!result.desktop)
+    mustReopen.current = !result.desktop
+    await reconnect()
   }
   const local = service.mode === 'local'
   const destination = local
@@ -924,8 +935,8 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
               <h1>{t('选择要连接的中枢', 'Choose your hub')}</h1>
               <p className="lead">
                 {t(
-                  '核对家庭和中枢。只有点击连接后，才会尝试登录极客版。',
-                  'Check the home and hub before starting a Geek mode session.',
+                  hubs.length > 1 ? '请选择能打开米家极客版的主中枢。备用中枢也可能显示在线。' : '核对家庭和中枢。只有点击连接后，才会尝试登录极客版。',
+                  hubs.length > 1 ? 'Select the primary hub that opens Geek Mode. Standby hubs can also appear online.' : 'Check the home and hub before starting a Geek mode session.',
                 )}
               </p>
               {hubs.map((h) => (
@@ -940,7 +951,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                   <span>
                     {[h.home, h.name || h.model].filter(Boolean).join(' · ')}
                     <small>
-                      {h.ip || t('暂时离线', 'Offline')} · {h.did}
+                      {h.model && h.name && h.name !== h.model ? h.model + ' · ' : ''}{h.ip || t('暂时离线', 'Offline')} · {h.did}
                     </small>
                   </span>
                   <span className="spacer" />
@@ -968,12 +979,16 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
           {step === 'bound' && (
             <>
               <h1>
-                {retryingNas
+                {boundProblem && !connecting
+                  ? t('中枢连接未完成', 'Hub connection incomplete')
+                  : retryingNas
                   ? t('正在重连 NAS', 'Reconnecting to your NAS')
                   : t('正在确认中枢连接', 'Checking the hub')}
               </h1>
               <p className="lead">
-                {retryingNas
+                {boundProblem && !connecting
+                  ? hubProblem(service, t)
+                  : retryingNas
                   ? t(
                       '正在使用此电脑保存的连接，稍后会自动重试。',
                       'Retrying with the connection saved on this computer.',
@@ -987,6 +1002,10 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                         : 'You can choose an assistant while the service reconnects.',
                     )}
               </p>
+              {!connecting && service.autoLogin === 'pending' && service.retryAfterSeconds != null && (
+                <p className="subtle">{t('服务会自动重试，无需重新扫码。', 'The service will retry automatically. No need to scan again.')}</p>
+              )}
+              {!connecting && (boundProblem || error) && <LoginDetails t={t} />}
               {retryingNas ? (
                 <Button variant="outline" onClick={() => work(() => detect(true))}>
                   {t('更换位置', 'Change location')}
@@ -995,11 +1014,16 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                 <Loader2 className="animate-spin" />
               ) : (
                 <div className="wizard-buttons">
-                  <Button variant="outline" onClick={() => work(() => reconnect(false))}>
+                  {(boundProblem || error) && (
+                    <Button variant="ghost" disabled={busy} onClick={() => { stop(); shift('signin') }}>
+                      {t('重新登录米家', 'Sign in again')}
+                    </Button>
+                  )}
+                  <Button variant={boundProblem ? 'default' : 'outline'} disabled={busy} onClick={() => work(reconnect)}>
                     <RefreshCw />
-                    {t('再检查一次', 'Check again')}
+                    {stopped && local && service.managed ? t('重新连接', 'Retry connection') : t('再检查一次', 'Check again')}
                   </Button>
-                  <Button onClick={() => shift('assistant')}>{t('选择助手', 'Choose assistant')}</Button>
+                  {!boundProblem && !error && <Button onClick={() => shift('assistant')}>{t('选择助手', 'Choose assistant')}</Button>}
                 </div>
               )}
             </>
@@ -1034,6 +1058,7 @@ export function Welcome({ t, service, config, update, done, first }: Props) {
                 {error}
               </div>
             )}
+          {error && (step === 'choose' || step === 'signin') && <LoginDetails t={t} />}
         </motion.div>
       </div>
     </div>

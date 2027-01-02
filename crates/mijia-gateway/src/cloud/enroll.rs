@@ -3,7 +3,7 @@
 //! Only the display URL is safe to show, and only for the lifetime of the ticket.
 use super::{
     AUTH, Devices, Error, NETWORK, OsRng, RngCore, Url, Zeroizing, body, client, cookie_value,
-    decimal_id, inventory, verify_hub,
+    decimal_id, inventory, verify_address,
 };
 use mijia_service::gateway_url::{xiaomi_account_url, xiaomi_display_url};
 use serde::{Deserialize, Serialize};
@@ -198,23 +198,13 @@ fn label(s: &Value) -> Option<String> {
 fn candidates(devices: &Devices) -> Vec<Hub> {
     let mut hubs = Vec::new();
     for row in &devices.list {
+        let Some(model) = crate::transport::hub_model(row.model.as_deref()) else {
+            continue;
+        };
         let Some(did) = row.did.as_deref() else {
             continue;
         };
-        if !decimal_id(did)
-            || !(5..=18).contains(&did.len())
-            || row.model.as_deref() != Some(crate::transport::MODEL)
-        {
-            continue;
-        }
-        if devices
-            .list
-            .iter()
-            .filter(|r| r.did.as_deref() == Some(did))
-            .take(2)
-            .count()
-            != 1
-        {
+        if !decimal_id(did) || !(5..=18).contains(&did.len()) {
             continue;
         }
         let address = row
@@ -222,18 +212,37 @@ fn candidates(devices: &Devices) -> Vec<Hub> {
             .as_deref()
             .and_then(|s| s.parse::<Ipv4Addr>().ok())
             .filter(Ipv4Addr::is_private);
-        let online = address.is_some_and(|ip| verify_hub(devices, did, ip).is_ok());
+        let online = address.is_some_and(|ip| verify_address(row, ip).is_ok());
         hubs.push(Hub {
             did: did.to_owned(),
-            name: label(&row.name).unwrap_or_else(|| crate::transport::MODEL.to_owned()),
+            name: label(&row.name).unwrap_or_else(|| model.to_owned()),
             home: label(&row.home_name)
                 .or_else(|| label(&row.alternate_home))
                 .or_else(|| label(&row.home_id).filter(|id| decimal_id(id)))
                 .or_else(|| row.home_id.as_u64().map(|v| v.to_string())),
-            model: crate::transport::MODEL.to_owned(),
+            model: model.to_owned(),
             ip: address.map(|v| v.to_string()).unwrap_or_default(),
             online,
         });
+    }
+    // For a household roster a few borrowed comparisons beat indexing every
+    // lamp. Bound the number of passes on larger multi-home inventories.
+    if hubs.len() <= 4 {
+        hubs.retain(|h| {
+            devices
+                .list
+                .iter()
+                .filter(|d| d.did.as_deref() == Some(h.did.as_str()))
+                .take(2)
+                .count()
+                == 1
+        });
+    } else {
+        let mut counts = std::collections::HashMap::with_capacity(devices.list.len());
+        for id in devices.list.iter().filter_map(|r| r.did.as_deref()) {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
+        hubs.retain(|h| counts[h.did.as_str()] == 1);
     }
     hubs
 }
@@ -307,6 +316,40 @@ mod tests {
             serde_json::from_slice::<Value>(&data).unwrap(),
             json!({"account":"42","pass_token":"fixture"})
         );
+    }
+
+    #[test]
+    fn router_is_selectable_alone_or_with_a_standby() {
+        let rp = json!({"did":"12346","model":"xiaomi.router.rp02","localip":"10.0.0.3"});
+        for list in [
+            json!([rp]),
+            json!([
+                {"did":"12345","model":crate::transport::MODEL,"localip":"10.0.0.2"}, rp,
+                {"did":"12347","model":"xiaomi.router.other","localip":"10.0.0.4"}
+            ]),
+        ] {
+            let devices: Devices = serde_json::from_value(json!({"list":list})).unwrap();
+            let hubs = candidates(&devices);
+            assert_eq!(hubs.len(), if devices.list.len() == 1 { 1 } else { 2 });
+            let router = hubs.last().unwrap();
+            assert_eq!(router.model, "xiaomi.router.rp02");
+            assert!(router.online);
+            assert!(
+                super::super::verify_hub(&devices, "12346", "10.0.0.3".parse().unwrap()).is_ok()
+            );
+            assert!(
+                super::super::verify_hub(&devices, "12346", "10.0.0.2".parse().unwrap()).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn large_roster_rejects_duplicate_ids_even_across_models() {
+        let mut list:Vec<_>=(12340..12348).map(|did|json!({"model":"xiaomi.router.rp02","did":did.to_string(),"localip":"10.0.0.1"})).collect();
+        list.push(json!({"model":"lamp","did":"12345"}));
+        let rows = candidates(&serde_json::from_value(json!({"list":list})).unwrap());
+        assert_eq!(rows.len(), 7);
+        assert!(rows.iter().all(|h| h.did != "12345"));
     }
 
     #[test]
