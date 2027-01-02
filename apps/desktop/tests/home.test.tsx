@@ -209,7 +209,8 @@ test('health explains separately reported exceptions without making a fresh attr
   })
   open()
   fireEvent.click(await find('Health'))
-  await screen.findByText(/Portable plug · Occasionally unplugged/)
+  await screen.findByText('Portable plug')
+  expect(screen.getByText(/No alert when unplugged/)).toBeTruthy()
   expect(api.read.mock.calls).toEqual([['health_check', {}]])
 })
 test('local routes report eligibility separately from a successful reading', async () => {
@@ -318,4 +319,24 @@ test('reports an actual false readback as Off when a requested change did not ta
   fireEvent.click(await confirm())
   await screen.findByText(/Actual value: Off/)
   expect(api.confirm).toHaveBeenCalledOnce()
+})
+test('expected disconnects stay separate without hiding unrelated problems', async () => {
+  api.read.mockResolvedValue({
+    summary: { deviceCount: 3, graphCount: 1, affectedGraphs: 1 },
+    devices: [
+      { did: 'a', name: 'Photo', status: 'hub_offline_exception', issues: ['urn_mismatch'] },
+      { did: 'b', name: 'Plug', status: 'offline', issues: ['offline'] },
+      { did: 'c', name: 'Light', status: 'offline' },
+    ],
+    exceptions: [
+      { did: 'a', name: 'Photo', kind: 'local_unreachable', model: 'test.printer.one' },
+      { did: 'b', name: 'Plug', kind: 'metered_plug' },
+    ],
+  })
+  open()
+  fireEvent.click(await find('Health'))
+  await screen.findByText(/printer may be asleep/)
+  expect(screen.getByText(/No unplug alerts/)).toBeTruthy()
+  expect(screen.getAllByText(/Offline at the hub/)).toHaveLength(1)
+  expect(screen.getByText(/Card and device models differ/)).toBeTruthy()
 })
