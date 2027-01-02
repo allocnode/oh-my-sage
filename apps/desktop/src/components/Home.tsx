@@ -313,11 +313,9 @@ function Health({ t, data }: { t: Text; data: Data }) {
           headers={[t('不计入离线故障', 'Excluded from offline alerts'), t('说明', 'Details')]}
           items={exceptions.map((r) => [
             text(r.name) || text(r.did),
-            r.kind === 'local_unreachable' && text(r.model).includes('.printer.')
-              ? t('中枢读不到，打印机可能在休眠。请以米家 App 为准。', 'The printer may be asleep. Check Xiaomi Home.')
-              : Object.hasOwn(reasons, text(r.kind))
-                ? reasons[text(r.kind)]
-                : t('已设为例外', 'Excluded'),
+            Object.hasOwn(reasons, text(r.kind))
+              ? reasons[text(r.kind)]
+              : t('已设为例外', 'Excluded'),
           ])}
         />
       )}

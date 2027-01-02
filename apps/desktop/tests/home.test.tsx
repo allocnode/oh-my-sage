@@ -335,7 +335,7 @@ test('expected disconnects stay separate without hiding unrelated problems', asy
   })
   open()
   fireEvent.click(await find('Health'))
-  await screen.findByText(/printer may be asleep/)
+  await screen.findByText(/Not visible to the hub/)
   expect(screen.getByText(/No unplug alerts/)).toBeTruthy()
   expect(screen.getAllByText(/Offline at the hub/)).toHaveLength(1)
   expect(screen.getByText(/Card and device models differ/)).toBeTruthy()

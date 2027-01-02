@@ -6,6 +6,11 @@ import { emptySnapshot, inputsFor } from './rehearsal'
 export function issueName(code: unknown, t: Text) {
   const reasons: Record<string, string> = {
     online: t('在线', 'Online'),
+    hub_unreachable: t(
+      '极客版未连接该设备，设备可能仍在线',
+      'Unreachable in Geek Mode. The device may still be online.',
+    ),
+    no_local_route: t('中枢没有读取通道，无法确认设备状态', 'No local read channel. Device state unknown.'),
     offline: t('中枢报告离线，请核对供电和网络', 'Offline at the hub. Check power and network.'),
     missing: t('当前清单中找不到设备', 'Device missing from inventory'),
     unknown_device: t('规则中的设备已不在清单里', 'Referenced device is missing'),
