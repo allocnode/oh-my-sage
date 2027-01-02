@@ -32,7 +32,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicU64},
     time::{Duration, Instant},
 };
 
@@ -56,6 +56,7 @@ pub struct Operations {
     native: standby::Native,
     reader: Option<Arc<dyn Reader>>,
     camera: Option<Camera>,
+    camera_window: AtomicU64,
     local: Option<Arc<dyn LocalHub>>,
     address: Option<String>,
     cache: Mutex<Option<Arc<Connected>>>,
@@ -125,6 +126,7 @@ impl Operations {
             automation: automation::Automation::default(),
             reader: None,
             camera: None,
+            camera_window: AtomicU64::new(0),
             cache: Mutex::new(None),
         }
     }
