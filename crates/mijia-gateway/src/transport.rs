@@ -258,15 +258,18 @@ impl WebSocketConnector {
         {
             return Err(Error::Protocol("invalid device list"));
         }
-        let mut hubs = devices.iter().filter(|(did, device)| {
-            (!self.enrolled || did.as_str() == expected.as_str())
-                && hub_model(device["model"].as_str()).is_some()
-        });
-        let Some((did, hub)) = hubs.next() else {
+        let Some((did, hub)) = devices.get_key_value(expected.as_str()) else {
+            return Err(Error::Conflict("cannot verify configured hub identity"));
+        };
+        let Some(model) = hub_model(hub["model"].as_str()) else {
             return Err(Error::Unavailable("configured hub identity"));
         };
-        if hubs.next().is_some()
-            || did != expected.as_str()
+        // Manual pins historically required a unique hub of their model.
+        // Adding support for a router must not invalidate an existing hub1 pin.
+        if (!self.enrolled
+            && devices
+                .iter()
+                .any(|(id, d)| id != did && d["model"] == model))
             || hub
                 .get("did")
                 .is_some_and(|id| id != did && !id.as_u64().is_some_and(|n| n.to_string() == *did))
@@ -485,6 +488,38 @@ mod tests {
                 .identity(),
             Some(key)
         );
+    }
+
+    #[tokio::test]
+    async fn manual_pin_counts_only_other_hubs_of_the_pinned_model() {
+        let mut roster = json!({"devList":{
+            "12345":{"model":MODEL,"online":true},
+            "12346":{"model":"xiaomi.router.rp02","online":true}
+        }});
+        for id in ["12345", "12346"] {
+            let pin =
+                WebSocketConnector::new(Some("http://fixture.invalid"), Some(id.into())).unwrap();
+            assert_eq!(
+                pin.bind(Simulated::new(roster.clone()))
+                    .await
+                    .unwrap()
+                    .identity(),
+                Some(hub_identity(id))
+            );
+            let mut duplicate = roster.clone();
+            duplicate["devList"]["12347"] = roster["devList"][id].clone();
+            assert!(matches!(
+                pin.bind(Simulated::new(duplicate)).await,
+                Err(Error::Conflict(_))
+            ));
+        }
+        roster["devList"]["12345"]["online"] = json!(false);
+        let pin =
+            WebSocketConnector::new(Some("http://fixture.invalid"), Some("12345".into())).unwrap();
+        assert!(matches!(
+            pin.bind(Simulated::new(roster)).await,
+            Err(Error::Disconnected)
+        ));
     }
 
     #[tokio::test]

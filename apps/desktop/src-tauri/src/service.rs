@@ -25,6 +25,7 @@ struct Session {
     endpoint: String,
     token: Option<zeroize::Zeroizing<String>>,
     managed: bool,
+    binding_restart: bool,
     client: Client,
     capabilities: tokio::sync::OnceCell<(Vec<String>, bool)>,
     editor_mode: tokio::sync::OnceCell<editor::Mode>,
@@ -141,6 +142,7 @@ impl Session {
             id: uuid::Uuid::new_v4(),
             transport: 0,
             managed: false,
+            binding_restart: false,
             token: token.map(zeroize::Zeroizing::new),
             endpoint,
             local,
@@ -189,6 +191,9 @@ impl Session {
     }
 
     async fn status(&self) -> Reply<Value> {
+        if self.binding_restart {
+            return Err("service_starting");
+        }
         let value = tokio::time::timeout(
             Duration::from_secs(10),
             self.read("mijia_status", json!({"verify":true})),
@@ -203,6 +208,9 @@ impl Session {
             "connected":value["connected"].as_bool().ok_or(INVALID)?,
             "responsive":value["responsive"].as_bool().ok_or(INVALID)?,
         });
+        if let Some(info) = crate::login_log::diagnostic(&value) {
+            result["loginDiagnostic"] = json!(info);
+        }
         if let Some(ms) = value["latencyMs"].as_u64() {
             result["latencyMs"] = json!(ms);
         }
@@ -234,7 +242,21 @@ pub(crate) fn managed_path(app: &tauri::AppHandle) -> Reply<PathBuf> {
 }
 
 #[tauri::command]
+pub fn login_diagnostics(services: State<'_, Services>) -> String {
+    services.worker.login.export()
+}
+
+#[tauri::command]
 pub async fn service_status(services: State<'_, Services>, passive: Option<bool>) -> Reply<Value> {
+    let start = std::time::Instant::now();
+    let result = check_service(&services, passive).await;
+    if passive != Some(true) {
+        services.worker.login.record("verify", start, &result);
+    }
+    result
+}
+
+async fn check_service(services: &Services, passive: Option<bool>) -> Reply<Value> {
     let failed = {
         let active = services.active.read().await;
         let Some(session) = active.as_ref() else {
@@ -266,7 +288,7 @@ pub async fn service_status(services: State<'_, Services>, passive: Option<bool>
             // The supervisor owns automatic recovery and its retry budget.
             return Err(UNAVAILABLE);
         }
-        return launch(&services, &mut active, None).await;
+        return launch(services, &mut active, None).await;
     }
     reconnect(&mut active).await
 }
@@ -297,13 +319,20 @@ pub async fn start_managed(app: tauri::AppHandle, services: State<'_, Services>)
 
 #[tauri::command]
 pub async fn reopen_service(app: tauri::AppHandle, services: State<'_, Services>) -> Reply<Value> {
+    let start = std::time::Instant::now();
+    let result = reopen(&app, &services).await;
+    services.worker.login.record("reopen", start, &result);
+    result
+}
+
+async fn reopen(app: &tauri::AppHandle, services: &Services) -> Reply<Value> {
     let mut active = services.active.write().await;
     match active.as_ref().ok_or(OFFLINE)? {
         current if !current.local => reconnect(&mut active).await,
         // Provisioning exits the helper after binding. It may already have
         // been restored by the supervisor while the UI was reconnecting.
         current if current.managed && services.worker.running() => reconnect(&mut active).await,
-        current if current.managed => restart(&services, &mut active, managed_path(&app)?).await,
+        current if current.managed => restart(services, &mut active, managed_path(app)?).await,
         _ => Err(OFFLINE),
     }
 }
@@ -344,6 +373,22 @@ fn hub_ready(status: &Value) -> Reply<bool> {
     }
 }
 impl Services {
+    pub(crate) fn login_log(&self) -> &crate::login_log::LoginLog {
+        &self.worker.login
+    }
+
+    // A successful local bind schedules this exact helper to exit. It can
+    // still answer MCP requests for a moment, using the previous binding.
+    pub(crate) async fn mark_bound(&self, id: uuid::Uuid) -> Reply<()> {
+        let mut active = self.active.write().await;
+        let current = active
+            .as_mut()
+            .filter(|s| s.id == id && s.local && s.managed)
+            .ok_or(OFFLINE)?;
+        current.binding_restart = true;
+        Ok(())
+    }
+
     async fn disconnect(&self) {
         let mut active = self.active.write().await;
         if let Some(session) = active.take() {
@@ -456,6 +501,9 @@ async fn replace(
 
 async fn reconnect(active: &mut Option<Session>) -> Reply<Value> {
     let current = active.as_ref().ok_or(OFFLINE)?;
+    if current.binding_restart {
+        return Err("service_starting");
+    }
     let managed = current.managed;
     let (mut next, mut status) = Session::open(
         current.endpoint.clone(),

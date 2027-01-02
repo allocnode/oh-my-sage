@@ -1,6 +1,6 @@
 # Deploy Oh My Sage
 
-[中文](README.md) · [Source and releases](https://github.com/allocnode/oh-my-sage/releases)
+[中文](README.md) · [Desktop downloads for 0.9.3](https://github.com/allocnode/oh-my-sage/releases/tag/v0.9.3) · [Desktop setup](../docs/desktop.md#desktop-app)
 
 Enable **Geek Mode** in the Xiaomi Home app and note the main hub’s local IP address. The machine running Oh My Sage needs network access to the hub. Replace every placeholder in angle brackets, including the brackets themselves.
 

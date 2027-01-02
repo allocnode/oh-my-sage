@@ -161,6 +161,26 @@ pub async fn account_step(
     attempt: Option<String>,
     did: Option<String>,
 ) -> Reply<Value> {
+    let binding = op == "bind";
+    let start = Instant::now();
+    if binding {
+        services.login_log().clear();
+    }
+    let result = step(&app, &services, &login, op, attempt, did).await;
+    if binding {
+        services.login_log().record("bind", start, &result);
+    }
+    result
+}
+
+async fn step(
+    app: &tauri::AppHandle,
+    services: &Services,
+    login: &crate::mobile::HubLogin,
+    op: String,
+    attempt: Option<String>,
+    did: Option<String>,
+) -> Reply<Value> {
     if !matches!(
         op.as_str(),
         "options" | "reuse" | "begin" | "wait" | "bind" | "cancel" | "status" | "invite"
@@ -169,9 +189,7 @@ pub async fn account_step(
     }
     let (session, (url, token, local, managed)) = services.session_access().await?;
     if let Some(id) = attempt.as_deref().filter(|s| s.starts_with("desktop:")) {
-        return login
-            .step(&services, session, &op, id, did.as_deref())
-            .await;
+        return login.step(services, session, &op, id, did.as_deref()).await;
     }
     if matches!(op.as_str(), "options" | "begin" | "reuse") {
         let desktop = if (local && !managed) || token.is_none() {
@@ -186,7 +204,7 @@ pub async fn account_step(
         };
         if desktop {
             services.supports_hub_login(session).await?;
-            return login.start(&app, session, &op).await;
+            return login.start(app, session, &op).await;
         }
         if op == "options" {
             return Ok(json!({"status":"ready","desktop":false,"reuse":false}));
@@ -218,7 +236,9 @@ pub async fn account_step(
     if data["status"] == "pending" {
         official(data["qr"].as_str().ok_or(BAD)?)?;
     }
-    if services.access().await? != (url, token, local, managed) {
+    if op == "bind" && local && managed && data["status"] == "bound" {
+        services.mark_bound(session).await?;
+    } else if services.access().await? != (url, token, local, managed) {
         return Err("offline");
     }
     Ok(data)

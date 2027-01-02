@@ -25,7 +25,7 @@ use mijia_service::{
     commit::Coordinator,
     drafts::Drafts,
     inventory::Inventory,
-    ports::{Clock, Connections, IdSource, LoginCode, Models, State},
+    ports::{Clock, Connections, IdSource, LoginCode, LoginDiagnostic, LoginStage, Models, State},
 };
 use rmcp::model::CallToolResult;
 use serde::de::DeserializeOwned;
@@ -95,6 +95,11 @@ async fn status(connections: &dyn Connections, verify: bool) -> Value {
     let mut value = json!({"connected":lease.hub.is_connected(),"responsive":result.is_ok(),"latencyMs":now.elapsed().as_millis()});
     if let Err(error) = result {
         value["error"] = json!(error.user_message());
+        value["loginDiagnostic"] = json!(LoginDiagnostic::failure(
+            LoginStage::Verify,
+            &error,
+            now.elapsed()
+        ));
     }
     value
 }
@@ -270,6 +275,11 @@ impl Operations {
                 let mut value = status(self.connections.as_ref(), args["verify"] == true).await;
                 if let Some(automatic) = self.connections.automatic_login() {
                     value["autoLogin"] = json!(automatic);
+                    if matches!(automatic, "pending" | "stopped")
+                        && let Some(failure) = self.connections.login_diagnostic()
+                    {
+                        value["loginDiagnostic"] = json!(failure);
+                    }
                     if automatic == "pending"
                         && let Some(seconds) = self.connections.retry_after_seconds()
                     {

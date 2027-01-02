@@ -75,6 +75,7 @@ export const native = {
   apiModels: (baseUrl: string, apiKey: string) =>
     call<Array<string | ModelInfo>>('api_models', { baseUrl, apiKey }),
   setupLocal: () => call<Service>('start_managed'),
+  loginDiagnostics: () => call<string>('login_diagnostics'),
   reopen: () => call<Service>('reopen_service'),
   startup: (enabled?: boolean) => call<boolean>('manage_startup', { enabled }),
   silentStart: (enabled?: boolean) => call<boolean>('manage_silent_start', { enabled }),

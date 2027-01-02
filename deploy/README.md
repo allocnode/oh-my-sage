@@ -1,6 +1,6 @@
 # 部署
 
-在电脑上编辑规则，直接[下载桌面应用 0.9.2](https://github.com/allocnode/oh-my-sage/releases/tag/v0.9.2) 就行。它自带本机服务，也能[连接已有服务](../docs/desktop.md#连接已有服务)或[安装到 NAS](../docs/desktop.md#安装到-nas)。[极客版规则和手机米家 App 自动化](../docs/desktop.md#编辑自动化)各有自己的编辑入口。
+在电脑上编辑规则，直接[下载桌面应用 0.9.3](https://github.com/allocnode/oh-my-sage/releases/tag/v0.9.3) 就行。它自带本机服务，也能[连接已有服务](../docs/desktop.md#连接已有服务)或[安装到 NAS](../docs/desktop.md#安装到-nas)。[极客版规则和手机米家 App 自动化](../docs/desktop.md#编辑自动化)各有自己的编辑入口。
 
 如果要让外部 AI 助手通过 MCP 直接修改中枢规则，可以按下面的方式部署。
 

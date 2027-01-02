@@ -141,6 +141,9 @@ impl LoginProvider for Automatic {
     fn revision(&self) -> Option<std::time::SystemTime> {
         self.source().0.symlink_metadata().ok()?.modified().ok()
     }
+    fn staged(&self) -> bool {
+        self.source().1 && !self.path.exists()
+    }
     fn replaceable(&self) -> bool {
         true
     }
@@ -216,7 +219,9 @@ mod tests {
         file.write_all(b"pending").unwrap();
         let path = dir.path().join("account.pending");
         file.persist(&path).unwrap();
+        assert!(account.staged());
         std::fs::write(&account.path, b"old").unwrap();
+        assert!(!account.staged());
         assert!(account.source().1);
         assert!(account.promote(&path, b"stale").is_err());
         assert_eq!(read(&path).unwrap().as_slice(), b"pending");

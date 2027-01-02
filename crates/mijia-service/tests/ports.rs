@@ -84,3 +84,26 @@ async fn independent_ports() {
         json!([])
     );
 }
+
+#[test]
+fn login_failure_only_round_trips_approved_fields() {
+    let diagnostic = LoginDiagnostic::failure(
+        LoginStage::Grant,
+        &Error::Unavailable("redacted detail"),
+        Duration::from_millis(750),
+    );
+    let wire = serde_json::to_value(diagnostic).unwrap();
+    assert_eq!(
+        wire,
+        json!({"stage":"grant","code":"authorization-unavailable","elapsedMs":750})
+    );
+    assert_eq!(
+        serde_json::from_value::<LoginDiagnostic>(wire.clone()).unwrap(),
+        diagnostic
+    );
+    for field in ["stage", "code", "elapsedMs", "detail"] {
+        let mut tainted = wire.clone();
+        tainted[field] = json!("redacted detail");
+        assert!(serde_json::from_value::<LoginDiagnostic>(tainted).is_err());
+    }
+}

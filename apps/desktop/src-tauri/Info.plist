@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Oh My Sage 需要通过局域网查找家庭服务、连接米家中枢并读取自动化。Allow local network access to find your home service, connect to the Xiaomi hub and read automations.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_ohmysage._tcp</string>
+        <string>_smb._tcp</string>
+    </array>
+</dict>
+</plist>
